@@ -1,9 +1,10 @@
-import { Bot } from 'grammy';
+import { Bot, InputFile } from 'grammy';
 import { run } from '@grammyjs/runner';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import QRCode from 'qrcode';
 import { TelegramClient } from 'telegram';
 import { StringSession } from 'telegram/sessions/index.js';
 import { parsePrivateMessageLink, videoExtensionFor } from './importSupport.mjs';
@@ -32,6 +33,7 @@ const MOVIE_STORAGE_DIR = process.env.MOVIE_STORAGE_DIR
 const USERBOT_SESSION_FILE = path.join(MOVIE_STORAGE_DIR, 'telegram-userbot.session');
 let userbotClientPromise;
 const userbotLoginWaiters = new Map();
+const userbotQrLoginCancellers = new Map();
 const activeUserbotLogins = new Set();
 
 if (!TOKEN) throw new Error('TELEGRAM_BOT_TOKEN is not set');
@@ -498,7 +500,7 @@ function waitForUserbotLoginReply(userId, chatId, prompt) {
   });
 }
 
-async function runUserbotLogin(ctx, { forceSMS = false } = {}) {
+async function runUserbotLogin(ctx, { forceSMS = false, qrLogin = false } = {}) {
   const userId = String(ctx.from.id);
   if (!Number.isSafeInteger(USERBOT_API_ID) || USERBOT_API_ID <= 0 || !USERBOT_API_HASH) {
     throw new Error('Set TELEGRAM_API_ID and TELEGRAM_API_HASH before signing in.');
@@ -509,22 +511,15 @@ async function runUserbotLogin(ctx, { forceSMS = false } = {}) {
 
   activeUserbotLogins.add(userId);
   let client;
+  let qrMessageId;
+  let rejectQrCancellation;
   try {
     if (USERBOT_SESSION) throw new Error('Unset TELEGRAM_USERBOT_SESSION to sign in through this chat.');
     if (await readUserbotSession()) throw new Error('A userbot session is already saved. Use /logout first.');
     client = new TelegramClient(new StringSession(''), USERBOT_API_ID, USERBOT_API_HASH, {
       connectionRetries: 5,
     });
-    await client.start({
-      forceSMS,
-      phoneNumber: () => waitForUserbotLoginReply(userId, ctx.chat.id, 'Send your Telegram phone number with country code.'),
-      phoneCode: (isCodeViaApp) => waitForUserbotLoginReply(
-        userId,
-        ctx.chat.id,
-        isCodeViaApp
-          ? 'Telegram still routes the code to its official app on a signed-in device. Check the Telegram service chat there, then enter the code here. The code is sent by Telegram, not this bot.'
-          : 'Telegram selected phone delivery. Check the SMS inbox or call on that number, then enter the code here. The code is sent by Telegram, not this bot.',
-      ),
+    const authParams = {
       password: () => waitForUserbotLoginReply(userId, ctx.chat.id, 'Send your Telegram two-step verification password.'),
       onError: async (error) => {
         const reason = String(error?.errorMessage || error?.message || 'Unknown Telegram error')
@@ -540,7 +535,55 @@ async function runUserbotLogin(ctx, { forceSMS = false } = {}) {
         );
         return true;
       },
-    });
+    };
+    if (qrLogin) {
+      const cancellation = new Promise((_, reject) => {
+        rejectQrCancellation = reject;
+      });
+      userbotQrLoginCancellers.set(userId, () => {
+        rejectQrCancellation(new Error('AUTH_USER_CANCEL'));
+      });
+      authParams.qrCode = async ({ token, expires }) => {
+        const url = `tg://login?token=${token.toString('base64url')}`;
+        const image = await QRCode.toBuffer(url, { type: 'png', width: 320, margin: 2 });
+        const ttl = Math.max(1, expires - Math.floor(Date.now() / 1000));
+        if (qrMessageId) {
+          try {
+            await ctx.api.deleteMessage(ctx.chat.id, qrMessageId);
+          } catch (error) {
+            console.warn('[userbot QR cleanup]', error?.message || error);
+          }
+        }
+        const message = await ctx.api.sendPhoto(
+          ctx.chat.id,
+          new InputFile(image, 'mov4u-telegram-login.png'),
+          {
+            caption:
+              'Scan this QR from Telegram on a device already signed in to your account: ' +
+              `Settings → Devices → Link Desktop Device. It expires in about ${ttl} seconds and refreshes automatically. ` +
+              'Do not forward or share it.',
+          },
+        );
+        qrMessageId = message.message_id;
+      };
+      const startPromise = client.start(authParams);
+      await Promise.race([startPromise, cancellation]);
+    } else {
+      authParams.forceSMS = forceSMS;
+      authParams.phoneNumber = () => waitForUserbotLoginReply(
+        userId,
+        ctx.chat.id,
+        'Send your Telegram phone number with country code.',
+      );
+      authParams.phoneCode = (isCodeViaApp) => waitForUserbotLoginReply(
+        userId,
+        ctx.chat.id,
+        isCodeViaApp
+          ? 'Telegram still routes the code to its official app on a signed-in device. Check the Telegram service chat there, then enter the code here. The code is sent by Telegram, not this bot.'
+          : 'Telegram selected phone delivery. Check the SMS inbox or call on that number, then enter the code here. The code is sent by Telegram, not this bot.',
+      );
+      await client.start(authParams);
+    }
 
     const session = client.session.save();
     await mkdir(MOVIE_STORAGE_DIR, { recursive: true });
@@ -563,6 +606,14 @@ async function runUserbotLogin(ctx, { forceSMS = false } = {}) {
     }
     throw error;
   } finally {
+    userbotQrLoginCancellers.delete(userId);
+    if (qrMessageId) {
+      try {
+        await ctx.api.deleteMessage(ctx.chat.id, qrMessageId);
+      } catch (error) {
+        console.warn('[userbot QR cleanup]', error?.message || error);
+      }
+    }
     activeUserbotLogins.delete(userId);
     userbotLoginWaiters.get(userId)?.reject(new Error('Sign-in ended.'));
   }
@@ -807,7 +858,7 @@ bot.command('help', async (ctx) => {
     `/library — Open your personal library\n` +
     `/web — Open Mov4u in a browser\n` +
     `/request &lt;title&gt; — Ask the owner to add a title\n\n` +
-    `${OWNER_ID ? '/login [sms] — Connect your Telegram account (owner only)\n/logout — Disconnect the userbot account\n/import &lt;private post link&gt; | &lt;title&gt; — Import a video\n\n' : ''}` +
+    `${OWNER_ID ? '/login [qr|sms] — Connect your Telegram account (owner only)\n/logout — Disconnect the userbot account\n/import &lt;private post link&gt; | &lt;title&gt; — Import a video\n\n' : ''}` +
     `<b>Each result shows:</b>\n` +
     `• IMDB rating &amp; runtime\n` +
     `• Full plot overview &amp; cast\n` +
@@ -824,18 +875,21 @@ bot.command('login', async (ctx) => {
   }
 
   const loginOption = ctx.match?.trim().toLowerCase() || '';
-  if (loginOption && loginOption !== 'sms') {
-    return ctx.reply('Use /login for Telegram’s normal code delivery, or /login sms to request SMS/call fallback if available.');
+  if (loginOption && !['qr', 'sms'].includes(loginOption)) {
+    return ctx.reply('Use /login for phone-code sign-in, /login qr to scan with an already signed-in Telegram app, or /login sms to request phone fallback.');
   }
+  const qrLogin = loginOption === 'qr';
   const forceSMS = loginOption === 'sms';
 
   await ctx.reply(
-    '🔐 Telegram sign-in will ask for your phone number, login code, and 2-step password if enabled. ' +
-    (forceSMS ? 'I will request SMS/call fallback if Telegram allows it. ' : 'Telegram will choose the available code delivery method. ') +
-    'Send each value only in this private chat; I will delete each reply after receiving it.',
+    qrLogin
+      ? '🔐 I will show a sign-in QR. Scan it only with your own Telegram app on a device already signed in to the account. You may still be asked for your 2-step password.'
+      : '🔐 Telegram sign-in will ask for your phone number, login code, and 2-step password if enabled. ' +
+        (forceSMS ? 'I will request SMS/call fallback if Telegram allows it. ' : 'Telegram will choose the available code delivery method. ') +
+        'Send each value only in this private chat; I will delete each reply after receiving it.',
   );
   try {
-    await runUserbotLogin(ctx, { forceSMS });
+    await runUserbotLogin(ctx, { forceSMS, qrLogin });
     await ctx.reply('✅ Telegram account connected. You can now use /import.');
   } catch (error) {
     console.error('[userbot login]', error?.message || error);
@@ -844,6 +898,11 @@ bot.command('login', async (ctx) => {
       : `Sign-in failed: ${error?.message || 'Unknown error'}`;
     await ctx.reply(`❌ ${message}`);
   }
+});
+
+bot.command('cancel', async (ctx) => {
+  if (!OWNER_ID || String(ctx.from?.id) !== OWNER_ID || ctx.chat.type !== 'private') return;
+  userbotQrLoginCancellers.get(String(ctx.from.id))?.();
 });
 
 bot.command('logout', async (ctx) => {
@@ -1254,7 +1313,7 @@ bot.api.setMyCommands([
   { command: 'web',            description: '🌐 Open Mov4u in a browser' },
   { command: 'request',        description: '📥 Request a title' },
   { command: 'requests',       description: '🛠 View title requests (owner)' },
-  { command: 'login',          description: '🔐 Connect Telegram account (owner; SMS fallback: /login sms)' },
+  { command: 'login',          description: '🔐 Connect Telegram account (QR: /login qr)' },
   { command: 'logout',         description: '🚪 Disconnect Telegram account' },
   { command: 'import',         description: '📤 Import private-channel video (owner)' },
   { command: 'help',           description: '❓ How to use Mov4u' },

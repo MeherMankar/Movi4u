@@ -250,7 +250,7 @@ function ErrorScreen({ poster, title, onRetry }: { poster: string; title: string
             </div>
           )}
         </div>
-        <button onClick={onRetry} style={{ marginTop: 4, padding: '11px 32px', background: 'var(--mov-accent)', color: '#17120f', border: 'none', borderRadius: 6, fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>
+        <button onClick={onRetry} style={{ marginTop: 4, padding: '11px 32px', background: 'var(--mov-accent)', color: 'var(--mov-accent-contrast)', border: 'none', borderRadius: 6, fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>
           Try again
         </button>
       </div>
@@ -915,7 +915,7 @@ function CinePlayer(props: PlayerProps) {
             style={{
               flexShrink: 0,
               height: 32, padding: '0 12px', borderRadius: 6, fontSize: 12, fontWeight: 700,
-              background: 'rgba(var(--mov-accent-rgb),0.88)', color: '#17120f',
+              background: 'rgba(var(--mov-accent-rgb),0.88)', color: 'var(--mov-accent-contrast)',
               border: '1px solid rgba(var(--mov-accent-rgb),0.5)', cursor: 'pointer',
               display: 'flex', alignItems: 'center', gap: 5,
             }}
@@ -972,7 +972,7 @@ function CinePlayer(props: PlayerProps) {
               height: 28, padding: '0 11px', borderRadius: 5, border: 'none', cursor: 'pointer',
               fontSize: 11, fontWeight: 700, letterSpacing: 0.2,
               background: activeQ === q.quality ? 'var(--mov-accent)' : 'rgba(255,255,255,0.12)',
-              color: activeQ === q.quality ? '#17120f' : '#fff',
+              color: activeQ === q.quality ? 'var(--mov-accent-contrast)' : '#fff',
               boxShadow: 'none',
             }}>{q.quality}</button>
           ))}

@@ -13,6 +13,7 @@
     "@grammyjs/runner": "^2.0.3",
     "grammy": "^1.41.1",
     "node-fetch": "^3.3.2",
+    "qrcode": "^1.5.4",
     "telegram": "^2.26.22"
   }
 }
