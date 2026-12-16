@@ -7,6 +7,7 @@ import {
   type CatalogResponse,
   type GetCatalogParams,
 } from "@workspace/api-client-react";
+import LocalVideoPlayer from "./LocalVideoPlayer";
 
 type CatalogType = "movie" | "tv";
 type CatalogCategory = "trending" | "popular" | "latest";
@@ -182,6 +183,7 @@ export default function DiscoverHome() {
           )}
           <button type="submit" className="discover-search-submit">Search</button>
         </form>
+        <LocalVideoPlayer />
         <a className="discover-library-link" href={`${import.meta.env.BASE_URL}?library=1`}>My library</a>
       </header>
 

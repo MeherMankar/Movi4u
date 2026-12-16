@@ -97,6 +97,8 @@ The Vite dev server proxies `/api` to `http://127.0.0.1:8080`; set `API_PROXY_TA
 
 The web app opens to a metadata catalog with movie/series tabs, title search, trending/popular/latest views, language and genre filters, and pagination. Catalog cards link to TMDB for title details; they are not stream links. Configure `TMDB_API_KEY` on the API server to enable catalog requests. The catalog API keeps the key server-side.
 
+The **Local file** control plays a video selected from your device with browser-native controls. The file is never uploaded.
+
 ## Personal Library
 
 The app includes a personal library with **Continue watching**, **Watchlist**, and **Liked** shelves. Search saved titles by name, year, or description, and select multiple entries to remove them from the current shelf. Open `/?library=1` on the player site to view it; use the player screen buttons to save or like a title. Library data is stored in that browser's local storage and is not synced between devices or Telegram accounts.
