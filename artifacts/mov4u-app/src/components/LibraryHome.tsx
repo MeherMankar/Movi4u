@@ -100,9 +100,9 @@ export default function LibraryHome() {
       </header>
 
       <section className="library-intro">
-        <p className="library-eyebrow">YOUR COLLECTION</p>
+        <p className="library-eyebrow">Your collection</p>
         <h1>Your library</h1>
-        <p>Keep track of titles you like, want to watch, or have recently opened.</p>
+        <p>Titles you like, want to watch, or have recently opened</p>
       </section>
 
       <nav className="library-tabs" aria-label="Library views">
@@ -135,7 +135,7 @@ export default function LibraryHome() {
             setSearchQuery(event.target.value);
             setSelectedKeys(new Set());
           }}
-          placeholder="Search titles, years, and descriptions"
+          placeholder="Search your library"
           aria-label="Search your library"
         />
         <span className="library-result-count">{visibleEntries.length} {visibleEntries.length === 1 ? "title" : "titles"}</span>
@@ -179,7 +179,7 @@ export default function LibraryHome() {
                 {posterSource(entry.poster) ? (
                   <img className="library-poster" src={posterSource(entry.poster)} alt="" />
                 ) : (
-                  <div className="library-poster library-poster-empty" aria-hidden="true">M</div>
+                  <div className="library-poster library-poster-empty" aria-hidden="true">MOV4U</div>
                 )}
                 <span className="library-card-copy">
                   <strong>{entry.title}</strong>
