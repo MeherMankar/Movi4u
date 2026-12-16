@@ -836,9 +836,7 @@ button { -webkit-tap-highlight-color: transparent; outline: none; }
   position: fixed;
   inset: 0;
   overflow-y: auto;
-  background:
-    radial-gradient(ellipse at 68% -20%, rgba(229,9,20,0.13), transparent 38%),
-    #0b0b0d;
+  background: #0b0b0d;
   color: #f5f5f5;
   padding: 0 max(20px, env(safe-area-inset-right)) 30px max(20px, env(safe-area-inset-left));
 }
@@ -860,8 +858,8 @@ button { -webkit-tap-highlight-color: transparent; outline: none; }
   flex: 0 0 150px;
   color: #e50914;
   font-size: 16px;
-  font-weight: 900;
-  letter-spacing: 1.5px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
   text-decoration: none;
 }
 .discover-search {
@@ -955,17 +953,17 @@ button { -webkit-tap-highlight-color: transparent; outline: none; }
 .discover-eyebrow {
   color: #e50914;
   font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 1.5px;
+  font-weight: 500;
+  letter-spacing: 0;
 }
 .discover-side-label { padding: 0 11px 8px; }
 .discover-side-link {
   display: flex;
   align-items: center;
-  min-height: 40px;
+  min-height: 36px;
   padding: 0 11px;
   border: 0;
-  border-radius: 7px;
+  border-radius: 8px;
   background: transparent;
   color: rgba(255,255,255,0.58);
   cursor: pointer;
@@ -993,7 +991,8 @@ button { -webkit-tap-highlight-color: transparent; outline: none; }
 .discover-intro h1 {
   margin-top: 10px;
   font-size: clamp(29px, 4vw, 42px);
-  letter-spacing: -1.35px;
+  font-weight: 500;
+  letter-spacing: -0.5px;
   line-height: 1.1;
 }
 .discover-intro > p:last-child {
@@ -1040,7 +1039,8 @@ button { -webkit-tap-highlight-color: transparent; outline: none; }
 }
 .discover-segment button.is-active,
 .discover-category-tabs button.is-active {
-  background: rgba(229,9,20,0.18);
+  background: rgba(255,255,255,0.10);
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,0.08);
   color: #fff;
 }
 .discover-category-tabs button:disabled { opacity: 0.4; cursor: default; }
@@ -1079,7 +1079,7 @@ button { -webkit-tap-highlight-color: transparent; outline: none; }
   min-height: 29px;
   padding: 0 9px;
   border: 1px solid rgba(255,255,255,0.1);
-  border-radius: 999px;
+  border-radius: 8px;
   background: transparent;
   color: rgba(255,255,255,0.62);
   cursor: pointer;
@@ -1087,8 +1087,8 @@ button { -webkit-tap-highlight-color: transparent; outline: none; }
   font-size: 10px;
 }
 .discover-language-row button.is-active {
-  border-color: rgba(229,9,20,0.42);
-  background: rgba(229,9,20,0.14);
+  border-color: rgba(255,255,255,0.18);
+  background: rgba(255,255,255,0.09);
   color: #fff;
 }
 .discover-language-row button:disabled { opacity: 0.4; cursor: default; }
@@ -1101,7 +1101,7 @@ button { -webkit-tap-highlight-color: transparent; outline: none; }
   gap: 14px;
   padding: 24px 0 15px;
 }
-.discover-results-heading h2 { font-size: 17px; font-weight: 700; }
+.discover-results-heading h2 { font-size: 17px; font-weight: 500; }
 .discover-results-heading > span {
   color: rgba(255,255,255,0.42);
   font-size: 11px;
@@ -1117,12 +1117,11 @@ button { -webkit-tap-highlight-color: transparent; outline: none; }
   min-width: 0;
   overflow: hidden;
   border: 1px solid rgba(255,255,255,0.075);
-  border-radius: 9px;
+  border-radius: 12px;
   background: rgba(255,255,255,0.025);
   transition: border-color 140ms ease, transform 140ms ease;
 }
 .discover-card:hover {
-  transform: translateY(-2px);
   border-color: rgba(255,255,255,0.18);
 }
 .discover-poster-link {
@@ -1137,16 +1136,16 @@ button { -webkit-tap-highlight-color: transparent; outline: none; }
   width: 100%;
   height: 100%;
   object-fit: cover;
-  transition: transform 180ms ease;
+  transition: opacity 180ms ease;
 }
-.discover-card:hover .discover-poster { transform: scale(1.025); }
+.discover-card:hover .discover-poster { opacity: 0.92; }
 .discover-poster-empty {
   display: grid;
   place-items: center;
   color: rgba(255,255,255,0.25);
   font-size: 17px;
-  font-weight: 900;
-  letter-spacing: 1.2px;
+  font-weight: 500;
+  letter-spacing: 0.5px;
 }
 .discover-poster-rating {
   position: absolute;
@@ -1154,11 +1153,11 @@ button { -webkit-tap-highlight-color: transparent; outline: none; }
   bottom: 7px;
   padding: 4px 7px;
   border: 1px solid rgba(255,255,255,0.13);
-  border-radius: 5px;
+  border-radius: 6px;
   background: rgba(0,0,0,0.78);
   color: rgba(255,255,255,0.92);
   font-size: 10px;
-  font-weight: 700;
+  font-weight: 500;
 }
 .discover-card-copy {
   display: flex;
@@ -1170,7 +1169,8 @@ button { -webkit-tap-highlight-color: transparent; outline: none; }
   display: -webkit-box;
   overflow: hidden;
   color: #fff;
-  font-size: 12px;
+  font-size: 13px;
+  font-weight: 500;
   line-height: 1.4;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -1179,14 +1179,14 @@ button { -webkit-tap-highlight-color: transparent; outline: none; }
 .discover-card-genres {
   margin-top: 5px;
   color: rgba(255,255,255,0.42);
-  font-size: 10px;
+  font-size: 11px;
 }
 .discover-card-overview {
   display: -webkit-box;
   overflow: hidden;
   margin-top: 8px;
   color: rgba(255,255,255,0.5);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.5;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;

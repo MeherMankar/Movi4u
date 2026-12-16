@@ -174,7 +174,7 @@ export default function DiscoverHome() {
             type="search"
             value={term}
             onChange={(event) => setTerm(event.target.value)}
-            placeholder="Search movies and series"
+            placeholder="Search"
           />
           {term && (
             <button type="button" className="discover-search-clear" onClick={clearSearch} aria-label="Clear search">
@@ -189,7 +189,7 @@ export default function DiscoverHome() {
 
       <div className="discover-layout">
         <aside className="discover-sidebar" aria-label="Browse">
-          <p className="discover-side-label">BROWSE</p>
+          <p className="discover-side-label">Browse</p>
           <button className={`discover-side-link${category === "trending" && !query ? " is-active" : ""}`} type="button" onClick={() => selectBrowseView("discover")} aria-current={category === "trending" && !query ? "page" : undefined}>Discover</button>
           <button className={`discover-side-link${type === "movie" && category === "popular" && !query ? " is-active" : ""}`} type="button" onClick={() => selectBrowseView("movies")}>Movies</button>
           <button className={`discover-side-link${type === "tv" && category === "popular" && !query ? " is-active" : ""}`} type="button" onClick={() => selectBrowseView("series")}>Series</button>
@@ -202,9 +202,9 @@ export default function DiscoverHome() {
 
         <section className="discover-content" aria-labelledby="discover-title">
           <div className="discover-intro">
-            <p className="discover-eyebrow">MOV4U / DISCOVER</p>
-            <h1 id="discover-title">Find your next favorite.</h1>
-            <p>Explore movie and series metadata by popularity, release date, language, and genre.</p>
+            <p className="discover-eyebrow">Mov4u catalog</p>
+            <h1 id="discover-title">Discover movies and series</h1>
+            <p>Browse by popularity, release date, language, and genre.</p>
           </div>
 
           <div className="discover-filters">
