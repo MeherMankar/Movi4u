@@ -18,7 +18,7 @@ export interface LibraryEntry {
 
 export type LibrarySection = "continue" | "watchlist" | "liked";
 
-const STORAGE_KEY = "mov4u:library:v1";
+const STORAGE_KEY = "movi4u:library:v1";
 const LEGACY_STORAGE_KEY = "cinebot:library:v1";
 
 export function createLibraryEntry(
@@ -70,19 +70,19 @@ export function getLibraryEntries(): LibraryEntry[] {
       try {
         window.localStorage.setItem(STORAGE_KEY, JSON.stringify(entries));
       } catch (error) {
-        console.warn("Could not migrate the saved library to Mov4u storage.", error);
+        console.warn("Could not migrate the saved library to Movi4u storage.", error);
       }
     }
     return entries;
   } catch (error) {
-    console.warn("Could not read the saved Mov4u library.", error);
+    console.warn("Could not read the saved Movi4u library.", error);
     return [];
   }
 }
 
 function writeLibraryEntries(entries: LibraryEntry[]): void {
   window.localStorage.setItem(STORAGE_KEY, JSON.stringify(entries));
-  window.dispatchEvent(new Event("mov4u:library-updated"));
+  window.dispatchEvent(new Event("movi4u:library-updated"));
 }
 
 export function recordLibraryPlayback(entry: LibraryEntry): LibraryEntry {

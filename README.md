@@ -1,4 +1,4 @@
-# 🎬 Mov4u
+# 🎬 Movi4u
 
 A Telegram bot + streaming web app that lets users watch movies and series free, inside Telegram — no ads, no redirects.
 
@@ -8,7 +8,7 @@ A Telegram bot + streaming web app that lets users watch movies and series free,
 pnpm monorepo
 ├── artifacts/
 │   ├── api-server/     Express API + static file server (built with esbuild)
-│   ├── mov4u-app/      React + Vite player web app (served by api-server in prod)
+│   ├── movi4u-app/      React + Vite player web app (served by api-server in prod)
 │   └── tg-bot/         Telegram bot (grammY)
 └── Dockerfile          Multi-stage build → single deployable image
 ```
@@ -24,7 +24,7 @@ In production the **api-server** serves the React frontend as static files and r
 | `TELEGRAM_BOT_TOKEN` | ✅ Required | Get from [@BotFather](https://t.me/BotFather) on Telegram |
 | `OWNER_ID` | Required for imports | Numeric Telegram user ID allowed to use owner-only bot commands |
 | `TMDB_API_KEY` | ⚠️ Optional | [themoviedb.org](https://www.themoviedb.org/settings/api) free account. Enables web catalog browsing and bot Trending, Popular, and Genre browse. |
-| `PLAYER_URL` | ✅ Required | Full URL of your deployed service (e.g. `https://your-app.onrender.com/mov4u-app/`). The bot uses this to build the Watch links it sends to users. |
+| `PLAYER_URL` | ✅ Required | Full URL of your deployed service (e.g. `https://your-app.onrender.com/movi4u-app/`). The bot uses this to build the Watch links it sends to users. |
 | `PORT` | Optional | HTTP port for the API server. Defaults to `8080`. Render sets this automatically to `10000`. |
 | `NODE_ENV` | Optional | Set to `production` in Docker/Render (already in Dockerfile). |
 | `TELEGRAM_API_ID` | Optional | Telegram API ID from [my.telegram.org](https://my.telegram.org) for userbot imports |
@@ -70,7 +70,7 @@ The bot downloads a separate copy onto the server. Its returned watch URL is a b
    - `TMDB_API_KEY` (optional)
    - `PLAYER_URL` → set this **after** your first deploy once you know the Render URL
 
-> **Tip:** After first deploy, copy the `https://your-app.onrender.com` URL, set it as `PLAYER_URL` (add `/mov4u-app/` at the end), then redeploy.
+> **Tip:** After first deploy, copy the `https://your-app.onrender.com` URL, set it as `PLAYER_URL` (add `/movi4u-app/` at the end), then redeploy.
 
 ---
 
@@ -78,16 +78,16 @@ The bot downloads a separate copy onto the server. Its returned watch URL is a b
 
 ```bash
 # Build
-docker build -t mov4u .
+docker build -t movi4u .
 
 # Run
 docker run -d \
   -p 8080:8080 \
   -e TELEGRAM_BOT_TOKEN=your_token_here \
   -e TMDB_API_KEY=your_key_here \
-  -e PLAYER_URL=https://your-domain.com/mov4u-app/ \
-  --name mov4u \
-  mov4u
+  -e PLAYER_URL=https://your-domain.com/movi4u-app/ \
+  --name movi4u \
+  movi4u
 ```
 
 Health check: `GET /api/health`
@@ -104,7 +104,7 @@ cp .env.example .env
 
 # Start all services in separate terminals:
 pnpm --filter @workspace/api-server run dev       # API server → :8080
-pnpm --filter @workspace/mov4u-app run dev        # Vite dev server → :23175
+pnpm --filter @workspace/movi4u-app run dev        # Vite dev server → :23175
 pnpm --filter @workspace/tg-bot run start         # Telegram bot
 ```
 

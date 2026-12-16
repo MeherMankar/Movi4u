@@ -32,10 +32,10 @@ export default function LibraryHome() {
   useEffect(() => {
     const refresh = () => setEntries(getLibraryEntries());
     window.addEventListener("storage", refresh);
-    window.addEventListener("mov4u:library-updated", refresh);
+    window.addEventListener("movi4u:library-updated", refresh);
     return () => {
       window.removeEventListener("storage", refresh);
-      window.removeEventListener("mov4u:library-updated", refresh);
+      window.removeEventListener("movi4u:library-updated", refresh);
     };
   }, []);
 
@@ -61,7 +61,7 @@ export default function LibraryHome() {
         return next;
       });
     } catch (writeError) {
-      console.error("Could not update the Mov4u library.", writeError);
+      console.error("Could not update the Movi4u library.", writeError);
       setError("Could not save this change in your browser.");
     }
   }
@@ -85,7 +85,7 @@ export default function LibraryHome() {
       setSelectedKeys(new Set());
       setError("");
     } catch (writeError) {
-      console.error("Could not update the Mov4u library.", writeError);
+      console.error("Could not update the Movi4u library.", writeError);
       setError("Could not save this change in your browser.");
     }
   }
@@ -93,7 +93,7 @@ export default function LibraryHome() {
   return (
     <main className="library-shell">
       <header className="library-header">
-        <a className="library-brand" href={import.meta.env.BASE_URL} aria-label="Mov4u home">MOV4U</a>
+        <a className="library-brand" href={import.meta.env.BASE_URL} aria-label="Movi4u home">MOVI4U</a>
         <nav className="library-header-nav" aria-label="Main navigation">
           <a href={import.meta.env.BASE_URL}>Browse catalog</a>
           <ThemeToggle />
@@ -165,7 +165,7 @@ export default function LibraryHome() {
             {searchQuery
               ? "Try another title, year, or keyword."
               : activeTab === "continue"
-              ? "Open a title from Mov4u and it will appear here."
+              ? "Open a title from Movi4u and it will appear here."
               : "Use the buttons on a title’s player screen to add it here."}
           </p>
         </div>
@@ -181,7 +181,7 @@ export default function LibraryHome() {
                 {posterSource(entry.poster) ? (
                   <img className="library-poster" src={posterSource(entry.poster)} alt="" />
                 ) : (
-                  <div className="library-poster library-poster-empty" aria-hidden="true">MOV4U</div>
+                  <div className="library-poster library-poster-empty" aria-hidden="true">MOVI4U</div>
                 )}
                 <span className="library-card-copy">
                   <strong>{entry.title}</strong>

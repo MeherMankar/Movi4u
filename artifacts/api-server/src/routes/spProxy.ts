@@ -13,7 +13,7 @@ const DETECT_SCRIPT = `<script>
     var text = (document.body && (document.body.innerText || document.body.textContent)) || '';
     if (text && text.toLowerCase().includes('video not found')) {
       sent = true;
-      window.parent.postMessage({ type: 'mov4u_video_not_found' }, '*');
+      window.parent.postMessage({ type: 'movi4u_video_not_found' }, '*');
     }
   }
   setInterval(check, 1500);

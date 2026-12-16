@@ -1,7 +1,7 @@
 services:
   # ── Single service: API server + player frontend + Telegram bot ────────────
   - type: web
-    name: mov4u-api
+    name: movi4u-api
     runtime: docker
     dockerfilePath: Dockerfile
     dockerContext: .

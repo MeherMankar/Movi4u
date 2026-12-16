@@ -3,7 +3,7 @@ import { useState } from "react";
 
 type Theme = "dark" | "light";
 
-const themeStorageKey = "mov4u-theme";
+const themeStorageKey = "movi4u-theme";
 
 function readTheme(): Theme {
   const savedTheme = window.localStorage.getItem(themeStorageKey);

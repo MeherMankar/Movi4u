@@ -1,8 +1,8 @@
 kind = "web"
-previewPath = "/mov4u-app/"
-title = "Mov4u Player"
+previewPath = "/movi4u-app/"
+title = "Movi4u Player"
 version = "1.0.0"
-id = "artifacts/mov4u-app"
+id = "artifacts/movi4u-app"
 router = "path"
 
 [[integratedSkills]]
@@ -11,15 +11,15 @@ version = "1.0.0"
 
 [[services]]
 name = "web"
-paths = [ "/mov4u-app/" ]
+paths = [ "/movi4u-app/" ]
 localPort = 23175
 
 [services.development]
-run = "pnpm --filter @workspace/mov4u-app run dev"
+run = "pnpm --filter @workspace/movi4u-app run dev"
 
 [services.production]
-build = [ "pnpm", "--filter", "@workspace/mov4u-app", "run", "build" ]
-publicDir = "artifacts/mov4u-app/dist/public"
+build = [ "pnpm", "--filter", "@workspace/movi4u-app", "run", "build" ]
+publicDir = "artifacts/movi4u-app/dist/public"
 serve = "static"
 
 [[services.production.rewrites]]
@@ -28,4 +28,4 @@ to = "/index.html"
 
 [services.env]
 PORT = "23175"
-BASE_PATH = "/mov4u-app/"
+BASE_PATH = "/movi4u-app/"

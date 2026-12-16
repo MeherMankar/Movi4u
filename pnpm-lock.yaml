@@ -409,7 +409,7 @@ importers:
         specifier: 'catalog:'
         version: 3.25.76
 
-  artifacts/mov4u-app:
+  artifacts/movi4u-app:
     dependencies:
       '@vidstack/react':
         specifier: ^1.12.13

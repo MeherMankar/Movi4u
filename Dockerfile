@@ -10,7 +10,7 @@ WORKDIR /app
 # only reruns when a package.json / lockfile actually changes.
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
 COPY artifacts/api-server/package.json   ./artifacts/api-server/
-COPY artifacts/mov4u-app/package.json    ./artifacts/mov4u-app/
+COPY artifacts/movi4u-app/package.json   ./artifacts/movi4u-app/
 COPY artifacts/tg-bot/package.json       ./artifacts/tg-bot/
 COPY lib/api-client-react/package.json   ./lib/api-client-react/
 COPY lib/api-spec/package.json           ./lib/api-spec/
@@ -24,13 +24,13 @@ RUN pnpm install --no-frozen-lockfile --ignore-scripts
 COPY . .
 
 # Build React frontend (BASE_PATH=/ so all assets load from root)
-RUN PORT=3000 BASE_PATH=/ pnpm --filter @workspace/mov4u-app build
+RUN PORT=3000 BASE_PATH=/ pnpm --filter @workspace/movi4u-app build
 
 # Build API server bundle (esbuild → dist/index.mjs + pino workers)
 RUN pnpm --filter @workspace/api-server build
 
 # Place frontend static files inside api-server's dist so it can serve them
-RUN cp -r artifacts/mov4u-app/dist/public artifacts/api-server/dist/public
+RUN cp -r artifacts/movi4u-app/dist/public artifacts/api-server/dist/public
 
 
 # ── Stage 2: Production ───────────────────────────────────────────────────────
@@ -51,7 +51,7 @@ COPY --from=builder /app/lib/api-spec/package.json          ./lib/api-spec/
 COPY --from=builder /app/lib/api-zod/package.json           ./lib/api-zod/
 COPY --from=builder /app/lib/db/package.json                ./lib/db/
 
-# Production deps only — skips devDependencies and mov4u-app (already compiled)
+# Production deps only — skips devDependencies and movi4u-app (already compiled)
 RUN pnpm install --no-frozen-lockfile --ignore-scripts --prod \
     --filter @workspace/api-server \
     --filter @workspace/tg-bot

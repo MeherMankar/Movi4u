@@ -41,7 +41,7 @@
     // This means its API calls, video CDN requests, and player scripts all
     // work normally — no CORS issues, no "media unavailable" errors.
     window.addEventListener('message', function(e) {
-      if (!e.data || e.data.type !== 'MOV4U_SET_SRC') return;
+      if (!e.data || e.data.type !== 'MOVI4U_SET_SRC') return;
       var url = e.data.url || '';
       if (!url) return;
       streamFrame.src = url;
@@ -49,7 +49,7 @@
 
     // Tell the parent app when the stream iframe has loaded
     streamFrame.addEventListener('load', function() {
-      try { window.parent.postMessage({ type: 'MOV4U_FRAME_LOAD' }, '*'); } catch(ex) {}
+      try { window.parent.postMessage({ type: 'MOVI4U_FRAME_LOAD' }, '*'); } catch(ex) {}
     });
 
     // Block popups at this level too (belt-and-suspenders)

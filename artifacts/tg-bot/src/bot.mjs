@@ -19,7 +19,7 @@ const PLAYER_URL = process.env.PLAYER_URL ||
   process.env.RENDER_EXTERNAL_URL ||
   (() => {
     const d = process.env.REPLIT_DEV_DOMAIN || process.env.REPLIT_DOMAINS?.split(',')[0] || '';
-    return d ? `https://${d}/mov4u-app/` : '';
+    return d ? `https://${d}/movi4u-app/` : '';
   })();
 const MINI_APP_BASE = PLAYER_URL;
 const USERBOT_API_ID = Number(process.env.TELEGRAM_API_ID);
@@ -37,7 +37,7 @@ const userbotQrLoginCancellers = new Map();
 const activeUserbotLogins = new Set();
 
 if (!TOKEN) throw new Error('TELEGRAM_BOT_TOKEN is not set');
-if (!TMDB_KEY) console.warn('[Mov4u] TMDB_API_KEY not set — search/providers disabled');
+if (!TMDB_KEY) console.warn('[Movi4u] TMDB_API_KEY not set — search/providers disabled');
 
 // Cache bot username so we don't call getMe() on every group message
 let _botUsername = '';
@@ -556,7 +556,7 @@ async function runUserbotLogin(ctx, { forceSMS = false, qrLogin = false } = {}) 
         }
         const message = await ctx.api.sendPhoto(
           ctx.chat.id,
-          new InputFile(image, 'mov4u-telegram-login.png'),
+          new InputFile(image, 'movi4u-telegram-login.png'),
           {
             caption:
               'Scan this QR from Telegram on a device already signed in to your account: ' +
@@ -828,7 +828,7 @@ bot.command('start', async (ctx) => {
   }
 
   await ctx.reply(
-    `🎬 <b>Hey ${name}, welcome to Mov4u!</b>\n\n` +
+    `🎬 <b>Hey ${name}, welcome to Movi4u!</b>\n\n` +
     `Stream any movie or series — <b>free, no ads, no redirects</b> — right inside Telegram.\n\n` +
     `<b>Just type a movie or series name</b> to search instantly.\n\n` +
     `Or use the buttons below to explore 👇`,
@@ -846,7 +846,7 @@ bot.command('start', async (ctx) => {
 
 bot.command('help', async (ctx) => {
   await ctx.reply(
-    `🎬 <b>Mov4u — Help</b>\n\n` +
+    `🎬 <b>Movi4u — Help</b>\n\n` +
     `/movie &lt;title&gt; — Search movies\n` +
     `/series &lt;title&gt; — Search web series\n` +
     `/search &lt;title&gt; — Search both\n` +
@@ -856,7 +856,7 @@ bot.command('help', async (ctx) => {
     `/genres — Browse by genre\n\n` +
     `/random — Pick a surprise title\n` +
     `/library — Open your personal library\n` +
-    `/web — Open Mov4u in a browser\n` +
+    `/web — Open Movi4u in a browser\n` +
     `/request &lt;title&gt; — Ask the owner to add a title\n\n` +
     `${OWNER_ID ? '/login [qr|sms] — Connect your Telegram account (owner only)\n/logout — Disconnect the userbot account\n/import &lt;private post link&gt; | &lt;title&gt; — Import a video\n\n' : ''}` +
     `<b>Each result shows:</b>\n` +
@@ -935,7 +935,7 @@ bot.command('import', async (ctx) => {
     return ctx.reply('For account safety, use /import in a private chat with this bot.');
   }
   if (!MINI_APP_BASE) {
-    return ctx.reply('Set PLAYER_URL before importing videos so Mov4u can create a playable link.');
+    return ctx.reply('Set PLAYER_URL before importing videos so Movi4u can create a playable link.');
   }
 
   const [link, ...titleParts] = (ctx.match || '').split('|');
@@ -958,7 +958,7 @@ bot.command('import', async (ctx) => {
       {
         parse_mode: 'HTML',
         reply_markup: {
-          inline_keyboard: [[{ text: '▶️ Watch in Mov4u', url: imported.watchUrl }]],
+          inline_keyboard: [[{ text: '▶️ Watch in Movi4u', url: imported.watchUrl }]],
         },
       },
     );
@@ -1044,9 +1044,9 @@ bot.command('popular_series', (ctx) => handlePopularSeries(ctx.chat.id));
 bot.command('genres',         (ctx) => handleGenres(ctx.chat.id));
 bot.command('random',         (ctx) => handleRandom(ctx.chat.id));
 
-async function sendMov4uLink(ctx, openAsWebApp) {
+async function sendMovi4uLink(ctx, openAsWebApp) {
   if (!MINI_APP_BASE) {
-    await ctx.reply('⚠️ Mov4u URL is not configured. Set PLAYER_URL and restart the bot.');
+    await ctx.reply('⚠️ Movi4u URL is not configured. Set PLAYER_URL and restart the bot.');
     return;
   }
   const destinationUrl = new URL(MINI_APP_BASE);
@@ -1054,10 +1054,10 @@ async function sendMov4uLink(ctx, openAsWebApp) {
   else destinationUrl.searchParams.delete('library');
   const openButton = openAsWebApp
     ? { text: 'Open My Library', web_app: { url: destinationUrl.toString() } }
-    : { text: 'Browse Mov4u', url: destinationUrl.toString() };
+    : { text: 'Browse Movi4u', url: destinationUrl.toString() };
   const message = openAsWebApp
-    ? '📚 <b>Your Mov4u library</b>\n\nContinue watching, revisit your watchlist, or open titles you liked.'
-    : '🎬 <b>Browse Mov4u</b>\n\nExplore movie and series metadata in your browser.';
+    ? '📚 <b>Your Movi4u library</b>\n\nContinue watching, revisit your watchlist, or open titles you liked.'
+    : '🎬 <b>Browse Movi4u</b>\n\nExplore movie and series metadata in your browser.';
   await ctx.reply(message, {
     parse_mode: 'HTML',
     reply_markup: {
@@ -1066,8 +1066,8 @@ async function sendMov4uLink(ctx, openAsWebApp) {
   });
 }
 
-bot.command('library', (ctx) => sendMov4uLink(ctx, true));
-bot.command('web', (ctx) => sendMov4uLink(ctx, false));
+bot.command('library', (ctx) => sendMovi4uLink(ctx, true));
+bot.command('web', (ctx) => sendMovi4uLink(ctx, false));
 
 bot.command('request', async (ctx) => {
   const title = ctx.match?.trim();
@@ -1310,13 +1310,13 @@ bot.api.setMyCommands([
   { command: 'genres',         description: '🎭 Browse by genre' },
   { command: 'random',         description: '🎲 Surprise me' },
   { command: 'library',        description: '📚 Open your library' },
-  { command: 'web',            description: '🌐 Open Mov4u in a browser' },
+  { command: 'web',            description: '🌐 Open Movi4u in a browser' },
   { command: 'request',        description: '📥 Request a title' },
   { command: 'requests',       description: '🛠 View title requests (owner)' },
   { command: 'login',          description: '🔐 Connect Telegram account (QR: /login qr)' },
   { command: 'logout',         description: '🚪 Disconnect Telegram account' },
   { command: 'import',         description: '📤 Import private-channel video (owner)' },
-  { command: 'help',           description: '❓ How to use Mov4u' },
+  { command: 'help',           description: '❓ How to use Movi4u' },
 ]).catch((err) => console.error('[setMyCommands]', err?.message));
 
 // ── Start with concurrent runner ──────────────────────────────────────────────
@@ -1324,4 +1324,4 @@ bot.api.setMyCommands([
 // sequential long-polling), so many users are served simultaneously without blocking.
 run(bot);
 
-console.log('🎬 Mov4u is running with concurrent update processing!');
+console.log('🎬 Movi4u is running with concurrent update processing!');

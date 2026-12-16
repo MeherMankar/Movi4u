@@ -170,7 +170,7 @@ export default function DiscoverHome() {
   return (
     <main className="discover-shell">
       <header className="discover-header">
-        <a className="discover-brand" href={import.meta.env.BASE_URL} aria-label="Mov4u home">MOV4U</a>
+        <a className="discover-brand" href={import.meta.env.BASE_URL} aria-label="Movi4u home">MOVI4U</a>
         <form className="discover-search" role="search" onSubmit={submitSearch}>
           <label className="visually-hidden" htmlFor="catalog-search">Search the catalog</label>
           <Search className="discover-search-icon" size={18} aria-hidden="true" />
@@ -244,7 +244,7 @@ export default function DiscoverHome() {
 
         <section className="discover-content" aria-labelledby="discover-title">
           <div className="discover-intro">
-            <p className="discover-eyebrow">Mov4u</p>
+            <p className="discover-eyebrow">Movi4u</p>
             <h1 id="discover-title">Discover movies and series</h1>
             <p>Browse by type, popularity, genre, or language</p>
           </div>
@@ -394,7 +394,7 @@ export default function DiscoverHome() {
       <footer className="discover-footer">
         <span>Metadata and poster images provided by TMDB.</span>
         <span>This product uses the TMDB API but is not endorsed or certified by TMDB.</span>
-        <span>Mov4u does not host or provide media streams from this catalog.</span>
+        <span>Movi4u does not host or provide media streams from this catalog.</span>
       </footer>
     </main>
   );

@@ -772,8 +772,8 @@ function CinePlayer(props: PlayerProps) {
     if (isVideoProvider(provider)) {
       (p2pVideoRef as { current: HTMLVideoElement | null }).current = provider.video;
       const video = provider.video;
-      if (initialPosition > 5 && Number.isFinite(initialPosition) && !video.dataset.mov4uResumeApplied) {
-        video.dataset.mov4uResumeApplied = '1';
+      if (initialPosition > 5 && Number.isFinite(initialPosition) && !video.dataset.movi4uResumeApplied) {
+        video.dataset.movi4uResumeApplied = '1';
         const resume = () => {
           if (video.currentTime === 0 && video.duration > initialPosition) {
             video.currentTime = initialPosition;
@@ -782,8 +782,8 @@ function CinePlayer(props: PlayerProps) {
         if (video.readyState >= 1) resume();
         else video.addEventListener('loadedmetadata', resume, { once: true });
       }
-      if (!video.dataset.mov4uProgressBound) {
-        video.dataset.mov4uProgressBound = '1';
+      if (!video.dataset.movi4uProgressBound) {
+        video.dataset.movi4uProgressBound = '1';
         let lastSaved = 0;
         video.addEventListener('timeupdate', () => {
           if (!Number.isFinite(video.currentTime) || !Number.isFinite(video.duration) || video.duration <= 0) return;
@@ -1145,7 +1145,7 @@ export default function App() {
       setLibraryItem(updated);
       setLibraryError("");
     } catch (error) {
-      console.error("Could not save playback to the Mov4u library.", error);
+      console.error("Could not save playback to the Movi4u library.", error);
       setLibraryError("Could not save your library on this device.");
     }
   }, [hasMedia, type, title, poster, overview, year, tmdbId, imdbId, initSeason, initEpisode]);
@@ -1159,7 +1159,7 @@ export default function App() {
       setLibraryItem(updated);
       setLibraryError("");
     } catch (error) {
-      console.error("Could not update the Mov4u library.", error);
+      console.error("Could not update the Movi4u library.", error);
       setLibraryError("Could not save your library on this device.");
     }
   }, [libraryItem]);
