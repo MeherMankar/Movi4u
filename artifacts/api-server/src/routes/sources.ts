@@ -1,7 +1,60 @@
 import { Router, type IRouter } from "express";
 import { findSourceAdapter } from "../lib/sourceResolver";
+import {
+  savePlaybackProgress,
+  getPlaybackHistory,
+  getUserPlaybackHistory,
+  deletePlaybackHistory,
+  isDuplicateKeyError,
+} from "@workspace/db/mongo";
 
 const router: IRouter = Router();
+
+router.post("/playback/history", async (req, res) => {
+  const userId = typeof req.body?.userId === "string" ? req.body.userId : "";
+  const mediaId = typeof req.body?.mediaId === "string" ? req.body.mediaId : "";
+  if (!userId || !mediaId) {
+    res.status(400).json({ error: "userId and mediaId are required." });
+    return;
+  }
+  try {
+    const record = await savePlaybackProgress({
+      userId,
+      mediaId,
+      episodeId: typeof req.body?.episodeId === "string" ? req.body.episodeId : "",
+      playbackPosition: Number(req.body?.playbackPosition || 0),
+      duration: Number(req.body?.duration || 0),
+    });
+    res.json(record);
+  } catch (error) {
+    if (isDuplicateKeyError(error)) {
+      res.status(409).json({ error: "Playback history duplicate." });
+      return;
+    }
+    res.status(502).json({ error: "Could not save playback history." });
+  }
+});
+
+router.get("/playback/history/:userId", async (req, res) => {
+  const mediaId = typeof req.query.mediaId === "string" ? req.query.mediaId : "";
+  const episodeId = typeof req.query.episodeId === "string" ? req.query.episodeId : "";
+  if (mediaId) {
+    res.json(await getPlaybackHistory(req.params.userId, mediaId, episodeId));
+    return;
+  }
+  const limit = typeof req.query.limit === "string" ? Number(req.query.limit) : 100;
+  res.json(await getUserPlaybackHistory(req.params.userId, limit));
+});
+
+router.delete("/playback/history/:userId", async (req, res) => {
+  const mediaId = typeof req.query.mediaId === "string" ? req.query.mediaId : "";
+  if (!mediaId) {
+    res.status(400).json({ error: "mediaId is required." });
+    return;
+  }
+  const episodeId = typeof req.query.episodeId === "string" ? req.query.episodeId : "";
+  res.json({ deleted: await deletePlaybackHistory(req.params.userId, mediaId, episodeId) });
+});
 
 router.post("/media/:id/playback", async (req, res) => {
   const provider = typeof req.body?.provider === "string" ? req.body.provider : "";

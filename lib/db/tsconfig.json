@@ -3,6 +3,7 @@
   "compilerOptions": {
     "composite": true,
     "declarationMap": true,
+    "allowJs": true,
     "emitDeclarationOnly": true,
     "outDir": "dist",
     "rootDir": "src",

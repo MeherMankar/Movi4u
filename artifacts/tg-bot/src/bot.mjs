@@ -8,6 +8,24 @@ import QRCode from 'qrcode';
 import { TelegramClient } from 'telegram';
 import { StringSession } from 'telegram/sessions/index.js';
 import { parsePrivateMessageLink, videoExtensionFor } from './importSupport.mjs';
+import {
+  registerChannel,
+  upsertMediaItem,
+  createMediaSource,
+  createTelegramMedia,
+  findByTelegramMessage,
+  findMediaSourceByReference,
+  createIndexingJob,
+  updateIndexingJob,
+  completeIndexingJob,
+  failIndexingJob,
+  cancelIndexingJob,
+  updateChannelCheckpoint,
+  isDuplicateKeyError,
+  findExpiredSources,
+  getMongoHealth,
+  initializeMongoDatabase,
+} from '@workspace/db/mongo';
 
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 const TMDB_KEY = process.env.TMDB_API_KEY;
@@ -38,6 +56,12 @@ const activeUserbotLogins = new Set();
 
 if (!TOKEN) throw new Error('TELEGRAM_BOT_TOKEN is not set');
 if (!TMDB_KEY) console.warn('[Movi4u] TMDB_API_KEY not set — search/providers disabled');
+
+if (process.env.MONGO_URI) {
+  await initializeMongoDatabase();
+} else if (process.env.ENABLE_TELEGRAM_INDEXER === 'true') {
+  throw new Error('MONGO_URI must be set when Telegram indexing is enabled.');
+}
 
 // Cache bot username so we don't call getMe() on every group message
 let _botUsername = '';
@@ -655,6 +679,64 @@ async function importPrivateChannelVideo(link, titleOverride) {
   const title = String(titleOverride || defaultTitle).trim().slice(0, 120);
   if (!title) throw new Error('Enter a title for this movie.');
   const source = `telegram:channel:-100${channelId}:${messageId}`;
+  const telegramChatId = `-100${channelId}`;
+  let mediaItem;
+  try {
+    mediaItem = await upsertMediaItem({
+      mediaType: 'movie',
+      title,
+      releaseYear: undefined,
+      posterPath: null,
+      metadata: {
+        telegramChatId,
+        telegramMessageId: messageId,
+        authorizedImport: true,
+      },
+    });
+  } catch (error) {
+    if (!isDuplicateKeyError(error)) throw error;
+  }
+
+  let mediaSource = await findMediaSourceByReference('telegram', source);
+  if (!mediaSource && mediaItem?.id) {
+    try {
+      mediaSource = await createMediaSource({
+        mediaId: String(mediaItem.id),
+        provider: 'telegram',
+        sourceType: 'telegram_document',
+        sourceReference: source,
+        quality: null,
+        language: null,
+        container: extension,
+        mimeType: String(document.mimeType || '').toLowerCase() || null,
+        status: 'available',
+        supportsRange: true,
+        lastCheckedAt: new Date(),
+        expiresAt: null,
+      });
+    } catch (error) {
+      if (!isDuplicateKeyError(error)) throw error;
+      mediaSource = await findMediaSourceByReference('telegram', source);
+    }
+  }
+
+  if (!(await findByTelegramMessage(telegramChatId, messageId))) {
+    try {
+      await createTelegramMedia({
+        sourceId: mediaSource?.id ? String(mediaSource.id) : null,
+        telegramChatId,
+        telegramMessageId: messageId,
+        fileReference: source,
+        fileUniqueId: document.id ? String(document.id) : null,
+        fileSize,
+        mimeType: String(document.mimeType || '').toLowerCase() || null,
+        originalFilename: originalName,
+      });
+    } catch (error) {
+      if (!isDuplicateKeyError(error)) throw error;
+    }
+  }
+
   const watchUrl = new URL(MINI_APP_BASE);
   watchUrl.searchParams.set('source', source);
   watchUrl.searchParams.set('title', title);
@@ -928,6 +1010,15 @@ bot.command('channels', async (ctx) => {
       .filter((dialog) => dialog.isChannel || dialog.isGroup)
       .slice(0, 40)
       .map((dialog) => `• ${dialog.title || 'Untitled'} (${dialog.id})`);
+    for (const dialog of dialogs) {
+      if (!dialog.isChannel && !dialog.isGroup) continue;
+      await registerChannel({
+        telegramChatId: String(dialog.id),
+        title: dialog.title || 'Untitled',
+        channelType: dialog.isChannel ? 'channel' : 'group',
+        indexingEnabled: true,
+      });
+    }
     await ctx.reply(channels.length
       ? `Accessible channels and groups:\n${channels.join('\n')}`
       : 'No accessible channels or groups were found.');
@@ -959,11 +1050,61 @@ bot.command(['scan', 'sync'], async (ctx) => {
         if (!dialog.entity || state?.stop) break;
         if (!dialog.isChannel && !dialog.isGroup) continue;
         state.scannedChannels++;
+        let channelRecord;
+        try {
+          channelRecord = await registerChannel({
+            telegramChatId: String(dialog.id),
+            title: dialog.title || 'Untitled',
+            channelType: dialog.isChannel ? 'channel' : 'group',
+            indexingEnabled: true,
+          });
+        } catch (error) {
+          if (!isDuplicateKeyError(error)) throw error;
+        }
+        const job = channelRecord?.id
+          ? await createIndexingJob({
+              channelId: String(channelRecord.id),
+              status: 'running',
+              lastProcessedMessageId: null,
+              retryCount: 0,
+            })
+          : null;
+        if (job?.id) state.jobId = String(job.id);
         const messages = await client.getMessages(dialog.entity, { limit: 100 });
+        let lastMessageId = 0;
         for (const message of messages) {
           if (state.stop) break;
           const document = message?.media?.document;
-          if (document && videoExtensionFor(document)) state.processed++;
+          if (document && videoExtensionFor(document)) {
+            state.processed++;
+            if (!(await findByTelegramMessage(String(dialog.id), Number(message.id)))) {
+              try {
+                await createTelegramMedia({
+                  sourceId: null,
+                  telegramChatId: String(dialog.id),
+                  telegramMessageId: Number(message.id),
+                  fileReference: `telegram:channel:${dialog.id}:${message.id}`,
+                  fileUniqueId: document.id ? String(document.id) : null,
+                  fileSize: Number(document.size) || null,
+                  mimeType: String(document.mimeType || '').toLowerCase() || null,
+                  originalFilename: null,
+                });
+              } catch (error) {
+                if (!isDuplicateKeyError(error)) throw error;
+              }
+            }
+          }
+          if (Number(message.id) > lastMessageId) lastMessageId = Number(message.id);
+        }
+        if (job?.id) {
+          if (state.stop) {
+            await cancelIndexingJob(String(job.id));
+          } else {
+            await completeIndexingJob(String(job.id), lastMessageId || undefined);
+          }
+        }
+        if (channelRecord?.id && lastMessageId) {
+          await updateChannelCheckpoint(String(channelRecord.id), lastMessageId);
         }
         await new Promise((resolve) => setTimeout(resolve, 1200));
       }
@@ -972,6 +1113,9 @@ bot.command(['scan', 'sync'], async (ctx) => {
       if (state) {
         state.running = false;
         state.error = error?.message || 'Unknown scan error';
+        if (state.jobId) {
+          await failIndexingJob(state.jobId, state.error).catch(() => {});
+        }
       }
     }
   });
@@ -994,6 +1138,9 @@ bot.command('stopscan', async (ctx) => {
   const state = indexingState.get(String(ctx.from.id));
   if (!state?.running) return ctx.reply('No Telegram scan is running.');
   state.stop = true;
+  if (state.jobId) {
+    await cancelIndexingJob(state.jobId).catch(() => {});
+  }
   await ctx.reply('🛑 Stop requested. The scan will stop after the current channel.');
 });
 

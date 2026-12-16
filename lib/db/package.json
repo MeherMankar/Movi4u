@@ -5,10 +5,15 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./schema": "./src/schema/index.ts"
+    "./schema": "./src/schema/index.ts",
+    "./mongo": {
+      "types": "./src/mongo.d.ts",
+      "default": "./src/mongo.mjs"
+    }
   },
   "scripts": {
-    "indexes": "tsx src/setupIndexes.ts"
+    "indexes": "tsx src/setupIndexes.ts",
+    "test": "node --test src/*.test.mjs"
   },
   "dependencies": {
     "mongodb": "^6.20.0",

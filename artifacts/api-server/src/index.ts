@@ -1,5 +1,6 @@
 import app from "./app";
 import { logger } from "./lib/logger";
+import { initializeMongoDatabase, disconnectMongo, getMongoHealth } from "@workspace/db/mongo";
 
 const rawPort = process.env["PORT"];
 if (!process.env["MONGO_URI"]) {
@@ -26,11 +27,33 @@ if (Number.isNaN(port) || port <= 0) {
   throw new Error(`Invalid PORT value: "${rawPort}"`);
 }
 
-app.listen(port, (err) => {
-  if (err) {
-    logger.error({ err }, "Error listening on port");
+async function start() {
+  try {
+    await initializeMongoDatabase();
+    logger.info("MongoDB initialized");
+  } catch (error) {
+    logger.fatal({ err: error instanceof Error ? error.message : String(error) }, "MongoDB initialization failed");
     process.exit(1);
   }
 
-  logger.info({ port }, "Server listening");
-});
+  app.listen(port, (err) => {
+    if (err) {
+      logger.error({ err }, "Error listening on port");
+      void disconnectMongo();
+      process.exit(1);
+    }
+    logger.info({ port }, "Server listening");
+  });
+}
+
+async function shutdown(signal: string) {
+  logger.info({ signal }, "Graceful shutdown started");
+  await disconnectMongo();
+  process.exit(0);
+}
+
+process.once("SIGINT", () => void shutdown("SIGINT"));
+process.once("SIGTERM", () => void shutdown("SIGTERM"));
+
+void getMongoHealth();
+void start();

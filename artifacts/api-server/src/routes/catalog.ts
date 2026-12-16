@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { logger } from "../lib/logger";
+import { upsertMediaItem } from "@workspace/db/mongo";
 
 const router = Router();
 const TMDB_BASE = "https://api.themoviedb.org/3";
@@ -142,6 +143,22 @@ router.get("/catalog", async (req, res) => {
         genreIds: item.genre_ids ?? [],
       }))
       .filter((item) => item.title.length > 0);
+
+    await Promise.all(results.map((item) => upsertMediaItem({
+      tmdbId: item.id,
+      mediaType: typeValue,
+      title: item.title,
+      releaseYear: item.releaseDate ? Number(item.releaseDate.slice(0, 4)) : undefined,
+      posterPath: item.posterPath,
+      metadata: {
+        overview: item.overview,
+        voteAverage: item.voteAverage,
+        originalLanguage: item.originalLanguage,
+        genreIds: item.genreIds,
+      },
+    }))).catch((error) => {
+      logger.warn({ err: error instanceof Error ? error.message : String(error) }, "catalog MongoDB upsert failed");
+    });
 
     res.json({
       results,

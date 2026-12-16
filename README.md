@@ -152,3 +152,17 @@ Import only content you are authorized to stream. Telegram watch links require s
 The web library is stored in browser local storage and is not synchronized across devices or Telegram accounts. It includes Continue watching, Watchlist, and Liked shelves.
 
 New Telegram imports store only a refreshable Telegram message reference and metadata. Complete movie files are not downloaded or stored permanently by the application server.
+
+## MongoDB setup
+
+Set `MONGO_URI` and `MONGO_DB_NAME` for API and Telegram workers. API startup initializes MongoDB and creates required indexes before listening. Run the index setup separately when needed:
+
+```bash
+pnpm --filter @workspace/db run indexes
+```
+
+To run isolated MongoDB repository tests against a dedicated test database:
+
+```bash
+MONGO_TEST_URI=mongodb://127.0.0.1:27017 MONGO_TEST_DB_NAME=movi4u_test pnpm --filter @workspace/db test
+```
