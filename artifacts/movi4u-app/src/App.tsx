@@ -15,20 +15,32 @@ import {
 
 const API_BASE = '/api';
 const IMPORTED_VIDEO_MIME_TYPES = {
+  '3g2': 'video/object',
   '3gp': 'video/3gp',
+  'asf': 'video/object',
   'avi': 'video/avi',
+  'f4v': 'video/object',
+  'flv': 'video/object',
+  'm2ts': 'video/object',
   'm4v': 'video/mp4',
   'mkv': 'video/object',
   'mov': 'video/object',
+  'mpg': 'video/mpeg',
+  'mpeg': 'video/mpeg',
   'mp4': 'video/mp4',
+  'mts': 'video/object',
+  'ogv': 'video/ogg',
+  'ts': 'video/object',
+  'vob': 'video/mpeg',
   'webm': 'video/webm',
+  'wmv': 'video/object',
 } as const;
 type ImportedVideoMimeType = (typeof IMPORTED_VIDEO_MIME_TYPES)[keyof typeof IMPORTED_VIDEO_MIME_TYPES];
 
 function importedVideoMimeType(source: string): ImportedVideoMimeType {
   const extension = source.split('.').pop()?.toLowerCase() || '';
   return Object.entries(IMPORTED_VIDEO_MIME_TYPES)
-    .find(([supportedExtension]) => supportedExtension === extension)?.[1] || 'video/mp4';
+    .find(([supportedExtension]) => supportedExtension === extension)?.[1] || 'video/object';
 }
 
 // Resolve poster to a full URL — poster can be a TMDB path (/abc.jpg) or a
@@ -750,6 +762,9 @@ function CinePlayer(props: PlayerProps) {
 
   const playerRef = useRef<MediaPlayerInstance>(null);
   const topBarRef = useRef<HTMLDivElement>(null);
+  const [playbackError, setPlaybackError] = useState(false);
+
+  useEffect(() => { setPlaybackError(false); }, [hlsSrc, directSrc]);
 
   // Update the autoFullscreen ref on every render so the one-shot effect below
   // always reads the latest value without being a dependency.
@@ -864,6 +879,7 @@ function CinePlayer(props: PlayerProps) {
       onProviderChange={onProviderChange}
       onPlay={onPlay}
       onAutoPlayFail={onAutoPlayFail}
+      onError={() => setPlaybackError(true)}
     >
       {/* Blurred poster backdrop */}
       {poster && (
@@ -878,6 +894,14 @@ function CinePlayer(props: PlayerProps) {
       {/* Video + Vidstack's DefaultVideoLayout (controls, center play, progress, settings) */}
       <MediaProvider />
       <DefaultVideoLayout icons={defaultLayoutIcons} />
+
+      {playbackError && (
+        <div className="cine-playback-error" role="alert">
+          <strong>This video could not be played in this browser.</strong>
+          <span>Playback depends on the audio and video codecs inside the file, not just its extension. Try another browser or a player such as VLC.</span>
+          {directSrc && <a href={directSrc} download>Download video</a>}
+        </div>
+      )}
 
       {/* ── Top bar overlay ─────────────────────────────────────────── */}
       {/* Starts hidden; opacity/pointer-events synced to Vidstack controlsVisible */}

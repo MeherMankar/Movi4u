@@ -9,19 +9,31 @@ const storageDir = process.env.MOVIE_STORAGE_DIR
   ? path.resolve(projectRoot, process.env.MOVIE_STORAGE_DIR)
   : path.join(projectRoot, "data", "movies");
 const mimeTypes: Record<string, string> = {
+  "3g2": "video/3gpp2",
   "3gp": "video/3gpp",
+  "asf": "video/x-ms-asf",
   "avi": "video/x-msvideo",
+  "f4v": "video/mp4",
+  "flv": "video/x-flv",
+  "m2ts": "video/mp2t",
   "m4v": "video/x-m4v",
   "mkv": "video/x-matroska",
   "mov": "video/quicktime",
+  "mpg": "video/mpeg",
+  "mpeg": "video/mpeg",
   "mp4": "video/mp4",
+  "mts": "video/mp2t",
+  "ogv": "video/ogg",
+  "ts": "video/mp2t",
+  "vob": "video/mpeg",
   "webm": "video/webm",
+  "wmv": "video/x-ms-wmv",
 };
 
 router.get("/imported-movies", (req, res, next) => {
   const source = req.query.source;
   const match = typeof source === "string" ? source.match(
-    /^([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.(3gp|avi|m4v|mkv|mov|mp4|webm)$/i,
+    /^([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.(3g2|3gp|asf|avi|f4v|flv|m2ts|m4v|mkv|mov|mpg|mpeg|mp4|mts|ogv|ts|vob|webm|wmv)$/i,
   ) : null;
   if (!match) {
     res.status(404).json({ error: "Imported video not found." });

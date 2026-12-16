@@ -1,13 +1,23 @@
-const VIDEO_EXTENSIONS = new Set(["3gp", "avi", "m4v", "mkv", "mov", "mp4", "webm"]);
+const VIDEO_EXTENSIONS = new Set([
+  "3g2", "3gp", "asf", "avi", "f4v", "flv", "m2ts", "m4v", "mkv",
+  "mov", "mp4", "mpeg", "mpg", "mts", "ogv", "ts", "vob", "webm", "wmv",
+]);
 
 const MIME_EXTENSIONS = new Map([
+  ["video/3gpp2", "3g2"],
   ["video/3gpp", "3gp"],
+  ["video/mpeg", "mpeg"],
+  ["video/mp2t", "ts"],
   ["video/mp4", "mp4"],
+  ["video/ogg", "ogv"],
   ["video/quicktime", "mov"],
   ["video/webm", "webm"],
-  ["video/x-matroska", "mkv"],
-  ["video/x-msvideo", "avi"],
+  ["video/x-flv", "flv"],
   ["video/x-m4v", "m4v"],
+  ["video/x-matroska", "mkv"],
+  ["video/x-ms-asf", "asf"],
+  ["video/x-msvideo", "avi"],
+  ["video/x-ms-wmv", "wmv"],
 ]);
 
 export function parsePrivateMessageLink(value) {

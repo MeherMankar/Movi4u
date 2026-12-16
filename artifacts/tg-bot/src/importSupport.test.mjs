@@ -36,3 +36,18 @@ test("accepts known video extensions and rejects unknown file types", () => {
     attributes: [{ className: "DocumentAttributeFilename", fileName: "movie.mp4" }],
   }), null);
 });
+
+test("recognizes common video containers and transport streams", () => {
+  for (const extension of [
+    "3g2", "3gp", "asf", "avi", "f4v", "flv", "m2ts", "m4v", "mkv",
+    "mov", "mp4", "mpeg", "mpg", "mts", "ogv", "ts", "vob", "webm", "wmv",
+  ]) {
+    assert.equal(videoExtensionFor({
+      mimeType: "application/octet-stream",
+      attributes: [
+        { className: "DocumentAttributeVideo" },
+        { className: "DocumentAttributeFilename", fileName: `video.${extension}` },
+      ],
+    }), extension);
+  }
+});

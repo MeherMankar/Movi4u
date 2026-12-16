@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 
+const VIDEO_FILE_TYPES = ".3g2,.3gp,.asf,.avi,.f4v,.flv,.m2ts,.m4v,.mkv,.mov,.mp4,.mpeg,.mpg,.mts,.ogv,.ts,.vob,.webm,.wmv,video/*";
+
 export default function LocalVideoPlayer() {
   const [file, setFile] = useState<File | null>(null);
   const [source, setSource] = useState("");
@@ -40,7 +42,7 @@ export default function LocalVideoPlayer() {
       <input
         ref={inputRef}
         type="file"
-        accept="video/*"
+        accept={VIDEO_FILE_TYPES}
         hidden
         onChange={selectFile}
       />
@@ -73,7 +75,7 @@ export default function LocalVideoPlayer() {
             autoPlay
             playsInline
             aria-label={`Play ${file.name}`}
-            onError={() => setPlaybackError("This browser could not play the selected video file.")}
+            onError={() => setPlaybackError("This browser could not decode the selected file. Browser support depends on its audio and video codecs; try another browser or a player such as VLC.")}
           />
         )}
         {playbackError && <p className="local-player-error" role="alert">{playbackError}</p>}
