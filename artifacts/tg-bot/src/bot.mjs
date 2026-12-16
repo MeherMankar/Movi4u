@@ -1,7 +1,7 @@
 import { Bot } from 'grammy';
 import { run } from '@grammyjs/runner';
 import { randomUUID } from 'node:crypto';
-import { mkdir, rename, rm, stat } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TelegramClient } from 'telegram';
@@ -29,7 +29,10 @@ const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 
 const MOVIE_STORAGE_DIR = process.env.MOVIE_STORAGE_DIR
   ? path.resolve(PROJECT_ROOT, process.env.MOVIE_STORAGE_DIR)
   : path.join(PROJECT_ROOT, 'data', 'movies');
+const USERBOT_SESSION_FILE = path.join(MOVIE_STORAGE_DIR, 'telegram-userbot.session');
 let userbotClientPromise;
+const userbotLoginWaiters = new Map();
+const activeUserbotLogins = new Set();
 
 if (!TOKEN) throw new Error('TELEGRAM_BOT_TOKEN is not set');
 if (!TMDB_KEY) console.warn('[Mov4u] TMDB_API_KEY not set — search/providers disabled');
@@ -402,25 +405,147 @@ function buildMultiResultKeyboard(results) {
 // ── Bot init ─────────────────────────────────────────────────────────────────
 const bot = new Bot(TOKEN);
 
-function getUserbotClient() {
+bot.use(async (ctx, next) => {
+  const text = ctx.message?.text;
+  const userId = String(ctx.from?.id);
+  const loginWaiter = userbotLoginWaiters.get(userId);
+  if (typeof text === 'string' && loginWaiter && ctx.chat?.type === 'private' &&
+      String(ctx.chat.id) === OWNER_ID) {
+    try {
+      await ctx.deleteMessage();
+    } catch (error) {
+      console.error('[userbot login message delete]', error?.message || error);
+      loginWaiter.reject(new Error('Could not delete the login message. Sign-in was stopped to protect your credentials.'));
+      return;
+    }
+    if (text.trim().toLowerCase() === '/cancel') {
+      loginWaiter.reject(new Error('Sign-in canceled.'));
+      return;
+    }
+    loginWaiter.resolve(text);
+    return;
+  }
+  await next();
+});
+
+async function readUserbotSession() {
+  if (USERBOT_SESSION) return USERBOT_SESSION;
+  try {
+    return (await readFile(USERBOT_SESSION_FILE, 'utf8')).trim();
+  } catch (error) {
+    if (error?.code === 'ENOENT') return '';
+    throw error;
+  }
+}
+
+async function getUserbotClient() {
   if (!Number.isSafeInteger(USERBOT_API_ID) || USERBOT_API_ID <= 0 ||
-      !USERBOT_API_HASH || !USERBOT_SESSION) {
-    throw new Error('Private-channel imports are not configured. Set TELEGRAM_API_ID, TELEGRAM_API_HASH, and TELEGRAM_USERBOT_SESSION.');
+      !USERBOT_API_HASH) {
+    throw new Error('Set TELEGRAM_API_ID and TELEGRAM_API_HASH, then sign in with /login.');
+  }
+  if (activeUserbotLogins.has(OWNER_ID)) {
+    throw new Error('Userbot sign-in is still in progress. Try the import again when it finishes.');
   }
   if (!userbotClientPromise) {
     userbotClientPromise = (async () => {
-      const client = new TelegramClient(new StringSession(USERBOT_SESSION), USERBOT_API_ID, USERBOT_API_HASH, {
+      const session = await readUserbotSession();
+      if (!session) throw new Error('Sign in to your Telegram account first with /login.');
+      const client = new TelegramClient(new StringSession(session), USERBOT_API_ID, USERBOT_API_HASH, {
         connectionRetries: 5,
       });
-      await client.connect();
-      await client.getMe();
-      return client;
+      try {
+        await client.connect();
+        await client.getMe();
+        return client;
+      } catch (error) {
+        await client.disconnect().catch((disconnectError) => {
+          console.warn('[userbot connection cleanup]', disconnectError?.message || disconnectError);
+        });
+        throw error;
+      }
     })().catch((error) => {
       userbotClientPromise = undefined;
       throw error;
     });
   }
   return userbotClientPromise;
+}
+
+function waitForUserbotLoginReply(userId, chatId, prompt) {
+  return new Promise((resolve, reject) => {
+    const key = String(userId);
+    const timeout = setTimeout(() => {
+      userbotLoginWaiters.delete(key);
+      reject(new Error('Sign-in timed out. Start again with /login.'));
+    }, 5 * 60 * 1000);
+    timeout.unref?.();
+
+    userbotLoginWaiters.set(key, {
+      resolve(value) {
+        clearTimeout(timeout);
+        userbotLoginWaiters.delete(key);
+        resolve(value);
+      },
+      reject(error) {
+        clearTimeout(timeout);
+        userbotLoginWaiters.delete(key);
+        reject(error);
+      },
+    });
+
+    bot.api.sendMessage(chatId, `${prompt}\nSend /cancel to stop sign-in.`)
+      .catch((error) => userbotLoginWaiters.get(key)?.reject(error));
+  });
+}
+
+async function runUserbotLogin(ctx) {
+  const userId = String(ctx.from.id);
+  if (!Number.isSafeInteger(USERBOT_API_ID) || USERBOT_API_ID <= 0 || !USERBOT_API_HASH) {
+    throw new Error('Set TELEGRAM_API_ID and TELEGRAM_API_HASH before signing in.');
+  }
+  if (activeUserbotLogins.has(userId)) {
+    throw new Error('Sign-in is already in progress. Send the requested value or /cancel.');
+  }
+
+  activeUserbotLogins.add(userId);
+  let client;
+  try {
+    if (USERBOT_SESSION) throw new Error('Unset TELEGRAM_USERBOT_SESSION to sign in through this chat.');
+    if (await readUserbotSession()) throw new Error('A userbot session is already saved. Use /logout first.');
+    client = new TelegramClient(new StringSession(''), USERBOT_API_ID, USERBOT_API_HASH, {
+      connectionRetries: 5,
+    });
+    await client.start({
+      phoneNumber: () => waitForUserbotLoginReply(userId, ctx.chat.id, 'Send your Telegram phone number with country code.'),
+      phoneCode: () => waitForUserbotLoginReply(userId, ctx.chat.id, 'Send the Telegram login code.'),
+      password: () => waitForUserbotLoginReply(userId, ctx.chat.id, 'Send your Telegram two-step verification password.'),
+      onError: (error) => console.error('[userbot login]', error?.message || error),
+    });
+
+    const session = client.session.save();
+    await mkdir(MOVIE_STORAGE_DIR, { recursive: true });
+    const temporaryFile = `${USERBOT_SESSION_FILE}.${randomUUID()}.tmp`;
+    try {
+      await writeFile(temporaryFile, session, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+      await rename(temporaryFile, USERBOT_SESSION_FILE);
+    } catch (error) {
+      await rm(temporaryFile, { force: true });
+      throw error;
+    }
+
+    userbotClientPromise = Promise.resolve(client);
+  } catch (error) {
+    if (client) {
+      userbotClientPromise = undefined;
+      await client.disconnect().catch((disconnectError) => {
+        console.warn('[userbot login disconnect]', disconnectError?.message || disconnectError);
+      });
+    }
+    throw error;
+  } finally {
+    activeUserbotLogins.delete(userId);
+    userbotLoginWaiters.get(userId)?.reject(new Error('Sign-in ended.'));
+  }
 }
 
 async function importPrivateChannelVideo(link, titleOverride) {
@@ -662,7 +787,7 @@ bot.command('help', async (ctx) => {
     `/library — Open your personal library\n` +
     `/web — Open Mov4u in a browser\n` +
     `/request &lt;title&gt; — Ask the owner to add a title\n\n` +
-    `${OWNER_ID ? '/import &lt;private post link&gt; | &lt;title&gt; — Import a video (owner only)\n\n' : ''}` +
+    `${OWNER_ID ? '/login — Connect your Telegram account (owner only)\n/logout — Disconnect the userbot account\n/import &lt;private post link&gt; | &lt;title&gt; — Import a video\n\n' : ''}` +
     `<b>Each result shows:</b>\n` +
     `• IMDB rating &amp; runtime\n` +
     `• Full plot overview &amp; cast\n` +
@@ -671,6 +796,46 @@ bot.command('help', async (ctx) => {
     `<i>In groups: just type a movie name — I search automatically!</i>`,
     { parse_mode: 'HTML' }
   );
+});
+
+bot.command('login', async (ctx) => {
+  if (!OWNER_ID || String(ctx.from?.id) !== OWNER_ID || ctx.chat.type !== 'private') {
+    return ctx.reply('This command is only available to the configured bot owner in a private chat.');
+  }
+
+  await ctx.reply(
+    '🔐 Telegram sign-in will ask for your phone number, login code, and 2-step password if enabled. ' +
+    'Send each value only in this private chat; I will delete each reply after receiving it.',
+  );
+  try {
+    await runUserbotLogin(ctx);
+    await ctx.reply('✅ Telegram account connected. You can now use /import.');
+  } catch (error) {
+    console.error('[userbot login]', error?.message || error);
+    await ctx.reply(`❌ Sign-in failed: ${error?.message || 'Unknown error'}`);
+  }
+});
+
+bot.command('logout', async (ctx) => {
+  if (!OWNER_ID || String(ctx.from?.id) !== OWNER_ID || ctx.chat.type !== 'private') {
+    return ctx.reply('This command is only available to the configured bot owner in a private chat.');
+  }
+  if (USERBOT_SESSION) {
+    return ctx.reply('The session is configured with TELEGRAM_USERBOT_SESSION. Remove that environment variable to disconnect it.');
+  }
+
+  userbotLoginWaiters.get(String(ctx.from.id))?.reject(new Error('Sign-in canceled by the owner.'));
+  if (userbotClientPromise) {
+    try {
+      const client = await userbotClientPromise;
+      await client.disconnect();
+    } catch (error) {
+      console.warn('[userbot logout]', error?.message || error);
+    }
+  }
+  userbotClientPromise = undefined;
+  await rm(USERBOT_SESSION_FILE, { force: true });
+  await ctx.reply('✅ Telegram account disconnected and its saved session removed.');
 });
 
 bot.command('import', async (ctx) => {
@@ -1059,6 +1224,8 @@ bot.api.setMyCommands([
   { command: 'web',            description: '🌐 Open Mov4u in a browser' },
   { command: 'request',        description: '📥 Request a title' },
   { command: 'requests',       description: '🛠 View title requests (owner)' },
+  { command: 'login',          description: '🔐 Connect Telegram account (owner)' },
+  { command: 'logout',         description: '🚪 Disconnect Telegram account' },
   { command: 'import',         description: '📤 Import private-channel video (owner)' },
   { command: 'help',           description: '❓ How to use Mov4u' },
 ]).catch((err) => console.error('[setMyCommands]', err?.message));
