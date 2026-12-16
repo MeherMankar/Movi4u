@@ -1329,8 +1329,13 @@ export default function App() {
     setIframePlayerIdx(0);
 
     if (sourceId) {
-      setDirectMimeType(importedVideoMimeType(sourceId));
-      setDirectSrc(`${API_BASE}/imported-movies?source=${encodeURIComponent(sourceId)}`);
+      if (sourceId.startsWith('telegram:')) {
+        setDirectMimeType('video/mp4');
+        setDirectSrc(`${API_BASE}/telegram/stream/${encodeURIComponent(sourceId)}`);
+      } else {
+        setDirectMimeType(importedVideoMimeType(sourceId));
+        setDirectSrc(`${API_BASE}/imported-movies?source=${encodeURIComponent(sourceId)}`);
+      }
       setPlayerMode('vidstack');
       setAppMode('playing');
       return;

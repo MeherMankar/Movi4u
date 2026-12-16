@@ -9,6 +9,8 @@ import sflixUrlRouter from "./sflixUrl";
 import spProxyRouter from "./spProxy";
 import catalogRouter from "./catalog";
 import importedMoviesRouter from "./importedMovies";
+import sourcesRouter from "./sources";
+import telegramStreamRouter from "./telegramStream";
 
 const router: IRouter = Router();
 
@@ -22,5 +24,7 @@ router.use(sflixUrlRouter);
 router.use(spProxyRouter);
 router.use(catalogRouter);
 router.use(importedMoviesRouter);
+router.use(sourcesRouter);
+router.use(telegramStreamRouter);
 
 export default router;

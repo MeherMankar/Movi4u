@@ -13,6 +13,86 @@ tags:
   - name: catalog
     description: TMDB-backed metadata catalog
 paths:
+  /media/{id}/playback:
+    post:
+      operationId: requestMediaPlayback
+      summary: Resolve an authorized media source
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [provider, reference]
+              properties:
+                provider:
+                  type: string
+                  enum: [direct, telegram]
+                reference:
+                  type: string
+      responses:
+        "200":
+          description: A validated playback source
+        "410":
+          description: Source expired
+        "422":
+          description: Invalid or unsupported source
+  /sources/{id}/health:
+    get:
+      operationId: getMediaSourceHealth
+      summary: Check a persisted source
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "404":
+          description: Source not persisted or not found
+  /telegram/stream/{sourceId}:
+    get:
+      operationId: streamTelegramMedia
+      summary: Stream an authorized Telegram document by Range
+      parameters:
+        - name: sourceId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: Range
+          in: header
+          required: false
+          schema:
+            type: string
+            example: bytes=0-1048575
+      responses:
+        "200":
+          description: Full media response
+        "206":
+          description: Partial media response
+        "416":
+          description: Range not satisfiable
+        "503":
+          description: Telegram streaming disabled or unavailable
+    head:
+      operationId: inspectTelegramMedia
+      summary: Inspect Telegram media length and MIME type
+      parameters:
+        - name: sourceId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Media metadata
   /catalog:
     get:
       operationId: getCatalog

@@ -19,5 +19,25 @@ services:
       # e.g. https://he-g1m4.onrender.com
       - key: PLAYER_URL
         sync: false
+      - key: MONGO_URI
+        sync: false
+      - key: MONGO_DB_NAME
+        sync: false
+      - key: PUBLIC_APP_URL
+        sync: false
+      - key: API_BASE_URL
+        sync: false
+      - key: MEDIA_STREAM_SECRET
+        sync: false
+      - key: SOURCE_CHECK_TIMEOUT_MS
+        value: "10000"
+      - key: MAX_CONCURRENT_STREAMS
+        value: "4"
+      - key: ENABLE_TELEGRAM_BOT
+        value: "false"
+      - key: ENABLE_TELEGRAM_INDEXER
+        value: "false"
+      - key: ENABLE_TELEGRAM_STREAMING
+        value: "false"
     healthCheckPath: /api/health
     autoDeploy: false

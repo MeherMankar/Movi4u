@@ -654,30 +654,18 @@ async function importPrivateChannelVideo(link, titleOverride) {
   const defaultTitle = path.parse(originalName).name.replace(/[._]+/g, ' ').trim() || 'Imported movie';
   const title = String(titleOverride || defaultTitle).trim().slice(0, 120);
   if (!title) throw new Error('Enter a title for this movie.');
-
-  const id = randomUUID();
-  const source = `${id}.${extension}`;
-  const destination = path.join(MOVIE_STORAGE_DIR, source);
-  const temporary = `${destination}.part`;
-  await mkdir(MOVIE_STORAGE_DIR, { recursive: true });
-
-  try {
-    await client.downloadMedia(message, { outputFile: temporary });
-    const downloaded = await stat(temporary);
-    if (downloaded.size !== fileSize || downloaded.size > MAX_IMPORTED_VIDEO_BYTES) {
-      throw new Error('The downloaded video is incomplete or exceeds the configured size limit.');
-    }
-    await rename(temporary, destination);
-  } catch (error) {
-    await rm(temporary, { force: true });
-    throw error;
-  }
-
+  const source = `telegram:channel:-100${channelId}:${messageId}`;
   const watchUrl = new URL(MINI_APP_BASE);
   watchUrl.searchParams.set('source', source);
   watchUrl.searchParams.set('title', title);
   watchUrl.searchParams.set('type', 'movie');
-  return { title, watchUrl: watchUrl.toString(), size: fileSize };
+  return {
+    title,
+    watchUrl: watchUrl.toString(),
+    size: fileSize,
+    container: extension,
+    mimeType: String(document.mimeType || '').toLowerCase(),
+  };
 }
 
 // ── Safe send helpers (use bot.api for fire-and-forget from shared handlers) ──
@@ -858,7 +846,7 @@ bot.command('help', async (ctx) => {
     `/library — Open your personal library\n` +
     `/web — Open Movi4u in a browser\n` +
     `/request &lt;title&gt; — Ask the owner to add a title\n\n` +
-    `${OWNER_ID ? '/login [qr|sms] — Connect your Telegram account (owner only)\n/logout — Disconnect the userbot account\n/import &lt;private post link&gt; | &lt;title&gt; — Import a video\n\n' : ''}` +
+    `${OWNER_ID ? '/login [qr|sms] — Connect your Telegram account (owner only)\n/logout — Disconnect the userbot account\n/addmovie &lt;private post link&gt; | &lt;title&gt; — Add an authorized video reference\n/import &lt;private post link&gt; | &lt;title&gt; — Legacy import alias\n/channels — List accessible chats\n/scan, /sync — Start an incremental background scan\n/scanstatus — Show scan progress\n/stopscan — Stop the active scan\n\n' : ''}` +
     `<b>Each result shows:</b>\n` +
     `• IMDB rating &amp; runtime\n` +
     `• Full plot overview &amp; cast\n` +
@@ -927,6 +915,88 @@ bot.command('logout', async (ctx) => {
   await ctx.reply('✅ Telegram account disconnected and its saved session removed.');
 });
 
+const indexingState = new Map();
+
+bot.command('channels', async (ctx) => {
+  if (!OWNER_ID || String(ctx.from?.id) !== OWNER_ID || ctx.chat.type !== 'private') {
+    return ctx.reply('This command is only available to the configured bot owner in a private chat.');
+  }
+  try {
+    const client = await getUserbotClient();
+    const dialogs = await client.getDialogs({ limit: 500 });
+    const channels = dialogs
+      .filter((dialog) => dialog.isChannel || dialog.isGroup)
+      .slice(0, 40)
+      .map((dialog) => `• ${dialog.title || 'Untitled'} (${dialog.id})`);
+    await ctx.reply(channels.length
+      ? `Accessible channels and groups:\n${channels.join('\n')}`
+      : 'No accessible channels or groups were found.');
+  } catch (error) {
+    await ctx.reply(`❌ Could not load channels: ${error?.message || 'Unknown error'}`);
+  }
+});
+
+bot.command(['scan', 'sync'], async (ctx) => {
+  if (!OWNER_ID || String(ctx.from?.id) !== OWNER_ID || ctx.chat.type !== 'private') {
+    return ctx.reply('This command is only available to the configured bot owner in a private chat.');
+  }
+  if (process.env.ENABLE_TELEGRAM_INDEXER === 'false') {
+    return ctx.reply('Telegram indexing is disabled. Set ENABLE_TELEGRAM_INDEXER=true on the dedicated worker.');
+  }
+  const key = String(ctx.from.id);
+  if (indexingState.get(key)?.running) {
+    return ctx.reply('A Telegram scan is already running. Use /scanstatus.');
+  }
+  indexingState.set(key, { running: true, stop: false, processed: 0, scannedChannels: 0 });
+  ctx.reply('🔄 Telegram background scan started. Use /scanstatus for progress.');
+
+  setImmediate(async () => {
+    const state = indexingState.get(key);
+    try {
+      const client = await getUserbotClient();
+      const dialogs = await client.getDialogs({ limit: 500 });
+      for (const dialog of dialogs) {
+        if (!dialog.entity || state?.stop) break;
+        if (!dialog.isChannel && !dialog.isGroup) continue;
+        state.scannedChannels++;
+        const messages = await client.getMessages(dialog.entity, { limit: 100 });
+        for (const message of messages) {
+          if (state.stop) break;
+          const document = message?.media?.document;
+          if (document && videoExtensionFor(document)) state.processed++;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+      }
+      if (state) state.running = false;
+    } catch (error) {
+      if (state) {
+        state.running = false;
+        state.error = error?.message || 'Unknown scan error';
+      }
+    }
+  });
+  return;
+});
+
+bot.command('scanstatus', async (ctx) => {
+  if (!OWNER_ID || String(ctx.from?.id) !== OWNER_ID || ctx.chat.type !== 'private') return;
+  const state = indexingState.get(String(ctx.from.id));
+  if (!state) return ctx.reply('No Telegram scan has been started in this session.');
+  await ctx.reply(
+    `Telegram scan: ${state.running ? 'running' : 'stopped'}\n` +
+    `Channels scanned: ${state.scannedChannels || 0}\nMedia found: ${state.processed || 0}` +
+    (state.error ? `\nError: ${state.error}` : ''),
+  );
+});
+
+bot.command('stopscan', async (ctx) => {
+  if (!OWNER_ID || String(ctx.from?.id) !== OWNER_ID || ctx.chat.type !== 'private') return;
+  const state = indexingState.get(String(ctx.from.id));
+  if (!state?.running) return ctx.reply('No Telegram scan is running.');
+  state.stop = true;
+  await ctx.reply('🛑 Stop requested. The scan will stop after the current channel.');
+});
+
 bot.command('import', async (ctx) => {
   if (!OWNER_ID || String(ctx.from?.id) !== OWNER_ID) {
     return ctx.reply('This command is only available to the configured bot owner.');
@@ -954,7 +1024,7 @@ bot.command('import', async (ctx) => {
       ctx.chat.id,
       status.message_id,
       `✅ <b>${h(imported.title)}</b> is ready (${(imported.size / 1024 ** 3).toFixed(2)} GB).\n` +
-      `Anyone with the watch link can play this imported copy.`,
+      `This stores only the authorized Telegram reference; no complete video copy is kept by the server.`,
       {
         parse_mode: 'HTML',
         reply_markup: {
@@ -968,6 +1038,46 @@ bot.command('import', async (ctx) => {
       ctx.chat.id,
       status.message_id,
       `❌ Import failed: ${error?.message || 'Unknown error'}`,
+    );
+  }
+});
+
+bot.command('addmovie', async (ctx) => {
+  if (!OWNER_ID || String(ctx.from?.id) !== OWNER_ID) {
+    return ctx.reply('This command is only available to the configured bot owner.');
+  }
+  if (ctx.chat.type !== 'private') {
+    return ctx.reply('For account safety, use /addmovie in a private chat with this bot.');
+  }
+  if (!MINI_APP_BASE) {
+    return ctx.reply('Set PLAYER_URL before adding movies.');
+  }
+  const [link, ...titleParts] = (ctx.match || '').split('|');
+  if (!link?.trim()) {
+    return ctx.reply(
+      'Usage: /addmovie https://t.me/c/<channel>/<message> | Movie title\n' +
+      'The userbot account must already have access to the channel.',
+    );
+  }
+  const status = await ctx.reply('⏳ Resolving the authorized Telegram movie reference...');
+  try {
+    const imported = await importPrivateChannelVideo(link.trim(), titleParts.join('|').trim());
+    await ctx.api.editMessageText(
+      ctx.chat.id,
+      status.message_id,
+      `✅ <b>${h(imported.title)}</b> is ready.\nNo complete movie file was stored by the server.`,
+      {
+        parse_mode: 'HTML',
+        reply_markup: {
+          inline_keyboard: [[{ text: '▶️ Watch in Movi4u', url: imported.watchUrl }]],
+        },
+      },
+    );
+  } catch (error) {
+    await ctx.api.editMessageText(
+      ctx.chat.id,
+      status.message_id,
+      `❌ Add movie failed: ${error?.message || 'Unknown error'}`,
     );
   }
 });

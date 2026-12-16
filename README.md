@@ -23,7 +23,7 @@ lib/
   api-client-react/ Generated React API client
   api-spec/         OpenAPI specification
   api-zod/          Generated Zod schemas
-  db/               Drizzle database package
+  db/               MongoDB database package
 scripts/            Workspace utility scripts
 ```
 
@@ -119,20 +119,20 @@ The repository includes `render.yaml` for a Docker Blueprint deployment. In Rend
 4. Deploy once, then set `PLAYER_URL` to the public service URL.
 5. Redeploy after changing `PLAYER_URL`.
 
-Use persistent disk storage if deployed imported videos must survive restarts or redeployments.
+No persistent media disk is required for new Telegram imports.
 
 ## Private-channel imports
 
-The optional userbot imports videos from private-channel posts that the logged-in account can already access. It is restricted to `OWNER_ID` and private bot chats.
+The optional userbot indexes authorized private-channel references that the logged-in account can access. It is restricted to `OWNER_ID` and private bot chats.
 
-1. Set `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, `OWNER_ID`, `MOVIE_STORAGE_DIR`, and `PLAYER_URL`.
+1. Set `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, `TELEGRAM_USERBOT_SESSION`, `OWNER_ID`, `PLAYER_URL`, and `ENABLE_TELEGRAM_STREAMING=true`.
 2. Run `/login` in a private chat with the bot.
 3. Complete the phone, QR, or SMS login flow shown by the bot.
 4. Send `/import https://t.me/c/<channel>/<message> | Movie title`.
 
-Supported imports include 3G2, 3GP, ASF, AVI, F4V, FLV, M2TS, M4V, MKV, MOV, MP4, MPEG/MPG, MTS, OGV, TS, VOB, WebM, and WMV. The player supplies the correct container MIME type and falls back to a download link if direct playback fails. Browser codec support still depends on the audio/video codecs inside the file; files requiring unsupported codecs need a compatible external player such as VLC.
+Supported references include authorized video documents with common containers. Browser playback still depends on browser codec support; MKV does not guarantee native browser compatibility.
 
-Import only content you are authorized to store and distribute. Imported watch links are bearer links: anyone holding the link can access the file.
+Import only content you are authorized to stream. Telegram watch links require server-side streaming configuration and do not expose the MTProto session.
 
 ## Telegram commands
 
@@ -151,4 +151,4 @@ Import only content you are authorized to store and distribute. Imported watch l
 
 The web library is stored in browser local storage and is not synchronized across devices or Telegram accounts. It includes Continue watching, Watchlist, and Liked shelves.
 
-Imported videos are stored on the server under `MOVIE_STORAGE_DIR`. Configure persistent storage in hosted environments when files must survive process replacement.
+New Telegram imports store only a refreshable Telegram message reference and metadata. Complete movie files are not downloaded or stored permanently by the application server.
