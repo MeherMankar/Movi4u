@@ -8,6 +8,7 @@ node_modules
 .env.*
 **/.env
 **/.env.*
+data/movies
 artifacts/mockup-sandbox
 artifacts/mov4u-app/dist
 *.log

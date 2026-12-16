@@ -1,5 +1,12 @@
 import { Bot } from 'grammy';
 import { run } from '@grammyjs/runner';
+import { randomUUID } from 'node:crypto';
+import { mkdir, rename, rm, stat } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { TelegramClient } from 'telegram';
+import { StringSession } from 'telegram/sessions/index.js';
+import { parsePrivateMessageLink, videoExtensionFor } from './importSupport.mjs';
 
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 const TMDB_KEY = process.env.TMDB_API_KEY;
@@ -14,6 +21,15 @@ const PLAYER_URL = process.env.PLAYER_URL ||
     return d ? `https://${d}/mov4u-app/` : '';
   })();
 const MINI_APP_BASE = PLAYER_URL;
+const USERBOT_API_ID = Number(process.env.TELEGRAM_API_ID);
+const USERBOT_API_HASH = process.env.TELEGRAM_API_HASH || '';
+const USERBOT_SESSION = process.env.TELEGRAM_USERBOT_SESSION || '';
+const MAX_IMPORTED_VIDEO_BYTES = Number(process.env.MAX_IMPORTED_VIDEO_BYTES || 4 * 1024 ** 3);
+const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+const MOVIE_STORAGE_DIR = process.env.MOVIE_STORAGE_DIR
+  ? path.resolve(PROJECT_ROOT, process.env.MOVIE_STORAGE_DIR)
+  : path.join(PROJECT_ROOT, 'data', 'movies');
+let userbotClientPromise;
 
 if (!TOKEN) throw new Error('TELEGRAM_BOT_TOKEN is not set');
 if (!TMDB_KEY) console.warn('[Mov4u] TMDB_API_KEY not set — search/providers disabled');
@@ -386,6 +402,88 @@ function buildMultiResultKeyboard(results) {
 // ── Bot init ─────────────────────────────────────────────────────────────────
 const bot = new Bot(TOKEN);
 
+function getUserbotClient() {
+  if (!Number.isSafeInteger(USERBOT_API_ID) || USERBOT_API_ID <= 0 ||
+      !USERBOT_API_HASH || !USERBOT_SESSION) {
+    throw new Error('Private-channel imports are not configured. Set TELEGRAM_API_ID, TELEGRAM_API_HASH, and TELEGRAM_USERBOT_SESSION.');
+  }
+  if (!userbotClientPromise) {
+    userbotClientPromise = (async () => {
+      const client = new TelegramClient(new StringSession(USERBOT_SESSION), USERBOT_API_ID, USERBOT_API_HASH, {
+        connectionRetries: 5,
+      });
+      await client.connect();
+      await client.getMe();
+      return client;
+    })().catch((error) => {
+      userbotClientPromise = undefined;
+      throw error;
+    });
+  }
+  return userbotClientPromise;
+}
+
+async function importPrivateChannelVideo(link, titleOverride) {
+  const { channelId, messageId } = parsePrivateMessageLink(link);
+  const client = await getUserbotClient();
+  const channelPeerId = `-100${channelId}`;
+  const dialogs = await client.getDialogs({ limit: 1000 });
+  const channel = dialogs.find((dialog) => String(dialog.id) === channelPeerId);
+  if (!channel?.entity) {
+    throw new Error('That private channel is not present in the userbot account accessible chats.');
+  }
+  const entity = channel.entity;
+  const [message] = await client.getMessages(entity, { ids: [messageId] });
+  const document = message?.media?.document;
+  const extension = videoExtensionFor(document);
+  if (!document || !extension) {
+    throw new Error('That post does not contain a supported video file.');
+  }
+
+  const fileSize = Number(document.size);
+  if (!Number.isSafeInteger(fileSize) || fileSize <= 0) {
+    throw new Error('Telegram did not provide a valid video file size.');
+  }
+  if (!Number.isSafeInteger(MAX_IMPORTED_VIDEO_BYTES) || MAX_IMPORTED_VIDEO_BYTES <= 0) {
+    throw new Error('MAX_IMPORTED_VIDEO_BYTES must be a positive safe integer.');
+  }
+  if (fileSize > MAX_IMPORTED_VIDEO_BYTES) {
+    throw new Error(`The video is too large (${Math.ceil(fileSize / 1024 ** 3)} GB). The configured limit is ${Math.floor(MAX_IMPORTED_VIDEO_BYTES / 1024 ** 3)} GB.`);
+  }
+
+  const filenameAttribute = document.attributes?.find(
+    (attribute) => attribute.className === 'DocumentAttributeFilename',
+  );
+  const originalName = filenameAttribute?.fileName || 'Telegram video';
+  const defaultTitle = path.parse(originalName).name.replace(/[._]+/g, ' ').trim() || 'Imported movie';
+  const title = String(titleOverride || defaultTitle).trim().slice(0, 120);
+  if (!title) throw new Error('Enter a title for this movie.');
+
+  const id = randomUUID();
+  const source = `${id}.${extension}`;
+  const destination = path.join(MOVIE_STORAGE_DIR, source);
+  const temporary = `${destination}.part`;
+  await mkdir(MOVIE_STORAGE_DIR, { recursive: true });
+
+  try {
+    await client.downloadMedia(message, { outputFile: temporary });
+    const downloaded = await stat(temporary);
+    if (downloaded.size !== fileSize || downloaded.size > MAX_IMPORTED_VIDEO_BYTES) {
+      throw new Error('The downloaded video is incomplete or exceeds the configured size limit.');
+    }
+    await rename(temporary, destination);
+  } catch (error) {
+    await rm(temporary, { force: true });
+    throw error;
+  }
+
+  const watchUrl = new URL(MINI_APP_BASE);
+  watchUrl.searchParams.set('source', source);
+  watchUrl.searchParams.set('title', title);
+  watchUrl.searchParams.set('type', 'movie');
+  return { title, watchUrl: watchUrl.toString(), size: fileSize };
+}
+
 // ── Safe send helpers (use bot.api for fire-and-forget from shared handlers) ──
 async function safeSend(chatId, text, opts = {}) {
   try {
@@ -564,6 +662,7 @@ bot.command('help', async (ctx) => {
     `/library — Open your personal library\n` +
     `/web — Open Mov4u in a browser\n` +
     `/request &lt;title&gt; — Ask the owner to add a title\n\n` +
+    `${OWNER_ID ? '/import &lt;private post link&gt; | &lt;title&gt; — Import a video (owner only)\n\n' : ''}` +
     `<b>Each result shows:</b>\n` +
     `• IMDB rating &amp; runtime\n` +
     `• Full plot overview &amp; cast\n` +
@@ -572,6 +671,51 @@ bot.command('help', async (ctx) => {
     `<i>In groups: just type a movie name — I search automatically!</i>`,
     { parse_mode: 'HTML' }
   );
+});
+
+bot.command('import', async (ctx) => {
+  if (!OWNER_ID || String(ctx.from?.id) !== OWNER_ID) {
+    return ctx.reply('This command is only available to the configured bot owner.');
+  }
+  if (ctx.chat.type !== 'private') {
+    return ctx.reply('For account safety, use /import in a private chat with this bot.');
+  }
+  if (!MINI_APP_BASE) {
+    return ctx.reply('Set PLAYER_URL before importing videos so Mov4u can create a playable link.');
+  }
+
+  const [link, ...titleParts] = (ctx.match || '').split('|');
+  if (!link?.trim()) {
+    return ctx.reply(
+      'Usage: /import https://t.me/c/<channel>/<message> | Movie title\n' +
+      'The userbot account must already have access to that private channel.',
+    );
+  }
+
+  const title = titleParts.join('|').trim();
+  const status = await ctx.reply('⏳ Importing the video from Telegram. Large files may take a while.');
+  try {
+    const imported = await importPrivateChannelVideo(link.trim(), title);
+    await ctx.api.editMessageText(
+      ctx.chat.id,
+      status.message_id,
+      `✅ <b>${h(imported.title)}</b> is ready (${(imported.size / 1024 ** 3).toFixed(2)} GB).\n` +
+      `Anyone with the watch link can play this imported copy.`,
+      {
+        parse_mode: 'HTML',
+        reply_markup: {
+          inline_keyboard: [[{ text: '▶️ Watch in Mov4u', url: imported.watchUrl }]],
+        },
+      },
+    );
+  } catch (error) {
+    console.error('[private-channel import]', error?.message || error);
+    await ctx.api.editMessageText(
+      ctx.chat.id,
+      status.message_id,
+      `❌ Import failed: ${error?.message || 'Unknown error'}`,
+    );
+  }
 });
 
 bot.command('movie', async (ctx) => {
@@ -915,6 +1059,7 @@ bot.api.setMyCommands([
   { command: 'web',            description: '🌐 Open Mov4u in a browser' },
   { command: 'request',        description: '📥 Request a title' },
   { command: 'requests',       description: '🛠 View title requests (owner)' },
+  { command: 'import',         description: '📤 Import private-channel video (owner)' },
   { command: 'help',           description: '❓ How to use Mov4u' },
 ]).catch((err) => console.error('[setMyCommands]', err?.message));
 

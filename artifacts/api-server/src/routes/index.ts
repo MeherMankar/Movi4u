@@ -8,6 +8,7 @@ import tmdbSeriesRouter from "./tmdbSeries";
 import sflixUrlRouter from "./sflixUrl";
 import spProxyRouter from "./spProxy";
 import catalogRouter from "./catalog";
+import importedMoviesRouter from "./importedMovies";
 
 const router: IRouter = Router();
 
@@ -20,5 +21,6 @@ router.use(tmdbSeriesRouter);
 router.use(sflixUrlRouter);
 router.use(spProxyRouter);
 router.use(catalogRouter);
+router.use(importedMoviesRouter);
 
 export default router;

@@ -14,6 +14,22 @@ import {
 } from './lib/library';
 
 const API_BASE = '/api';
+const IMPORTED_VIDEO_MIME_TYPES = {
+  '3gp': 'video/3gp',
+  'avi': 'video/avi',
+  'm4v': 'video/mp4',
+  'mkv': 'video/object',
+  'mov': 'video/object',
+  'mp4': 'video/mp4',
+  'webm': 'video/webm',
+} as const;
+type ImportedVideoMimeType = (typeof IMPORTED_VIDEO_MIME_TYPES)[keyof typeof IMPORTED_VIDEO_MIME_TYPES];
+
+function importedVideoMimeType(source: string): ImportedVideoMimeType {
+  const extension = source.split('.').pop()?.toLowerCase() || '';
+  return Object.entries(IMPORTED_VIDEO_MIME_TYPES)
+    .find(([supportedExtension]) => supportedExtension === extension)?.[1] || 'video/mp4';
+}
 
 // Resolve poster to a full URL — poster can be a TMDB path (/abc.jpg) or a
 // full URL already (Cinemeta). Never prepend TMDB base to a full URL.
@@ -682,6 +698,7 @@ function EpisodePanel({ tmdbId, currentSeason, currentEpisode, onSelect, onClose
 interface PlayerProps {
   hlsSrc?: string;
   directSrc?: string;
+  directMimeType: ImportedVideoMimeType;
   p2pVideoRef: React.RefObject<HTMLVideoElement | null>;
   poster: string;
   title: string;
@@ -721,7 +738,7 @@ interface PlayerProps {
 
 function CinePlayer(props: PlayerProps) {
   const {
-    hlsSrc, directSrc, p2pVideoRef, poster, title,
+    hlsSrc, directSrc, directMimeType, p2pVideoRef, poster, title,
     canP2P, p2pActive, p2pProgress, p2pSpeed, onP2P, qualities, activeQ, onQuality,
     isTV, currentSeason, currentEpisode, hasNextEpisode, onNextEpisode, onOpenEpisodes,
     showEpisodePanel, tmdbId, onSelectEpisode, onCloseEpisodePanel,
@@ -829,7 +846,7 @@ function CinePlayer(props: PlayerProps) {
   const src = hlsSrc
     ? { src: hlsSrc,    type: 'application/x-mpegurl' as const }
     : directSrc
-    ? { src: directSrc, type: 'video/mp4' as const }
+    ? { src: directSrc, type: directMimeType }
     : null;
 
   if (!src) return null;
@@ -1048,6 +1065,7 @@ type PlayerMode = 'iframe' | 'vidstack';
 
 export default function App() {
   const p       = new URLSearchParams(window.location.search);
+  const sourceId = p.get('source') || '';
   const type    = p.get('type')    || 'movie';
   const tmdbId  = p.get('id')      || '';
   const title    = p.get('title')    || '';
@@ -1060,7 +1078,7 @@ export default function App() {
   const initPosition = Number.parseFloat(p.get('pos') || '0');
 
   const isTV = type === 'tv' || type === 'anime';
-  const hasMedia = Boolean(title || tmdbId || imdbId);
+  const hasMedia = Boolean(sourceId || title || tmdbId || imdbId);
 
   const isPortrait = useIsPortrait();
 
@@ -1168,6 +1186,7 @@ export default function App() {
   const [iframePlayerIdx, setIframePlayerIdx] = useState(0); // 0=SP, 1=sflix
   const [hlsSrc,          setHlsSrc]         = useState('');
   const [directSrc,       setDirectSrc]      = useState('');
+  const [directMimeType,  setDirectMimeType] = useState<ImportedVideoMimeType>('video/mp4');
   const [autoFs,          setAutoFs]         = useState(false);
   const vidlinkUrlRef = useRef<string>('');
 
@@ -1285,6 +1304,14 @@ export default function App() {
     setPlayerMode('iframe');
     setIframePlayerIdx(0);
 
+    if (sourceId) {
+      setDirectMimeType(importedVideoMimeType(sourceId));
+      setDirectSrc(`${API_BASE}/imported-movies?source=${encodeURIComponent(sourceId)}`);
+      setPlayerMode('vidstack');
+      setAppMode('playing');
+      return;
+    }
+
     const iSrc = buildIframeSrc(season, episode);
 
     if (iSrc) {
@@ -1323,6 +1350,7 @@ export default function App() {
       episode: isTV ? episode : undefined,
     }).then(rd => {
       if (rd) {
+        setDirectMimeType('video/mp4');
         setDirectSrc(videoProxyUrl(rd.url));
         setHlsSrc('');
         setIframeSrc('');
@@ -1342,7 +1370,7 @@ export default function App() {
         setCanP2P(true);
       }).catch(() => {});
     }
-  }, [tmdbId, type, imdbId, isTV, buildIframeSrc]);
+  }, [sourceId, tmdbId, type, imdbId, isTV, buildIframeSrc]);
 
   useEffect(() => {
     if (hasMedia) load(initSeason, initEpisode);
@@ -1467,6 +1495,7 @@ export default function App() {
     <CinePlayer
       hlsSrc={hlsSrc || undefined}
       directSrc={directSrc || undefined}
+      directMimeType={directMimeType}
       p2pVideoRef={videoRef}
       poster={poster}
       title={title}

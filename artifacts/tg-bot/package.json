@@ -5,11 +5,14 @@
   "type": "module",
   "scripts": {
     "dev": "node --env-file=../../.env src/bot.mjs 2>&1 || node src/bot.mjs",
-    "start": "node src/bot.mjs"
+    "start": "node src/bot.mjs",
+    "auth:userbot": "node src/auth.mjs",
+    "test": "node --test src/*.test.mjs"
   },
   "dependencies": {
     "@grammyjs/runner": "^2.0.3",
     "grammy": "^1.41.1",
-    "node-fetch": "^3.3.2"
+    "node-fetch": "^3.3.2",
+    "telegram": "^2.26.22"
   }
 }
