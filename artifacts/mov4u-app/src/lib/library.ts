@@ -16,6 +16,8 @@ export interface LibraryEntry {
   duration?: number;
 }
 
+export type LibrarySection = "continue" | "watchlist" | "liked";
+
 const STORAGE_KEY = "mov4u:library:v1";
 const LEGACY_STORAGE_KEY = "cinebot:library:v1";
 
@@ -114,6 +116,18 @@ export function updateLibraryEntry(entry: LibraryEntry): LibraryEntry {
     ...entries.filter((saved) => saved.key !== entry.key),
   ]);
   return updated;
+}
+
+export function removeLibraryEntries(keys: string[], section: LibrarySection): void {
+  if (!keys.length) return;
+  const selected = new Set(keys);
+  const entries = getLibraryEntries();
+  writeLibraryEntries(entries.map((entry) => {
+    if (!selected.has(entry.key)) return entry;
+    if (section === "watchlist") return { ...entry, watchlisted: false };
+    if (section === "liked") return { ...entry, liked: false };
+    return { ...entry, lastPlayedAt: 0, position: 0, duration: 0 };
+  }));
 }
 
 export function updateLibraryPlayback(key: string, position: number, duration: number): void {

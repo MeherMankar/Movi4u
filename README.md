@@ -91,9 +91,9 @@ pnpm --filter @workspace/tg-bot run start         # Telegram bot
 
 ## Personal Library
 
-The player includes a personal library with **Continue watching**, **Watchlist**, and **Liked** shelves. Open `/` on the player site to view it; use the player screen buttons to save or like a title. Library data is stored in that browser's local storage and is not synced between devices or Telegram accounts.
+The player includes a personal library with **Continue watching**, **Watchlist**, and **Liked** shelves. Search saved titles by name, year, or description, and select multiple entries to remove them from the current shelf. Open `/` on the player site to view it; use the player screen buttons to save or like a title. Library data is stored in that browser's local storage and is not synced between devices or Telegram accounts.
 
-Continue watching remembers the last opened title and, for series, the selected season and episode. Exact playback timestamps are not available for the cross-origin iframe player.
+Continue watching remembers the last opened title and, for series, the selected season and episode. Exact playback timestamps are not available for the cross-origin iframe player. In Telegram, `/library` opens the library as a Mini App and `/web` shares a browser link.
 
 ---
 

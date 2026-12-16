@@ -562,6 +562,7 @@ bot.command('help', async (ctx) => {
     `/genres — Browse by genre\n\n` +
     `/random — Pick a surprise title\n` +
     `/library — Open your personal library\n` +
+    `/web — Open Mov4u in a browser\n` +
     `/request &lt;title&gt; — Ask the owner to add a title\n\n` +
     `<b>Each result shows:</b>\n` +
     `• IMDB rating &amp; runtime\n` +
@@ -645,21 +646,26 @@ bot.command('popular_series', (ctx) => handlePopularSeries(ctx.chat.id));
 bot.command('genres',         (ctx) => handleGenres(ctx.chat.id));
 bot.command('random',         (ctx) => handleRandom(ctx.chat.id));
 
-bot.command('library', async (ctx) => {
+async function sendLibraryLink(ctx, openAsWebApp) {
   if (!MINI_APP_BASE) {
     await ctx.reply('⚠️ Library URL is not configured. Set PLAYER_URL and restart the bot.');
     return;
   }
+  const libraryUrl = new URL(MINI_APP_BASE);
+  libraryUrl.searchParams.set('library', '1');
+  const openButton = openAsWebApp
+    ? { text: 'Open My Library', web_app: { url: libraryUrl.toString() } }
+    : { text: 'Open Mov4u', url: libraryUrl.toString() };
   await ctx.reply('📚 <b>Your Mov4u library</b>\n\nContinue watching, revisit your watchlist, or open titles you liked.', {
     parse_mode: 'HTML',
     reply_markup: {
-      inline_keyboard: [[{
-        text: 'Open My Library',
-        web_app: { url: `${MINI_APP_BASE}${MINI_APP_BASE.includes('?') ? '&' : '?'}library=1` },
-      }]],
+      inline_keyboard: [[openButton]],
     },
   });
-});
+}
+
+bot.command('library', (ctx) => sendLibraryLink(ctx, true));
+bot.command('web', (ctx) => sendLibraryLink(ctx, false));
 
 bot.command('request', async (ctx) => {
   const title = ctx.match?.trim();
@@ -902,6 +908,7 @@ bot.api.setMyCommands([
   { command: 'genres',         description: '🎭 Browse by genre' },
   { command: 'random',         description: '🎲 Surprise me' },
   { command: 'library',        description: '📚 Open your library' },
+  { command: 'web',            description: '🌐 Open Mov4u in a browser' },
   { command: 'request',        description: '📥 Request a title' },
   { command: 'requests',       description: '🛠 View title requests (owner)' },
   { command: 'help',           description: '❓ How to use Mov4u' },
