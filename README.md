@@ -22,7 +22,7 @@ In production the **api-server** serves the React frontend as static files and r
 | Variable | Required | Description |
 |---|---|---|
 | `TELEGRAM_BOT_TOKEN` | ✅ Required | Get from [@BotFather](https://t.me/BotFather) on Telegram |
-| `TMDB_API_KEY` | ⚠️ Optional | [themoviedb.org](https://www.themoviedb.org/settings/api) free account. Only needed for Trending, Popular, and Genre browse. Search uses the free IMDB suggestion API — no key needed. |
+| `TMDB_API_KEY` | ⚠️ Optional | [themoviedb.org](https://www.themoviedb.org/settings/api) free account. Enables web catalog browsing and bot Trending, Popular, and Genre browse. |
 | `PLAYER_URL` | ✅ Required | Full URL of your deployed service (e.g. `https://your-app.onrender.com/mov4u-app/`). The bot uses this to build the Watch links it sends to users. |
 | `PORT` | Optional | HTTP port for the API server. Defaults to `8080`. Render sets this automatically to `10000`. |
 | `NODE_ENV` | Optional | Set to `production` in Docker/Render (already in Dockerfile). |
@@ -34,6 +34,8 @@ In production the **api-server** serves the React frontend as static files and r
 - ✅ `/search <title>` — search via free IMDB API
 - ✅ Plain text search in chat
 - ✅ Movie/series detail cards (via free Cinemeta/Stremio API)
+- ✅ Personal library and playback history
+- ❌ Web catalog search, filters, and genre lists — need TMDB key
 - ❌ `/trending` — needs TMDB key
 - ❌ `/popular` — needs TMDB key
 - ❌ `/popular_series` — needs TMDB key
@@ -89,11 +91,17 @@ pnpm --filter @workspace/mov4u-app run dev        # Vite dev server → :23175
 pnpm --filter @workspace/tg-bot run start         # Telegram bot
 ```
 
+The Vite dev server proxies `/api` to `http://127.0.0.1:8080`; set `API_PROXY_TARGET` if your API server uses another address.
+
+## Web Catalog
+
+The web app opens to a metadata catalog with movie/series tabs, title search, trending/popular/latest views, language and genre filters, and pagination. Catalog cards link to TMDB for title details; they are not stream links. Configure `TMDB_API_KEY` on the API server to enable catalog requests. The catalog API keeps the key server-side.
+
 ## Personal Library
 
-The player includes a personal library with **Continue watching**, **Watchlist**, and **Liked** shelves. Search saved titles by name, year, or description, and select multiple entries to remove them from the current shelf. Open `/` on the player site to view it; use the player screen buttons to save or like a title. Library data is stored in that browser's local storage and is not synced between devices or Telegram accounts.
+The app includes a personal library with **Continue watching**, **Watchlist**, and **Liked** shelves. Search saved titles by name, year, or description, and select multiple entries to remove them from the current shelf. Open `/?library=1` on the player site to view it; use the player screen buttons to save or like a title. Library data is stored in that browser's local storage and is not synced between devices or Telegram accounts.
 
-Continue watching remembers the last opened title and, for series, the selected season and episode. Exact playback timestamps are not available for the cross-origin iframe player. In Telegram, `/library` opens the library as a Mini App and `/web` shares a browser link.
+Continue watching remembers the last opened title and, for series, the selected season and episode. Exact playback timestamps are not available for the cross-origin iframe player. In Telegram, `/library` opens the library as a Mini App and `/web` opens the catalog in a browser.
 
 ---
 

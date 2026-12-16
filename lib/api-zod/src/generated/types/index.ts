@@ -6,4 +6,13 @@
  * OpenAPI spec version: 0.1.0
  */
 
+export * from "./catalogGenre";
+export * from "./catalogGenresResponse";
+export * from "./catalogItem";
+export * from "./catalogResponse";
+export * from "./getCatalogCategory";
+export * from "./getCatalogGenresParams";
+export * from "./getCatalogGenresType";
+export * from "./getCatalogParams";
+export * from "./getCatalogType";
 export * from "./healthStatus";

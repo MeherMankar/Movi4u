@@ -646,17 +646,21 @@ bot.command('popular_series', (ctx) => handlePopularSeries(ctx.chat.id));
 bot.command('genres',         (ctx) => handleGenres(ctx.chat.id));
 bot.command('random',         (ctx) => handleRandom(ctx.chat.id));
 
-async function sendLibraryLink(ctx, openAsWebApp) {
+async function sendMov4uLink(ctx, openAsWebApp) {
   if (!MINI_APP_BASE) {
-    await ctx.reply('⚠️ Library URL is not configured. Set PLAYER_URL and restart the bot.');
+    await ctx.reply('⚠️ Mov4u URL is not configured. Set PLAYER_URL and restart the bot.');
     return;
   }
-  const libraryUrl = new URL(MINI_APP_BASE);
-  libraryUrl.searchParams.set('library', '1');
+  const destinationUrl = new URL(MINI_APP_BASE);
+  if (openAsWebApp) destinationUrl.searchParams.set('library', '1');
+  else destinationUrl.searchParams.delete('library');
   const openButton = openAsWebApp
-    ? { text: 'Open My Library', web_app: { url: libraryUrl.toString() } }
-    : { text: 'Open Mov4u', url: libraryUrl.toString() };
-  await ctx.reply('📚 <b>Your Mov4u library</b>\n\nContinue watching, revisit your watchlist, or open titles you liked.', {
+    ? { text: 'Open My Library', web_app: { url: destinationUrl.toString() } }
+    : { text: 'Browse Mov4u', url: destinationUrl.toString() };
+  const message = openAsWebApp
+    ? '📚 <b>Your Mov4u library</b>\n\nContinue watching, revisit your watchlist, or open titles you liked.'
+    : '🎬 <b>Browse Mov4u</b>\n\nExplore movie and series metadata in your browser.';
+  await ctx.reply(message, {
     parse_mode: 'HTML',
     reply_markup: {
       inline_keyboard: [[openButton]],
@@ -664,8 +668,8 @@ async function sendLibraryLink(ctx, openAsWebApp) {
   });
 }
 
-bot.command('library', (ctx) => sendLibraryLink(ctx, true));
-bot.command('web', (ctx) => sendLibraryLink(ctx, false));
+bot.command('library', (ctx) => sendMov4uLink(ctx, true));
+bot.command('web', (ctx) => sendMov4uLink(ctx, false));
 
 bot.command('request', async (ctx) => {
   const title = ctx.match?.trim();

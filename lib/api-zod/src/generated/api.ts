@@ -8,6 +8,71 @@
 import * as zod from "zod";
 
 /**
+ * Returns a paginated TMDB catalog page. Requires TMDB_API_KEY on the server.
+ * @summary Browse movie and series metadata
+ */
+export const getCatalogQueryTypeDefault = `movie`;
+export const getCatalogQueryCategoryDefault = `trending`;
+export const getCatalogQueryQueryMax = 120;
+
+export const getCatalogQueryLanguageRegExp = new RegExp("^[a-z]{2}$");
+
+export const getCatalogQueryPageDefault = 1;
+export const getCatalogQueryPageMax = 500;
+
+export const GetCatalogQueryParams = zod.object({
+  type: zod.enum(["movie", "tv"]).default(getCatalogQueryTypeDefault),
+  category: zod
+    .enum(["trending", "popular", "latest"])
+    .default(getCatalogQueryCategoryDefault),
+  query: zod.coerce.string().max(getCatalogQueryQueryMax).optional(),
+  language: zod.coerce.string().regex(getCatalogQueryLanguageRegExp).optional(),
+  genreId: zod.coerce.number().min(1).optional(),
+  page: zod.coerce
+    .number()
+    .min(1)
+    .max(getCatalogQueryPageMax)
+    .default(getCatalogQueryPageDefault),
+});
+
+export const GetCatalogResponse = zod.object({
+  results: zod.array(
+    zod.object({
+      id: zod.number(),
+      title: zod.string(),
+      overview: zod.string(),
+      posterPath: zod.string().nullable(),
+      releaseDate: zod.string(),
+      voteAverage: zod.number(),
+      originalLanguage: zod.string(),
+      genreIds: zod.array(zod.number()),
+    }),
+  ),
+  page: zod.number(),
+  totalPages: zod.number(),
+  totalResults: zod.number(),
+});
+
+/**
+ * Returns TMDB genre labels. Requires TMDB_API_KEY on the server.
+ * @summary List genres for a media type
+ */
+export const getCatalogGenresQueryTypeDefault = `movie`;
+
+export const GetCatalogGenresQueryParams = zod.object({
+  type: zod.enum(["movie", "tv"]).default(getCatalogGenresQueryTypeDefault),
+});
+
+export const GetCatalogGenresResponse = zod.object({
+  genres: zod.array(
+    zod.object({
+      id: zod.number(),
+      name: zod.string(),
+    }),
+  ),
+});
+
+/**
  * Returns server health status
  * @summary Health check
  */

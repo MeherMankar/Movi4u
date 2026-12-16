@@ -10,7 +10,96 @@ servers:
 tags:
   - name: health
     description: Health operations
+  - name: catalog
+    description: TMDB-backed metadata catalog
 paths:
+  /catalog:
+    get:
+      operationId: getCatalog
+      tags: [catalog]
+      summary: Browse movie and series metadata
+      description: Returns a paginated TMDB catalog page. Requires TMDB_API_KEY on the server.
+      parameters:
+        - name: type
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [movie, tv]
+            default: movie
+        - name: category
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [trending, popular, latest]
+            default: trending
+        - name: query
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 120
+        - name: language
+          in: query
+          required: false
+          schema:
+            type: string
+            pattern: "^[a-z]{2}$"
+        - name: genreId
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 1
+      responses:
+        "200":
+          description: A page of catalog metadata
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CatalogResponse"
+        "400":
+          description: Invalid catalog query
+        "502":
+          description: Catalog provider unavailable
+        "503":
+          description: TMDB_API_KEY is not configured
+  /catalog/genres:
+    get:
+      operationId: getCatalogGenres
+      tags: [catalog]
+      summary: List genres for a media type
+      description: Returns TMDB genre labels. Requires TMDB_API_KEY on the server.
+      parameters:
+        - name: type
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [movie, tv]
+            default: movie
+      responses:
+        "200":
+          description: Available genres
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CatalogGenresResponse"
+        "400":
+          description: Invalid media type
+        "502":
+          description: Catalog provider unavailable
+        "503":
+          description: TMDB_API_KEY is not configured
   /healthz:
     get:
       operationId: healthCheck
@@ -26,6 +115,58 @@ paths:
                 $ref: "#/components/schemas/HealthStatus"
 components:
   schemas:
+    CatalogResponse:
+      type: object
+      properties:
+        results:
+          type: array
+          items:
+            $ref: "#/components/schemas/CatalogItem"
+        page:
+          type: integer
+        totalPages:
+          type: integer
+        totalResults:
+          type: integer
+      required: [results, page, totalPages, totalResults]
+    CatalogItem:
+      type: object
+      properties:
+        id:
+          type: integer
+        title:
+          type: string
+        overview:
+          type: string
+        posterPath:
+          type: [string, "null"]
+        releaseDate:
+          type: string
+        voteAverage:
+          type: number
+        originalLanguage:
+          type: string
+        genreIds:
+          type: array
+          items:
+            type: integer
+      required: [id, title, overview, posterPath, releaseDate, voteAverage, originalLanguage, genreIds]
+    CatalogGenresResponse:
+      type: object
+      properties:
+        genres:
+          type: array
+          items:
+            $ref: "#/components/schemas/CatalogGenre"
+      required: [genres]
+    CatalogGenre:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+      required: [id, name]
     HealthStatus:
       type: object
       properties:

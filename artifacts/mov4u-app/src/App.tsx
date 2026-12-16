@@ -4,6 +4,7 @@ import { DefaultVideoLayout, defaultLayoutIcons } from '@vidstack/react/player/l
 import '@vidstack/react/player/styles/default/theme.css';
 import '@vidstack/react/player/styles/default/layouts/video.css';
 import LibraryHome from './components/LibraryHome';
+import DiscoverHome from './components/DiscoverHome';
 import {
   createLibraryEntry,
   recordLibraryPlayback,
@@ -1159,7 +1160,7 @@ export default function App() {
     }
   }, [libraryItem.key]);
 
-  const openLibrary = useCallback(() => window.location.assign(import.meta.env.BASE_URL), []);
+  const openLibrary = useCallback(() => window.location.assign(`${import.meta.env.BASE_URL}?library=1`), []);
 
   const [appMode,         setAppMode]        = useState<AppMode>('loading');
   const [playerMode,      setPlayerMode]     = useState<PlayerMode>('iframe');
@@ -1416,7 +1417,7 @@ export default function App() {
 
   // ── Render ───────────────────────────────────────────────────────────────
 
-  if (!hasMedia) return <LibraryHome />;
+  if (!hasMedia) return p.get('library') === '1' ? <LibraryHome /> : <DiscoverHome />;
   if (appMode === 'loading') return <LoadingScreen poster={poster} title={title} />;
   if (appMode === 'error')   return <ErrorScreen   poster={poster} title={title} onRetry={() => load(currentSeason, currentEpisode)} />;
 

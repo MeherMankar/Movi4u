@@ -93,7 +93,10 @@ export default function LibraryHome() {
     <main className="library-shell">
       <header className="library-header">
         <a className="library-brand" href={import.meta.env.BASE_URL} aria-label="Mov4u home">MOV4U</a>
-        <span className="library-storage-note">Saved on this device</span>
+        <nav className="library-header-nav" aria-label="Main navigation">
+          <a href={import.meta.env.BASE_URL}>Browse catalog</a>
+          <span className="library-storage-note">Saved on this device</span>
+        </nav>
       </header>
 
       <section className="library-intro">

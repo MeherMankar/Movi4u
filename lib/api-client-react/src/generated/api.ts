@@ -13,7 +13,13 @@ import type {
   UseQueryResult,
 } from "@tanstack/react-query";
 
-import type { HealthStatus } from "./api.schemas";
+import type {
+  CatalogGenresResponse,
+  CatalogResponse,
+  GetCatalogGenresParams,
+  GetCatalogParams,
+  HealthStatus,
+} from "./api.schemas";
 
 import { customFetch } from "../custom-fetch";
 import type { ErrorType } from "../custom-fetch";
@@ -23,6 +29,199 @@ type AwaitedInput<T> = PromiseLike<T> | T;
 type Awaited<O> = O extends AwaitedInput<infer T> ? T : never;
 
 type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
+
+/**
+ * Returns a paginated TMDB catalog page. Requires TMDB_API_KEY on the server.
+ * @summary Browse movie and series metadata
+ */
+export const getGetCatalogUrl = (params?: GetCatalogParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/catalog?${stringifiedParams}`
+    : `/api/catalog`;
+};
+
+export const getCatalog = async (
+  params?: GetCatalogParams,
+  options?: RequestInit,
+): Promise<CatalogResponse> => {
+  return customFetch<CatalogResponse>(getGetCatalogUrl(params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetCatalogQueryKey = (params?: GetCatalogParams) => {
+  return [`/api/catalog`, ...(params ? [params] : [])] as const;
+};
+
+export const getGetCatalogQueryOptions = <
+  TData = Awaited<ReturnType<typeof getCatalog>>,
+  TError = ErrorType<void>,
+>(
+  params?: GetCatalogParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof getCatalog>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getGetCatalogQueryKey(params);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof getCatalog>>> = ({
+    signal,
+  }) => getCatalog(params, { signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof getCatalog>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type GetCatalogQueryResult = NonNullable<
+  Awaited<ReturnType<typeof getCatalog>>
+>;
+export type GetCatalogQueryError = ErrorType<void>;
+
+/**
+ * @summary Browse movie and series metadata
+ */
+
+export function useGetCatalog<
+  TData = Awaited<ReturnType<typeof getCatalog>>,
+  TError = ErrorType<void>,
+>(
+  params?: GetCatalogParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof getCatalog>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getGetCatalogQueryOptions(params, options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+/**
+ * Returns TMDB genre labels. Requires TMDB_API_KEY on the server.
+ * @summary List genres for a media type
+ */
+export const getGetCatalogGenresUrl = (params?: GetCatalogGenresParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/catalog/genres?${stringifiedParams}`
+    : `/api/catalog/genres`;
+};
+
+export const getCatalogGenres = async (
+  params?: GetCatalogGenresParams,
+  options?: RequestInit,
+): Promise<CatalogGenresResponse> => {
+  return customFetch<CatalogGenresResponse>(getGetCatalogGenresUrl(params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetCatalogGenresQueryKey = (
+  params?: GetCatalogGenresParams,
+) => {
+  return [`/api/catalog/genres`, ...(params ? [params] : [])] as const;
+};
+
+export const getGetCatalogGenresQueryOptions = <
+  TData = Awaited<ReturnType<typeof getCatalogGenres>>,
+  TError = ErrorType<void>,
+>(
+  params?: GetCatalogGenresParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof getCatalogGenres>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey =
+    queryOptions?.queryKey ?? getGetCatalogGenresQueryKey(params);
+
+  const queryFn: QueryFunction<
+    Awaited<ReturnType<typeof getCatalogGenres>>
+  > = ({ signal }) => getCatalogGenres(params, { signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof getCatalogGenres>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type GetCatalogGenresQueryResult = NonNullable<
+  Awaited<ReturnType<typeof getCatalogGenres>>
+>;
+export type GetCatalogGenresQueryError = ErrorType<void>;
+
+/**
+ * @summary List genres for a media type
+ */
+
+export function useGetCatalogGenres<
+  TData = Awaited<ReturnType<typeof getCatalogGenres>>,
+  TError = ErrorType<void>,
+>(
+  params?: GetCatalogGenresParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof getCatalogGenres>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getGetCatalogGenresQueryOptions(params, options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
 
 /**
  * Returns server health status

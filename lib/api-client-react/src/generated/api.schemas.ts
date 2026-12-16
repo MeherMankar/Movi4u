@@ -5,6 +5,85 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
+export interface CatalogItem {
+  id: number;
+  title: string;
+  overview: string;
+  /** @nullable */
+  posterPath: string | null;
+  releaseDate: string;
+  voteAverage: number;
+  originalLanguage: string;
+  genreIds: number[];
+}
+
+export interface CatalogResponse {
+  results: CatalogItem[];
+  page: number;
+  totalPages: number;
+  totalResults: number;
+}
+
+export interface CatalogGenre {
+  id: number;
+  name: string;
+}
+
+export interface CatalogGenresResponse {
+  genres: CatalogGenre[];
+}
+
 export interface HealthStatus {
   status: string;
 }
+
+export type GetCatalogParams = {
+  type?: GetCatalogType;
+  category?: GetCatalogCategory;
+  /**
+   * @maxLength 120
+   */
+  query?: string;
+  /**
+   * @pattern ^[a-z]{2}$
+   */
+  language?: string;
+  /**
+   * @minimum 1
+   */
+  genreId?: number;
+  /**
+   * @minimum 1
+   * @maximum 500
+   */
+  page?: number;
+};
+
+export type GetCatalogType =
+  (typeof GetCatalogType)[keyof typeof GetCatalogType];
+
+export const GetCatalogType = {
+  movie: "movie",
+  tv: "tv",
+} as const;
+
+export type GetCatalogCategory =
+  (typeof GetCatalogCategory)[keyof typeof GetCatalogCategory];
+
+export const GetCatalogCategory = {
+  trending: "trending",
+  popular: "popular",
+  latest: "latest",
+} as const;
+
+export type GetCatalogGenresParams = {
+  type?: GetCatalogGenresType;
+};
+
+export type GetCatalogGenresType =
+  (typeof GetCatalogGenresType)[keyof typeof GetCatalogGenresType];
+
+export const GetCatalogGenresType = {
+  movie: "movie",
+  tv: "tv",
+} as const;

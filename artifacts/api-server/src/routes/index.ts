@@ -7,6 +7,7 @@ import vidlinkStreamRouter from "./vidlinkStream";
 import tmdbSeriesRouter from "./tmdbSeries";
 import sflixUrlRouter from "./sflixUrl";
 import spProxyRouter from "./spProxy";
+import catalogRouter from "./catalog";
 
 const router: IRouter = Router();
 
@@ -18,5 +19,6 @@ router.use(vidlinkStreamRouter);
 router.use(tmdbSeriesRouter);
 router.use(sflixUrlRouter);
 router.use(spProxyRouter);
+router.use(catalogRouter);
 
 export default router;
