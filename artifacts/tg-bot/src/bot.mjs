@@ -498,7 +498,7 @@ function waitForUserbotLoginReply(userId, chatId, prompt) {
   });
 }
 
-async function runUserbotLogin(ctx) {
+async function runUserbotLogin(ctx, { forceSMS = false } = {}) {
   const userId = String(ctx.from.id);
   if (!Number.isSafeInteger(USERBOT_API_ID) || USERBOT_API_ID <= 0 || !USERBOT_API_HASH) {
     throw new Error('Set TELEGRAM_API_ID and TELEGRAM_API_HASH before signing in.');
@@ -516,6 +516,7 @@ async function runUserbotLogin(ctx) {
       connectionRetries: 5,
     });
     await client.start({
+      forceSMS,
       phoneNumber: () => waitForUserbotLoginReply(userId, ctx.chat.id, 'Send your Telegram phone number with country code.'),
       phoneCode: (isCodeViaApp) => waitForUserbotLoginReply(
         userId,
@@ -803,7 +804,7 @@ bot.command('help', async (ctx) => {
     `/library — Open your personal library\n` +
     `/web — Open Mov4u in a browser\n` +
     `/request &lt;title&gt; — Ask the owner to add a title\n\n` +
-    `${OWNER_ID ? '/login — Connect your Telegram account (owner only)\n/logout — Disconnect the userbot account\n/import &lt;private post link&gt; | &lt;title&gt; — Import a video\n\n' : ''}` +
+    `${OWNER_ID ? '/login [sms] — Connect your Telegram account (owner only)\n/logout — Disconnect the userbot account\n/import &lt;private post link&gt; | &lt;title&gt; — Import a video\n\n' : ''}` +
     `<b>Each result shows:</b>\n` +
     `• IMDB rating &amp; runtime\n` +
     `• Full plot overview &amp; cast\n` +
@@ -819,12 +820,19 @@ bot.command('login', async (ctx) => {
     return ctx.reply('This command is only available to the configured bot owner in a private chat.');
   }
 
+  const loginOption = ctx.match?.trim().toLowerCase() || '';
+  if (loginOption && loginOption !== 'sms') {
+    return ctx.reply('Use /login for Telegram app delivery, or /login sms to request SMS delivery when Telegram allows it.');
+  }
+  const forceSMS = loginOption === 'sms';
+
   await ctx.reply(
     '🔐 Telegram sign-in will ask for your phone number, login code, and 2-step password if enabled. ' +
+    (forceSMS ? 'I will request SMS delivery if Telegram allows it. ' : '') +
     'Send each value only in this private chat; I will delete each reply after receiving it.',
   );
   try {
-    await runUserbotLogin(ctx);
+    await runUserbotLogin(ctx, { forceSMS });
     await ctx.reply('✅ Telegram account connected. You can now use /import.');
   } catch (error) {
     console.error('[userbot login]', error?.message || error);
@@ -1243,7 +1251,7 @@ bot.api.setMyCommands([
   { command: 'web',            description: '🌐 Open Mov4u in a browser' },
   { command: 'request',        description: '📥 Request a title' },
   { command: 'requests',       description: '🛠 View title requests (owner)' },
-  { command: 'login',          description: '🔐 Connect Telegram account (owner)' },
+  { command: 'login',          description: '🔐 Connect Telegram account (owner; add sms if needed)' },
   { command: 'logout',         description: '🚪 Disconnect Telegram account' },
   { command: 'import',         description: '📤 Import private-channel video (owner)' },
   { command: 'help',           description: '❓ How to use Mov4u' },
