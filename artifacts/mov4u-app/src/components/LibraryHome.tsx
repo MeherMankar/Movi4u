@@ -5,6 +5,7 @@ import {
   removeLibraryEntries,
   type LibraryEntry,
 } from "../lib/library";
+import ThemeToggle from "./ThemeToggle";
 
 type LibraryTab = "continue" | "watchlist" | "liked";
 
@@ -95,6 +96,7 @@ export default function LibraryHome() {
         <a className="library-brand" href={import.meta.env.BASE_URL} aria-label="Mov4u home">MOV4U</a>
         <nav className="library-header-nav" aria-label="Main navigation">
           <a href={import.meta.env.BASE_URL}>Browse catalog</a>
+          <ThemeToggle />
           <span className="library-storage-note">Saved on this device</span>
         </nav>
       </header>

@@ -3,11 +3,12 @@ import {
   getCatalog,
   getCatalogGenres,
   type CatalogGenre,
-  type CatalogItem,
   type CatalogResponse,
   type GetCatalogParams,
 } from "@workspace/api-client-react";
+import { Clapperboard, Clock3, Home, Search, Tv } from "lucide-react";
 import LocalVideoPlayer from "./LocalVideoPlayer";
+import ThemeToggle from "./ThemeToggle";
 
 type CatalogType = "movie" | "tv";
 type CatalogCategory = "trending" | "popular" | "latest";
@@ -172,6 +173,7 @@ export default function DiscoverHome() {
         <a className="discover-brand" href={import.meta.env.BASE_URL} aria-label="Mov4u home">MOV4U</a>
         <form className="discover-search" role="search" onSubmit={submitSearch}>
           <label className="visually-hidden" htmlFor="catalog-search">Search the catalog</label>
+          <Search className="discover-search-icon" size={18} aria-hidden="true" />
           <input
             id="catalog-search"
             type="search"
@@ -187,26 +189,64 @@ export default function DiscoverHome() {
           <button type="submit" className="discover-search-submit">Search</button>
         </form>
         <LocalVideoPlayer />
+        <ThemeToggle />
         <a className="discover-library-link" href={`${import.meta.env.BASE_URL}?library=1`}>My library</a>
       </header>
 
       <div className="discover-layout">
         <aside className="discover-sidebar" aria-label="Browse">
-          <p className="discover-side-label">Browse</p>
-          <button className={`discover-side-link${category === "trending" && !query ? " is-active" : ""}`} type="button" onClick={() => selectBrowseView("discover")} aria-current={category === "trending" && !query ? "page" : undefined}>Discover</button>
-          <button className={`discover-side-link${type === "movie" && category === "popular" && !query ? " is-active" : ""}`} type="button" onClick={() => selectBrowseView("movies")}>Movies</button>
-          <button className={`discover-side-link${type === "tv" && category === "popular" && !query ? " is-active" : ""}`} type="button" onClick={() => selectBrowseView("series")}>Series</button>
-          <button className={`discover-side-link${category === "latest" && !query ? " is-active" : ""}`} type="button" onClick={() => selectBrowseView("latest")}>Latest</button>
-          <div className="discover-sidebar-note">
-            Browse title information from TMDB. Mov4u does not host or provide media streams from this catalog.
-          </div>
+          <p className="visually-hidden">Browse</p>
+          <button
+            className={`discover-side-link${category === "trending" && !query ? " is-active" : ""}`}
+            type="button"
+            onClick={() => selectBrowseView("discover")}
+            aria-label="Discover"
+            aria-pressed={category === "trending" && !query}
+            title="Discover"
+          >
+            <Home size={19} aria-hidden="true" />
+            <span className="discover-side-text">Discover</span>
+          </button>
+          <button
+            className={`discover-side-link${type === "movie" && category === "popular" && !query ? " is-active" : ""}`}
+            type="button"
+            onClick={() => selectBrowseView("movies")}
+            aria-label="Movies"
+            aria-pressed={type === "movie" && category === "popular" && !query}
+            title="Movies"
+          >
+            <Clapperboard size={19} aria-hidden="true" />
+            <span className="discover-side-text">Movies</span>
+          </button>
+          <button
+            className={`discover-side-link${type === "tv" && category === "popular" && !query ? " is-active" : ""}`}
+            type="button"
+            onClick={() => selectBrowseView("series")}
+            aria-label="Series"
+            aria-pressed={type === "tv" && category === "popular" && !query}
+            title="Series"
+          >
+            <Tv size={19} aria-hidden="true" />
+            <span className="discover-side-text">Series</span>
+          </button>
+          <button
+            className={`discover-side-link${category === "latest" && !query ? " is-active" : ""}`}
+            type="button"
+            onClick={() => selectBrowseView("latest")}
+            aria-label="Latest"
+            aria-pressed={category === "latest" && !query}
+            title="Latest"
+          >
+            <Clock3 size={19} aria-hidden="true" />
+            <span className="discover-side-text">Latest</span>
+          </button>
         </aside>
 
         <section className="discover-content" aria-labelledby="discover-title">
           <div className="discover-intro">
-            <p className="discover-eyebrow">Mov4u · catalog index</p>
-            <h1 id="discover-title">A guide to films and series</h1>
-            <p>Browse TMDB titles by genre, language, release date, or popularity</p>
+            <p className="discover-eyebrow">Mov4u</p>
+            <h1 id="discover-title">Discover movies and series</h1>
+            <p>Browse by type, popularity, genre, or language</p>
           </div>
 
           <div className="discover-filters">
@@ -297,21 +337,26 @@ export default function DiscoverHome() {
 
           {!loading && !error && catalog && catalog.results.length > 0 && (
             <div className="discover-grid" aria-label={type === "movie" ? "Movie catalog" : "Series catalog"}>
-              {catalog.results.map((item, index) => {
+              {catalog.results.map((item) => {
                 const poster = posterSource(item.posterPath);
                 return (
                   <article className="discover-card" key={item.id}>
-                    <span className="discover-index" aria-hidden="true">{resultStart + index}</span>
                     <a
                       className="discover-poster-link"
                       href={`https://www.themoviedb.org/${type}/${item.id}`}
                       target="_blank"
                       rel="noopener noreferrer"
-                      aria-label={`View ${item.title} on TMDB`}
+                      aria-label={`View ${item.title} on TMDB${item.voteAverage > 0 ? `, rating ${item.voteAverage.toFixed(1)}` : ""}`}
                     >
                       {poster
                         ? <img className="discover-poster" src={poster} alt="" loading="lazy" />
                         : <span className="discover-poster discover-poster-empty">{item.title}</span>}
+                      {item.voteAverage > 0 && (
+                        <span className="discover-poster-rating" aria-hidden="true">TMDB {item.voteAverage.toFixed(1)}</span>
+                      )}
+                      {item.originalLanguage && (
+                        <span className="discover-poster-language" aria-hidden="true">{item.originalLanguage.toUpperCase()}</span>
+                      )}
                     </a>
                     <div className="discover-card-copy">
                       <h3>
@@ -322,7 +367,6 @@ export default function DiscoverHome() {
                       <p className="discover-card-meta">
                         {releaseYear(item.releaseDate) || "Year unavailable"}
                         {item.originalLanguage ? ` · ${item.originalLanguage.toUpperCase()}` : ""}
-                        {item.voteAverage > 0 ? ` · TMDB ${item.voteAverage.toFixed(1)}` : ""}
                       </p>
                       {item.genreIds.length > 0 && (
                         <p className="discover-card-genres">
@@ -350,6 +394,7 @@ export default function DiscoverHome() {
       <footer className="discover-footer">
         <span>Metadata and poster images provided by TMDB.</span>
         <span>This product uses the TMDB API but is not endorsed or certified by TMDB.</span>
+        <span>Mov4u does not host or provide media streams from this catalog.</span>
       </footer>
     </main>
   );

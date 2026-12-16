@@ -522,8 +522,8 @@ async function runUserbotLogin(ctx, { forceSMS = false } = {}) {
         userId,
         ctx.chat.id,
         isCodeViaApp
-          ? 'Telegram sent the code to its official app on an already signed-in device, not to this bot. Check the Telegram service chat there, then enter the code here.'
-          : 'Telegram selected SMS delivery. Check your phone SMS inbox, then enter the code here. The code is sent by Telegram, not this bot.',
+          ? 'Telegram still routes the code to its official app on a signed-in device. Check the Telegram service chat there, then enter the code here. The code is sent by Telegram, not this bot.'
+          : 'Telegram selected phone delivery. Check the SMS inbox or call on that number, then enter the code here. The code is sent by Telegram, not this bot.',
       ),
       password: () => waitForUserbotLoginReply(userId, ctx.chat.id, 'Send your Telegram two-step verification password.'),
       onError: async (error) => {
@@ -531,9 +531,12 @@ async function runUserbotLogin(ctx, { forceSMS = false } = {}) {
           .replace(/[\r\n]+/g, ' ')
           .slice(0, 180);
         console.error('[userbot login]', reason);
+        const explanation = reason === 'SEND_CODE_UNAVAILABLE'
+          ? 'Telegram has no additional SMS/call delivery method for this number. Start again with /login and check the Telegram service chat on a device already signed in to the account.'
+          : `Telegram rejected the sign-in request (${reason}). Check the phone number and API credentials, then try /login again.`;
         await ctx.api.sendMessage(
           ctx.chat.id,
-          `Telegram rejected the sign-in request (${reason}). Check the phone number and API credentials, then try /login again.`,
+          explanation,
         );
         return true;
       },
@@ -822,13 +825,13 @@ bot.command('login', async (ctx) => {
 
   const loginOption = ctx.match?.trim().toLowerCase() || '';
   if (loginOption && loginOption !== 'sms') {
-    return ctx.reply('Use /login for Telegram app delivery, or /login sms to request SMS delivery when Telegram allows it.');
+    return ctx.reply('Use /login for Telegram’s normal code delivery, or /login sms to request SMS/call fallback if available.');
   }
   const forceSMS = loginOption === 'sms';
 
   await ctx.reply(
     '🔐 Telegram sign-in will ask for your phone number, login code, and 2-step password if enabled. ' +
-    (forceSMS ? 'I will request SMS delivery if Telegram allows it. ' : '') +
+    (forceSMS ? 'I will request SMS/call fallback if Telegram allows it. ' : 'Telegram will choose the available code delivery method. ') +
     'Send each value only in this private chat; I will delete each reply after receiving it.',
   );
   try {
@@ -1251,7 +1254,7 @@ bot.api.setMyCommands([
   { command: 'web',            description: '🌐 Open Mov4u in a browser' },
   { command: 'request',        description: '📥 Request a title' },
   { command: 'requests',       description: '🛠 View title requests (owner)' },
-  { command: 'login',          description: '🔐 Connect Telegram account (owner; add sms if needed)' },
+  { command: 'login',          description: '🔐 Connect Telegram account (owner; SMS fallback: /login sms)' },
   { command: 'logout',         description: '🚪 Disconnect Telegram account' },
   { command: 'import',         description: '📤 Import private-channel video (owner)' },
   { command: 'help',           description: '❓ How to use Mov4u' },
