@@ -57,3 +57,5 @@ attached_assets/
 
 # Imported Telegram videos (configure MOVIE_STORAGE_DIR for production)
 data/movies/
+
+.env
