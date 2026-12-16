@@ -517,9 +517,25 @@ async function runUserbotLogin(ctx) {
     });
     await client.start({
       phoneNumber: () => waitForUserbotLoginReply(userId, ctx.chat.id, 'Send your Telegram phone number with country code.'),
-      phoneCode: () => waitForUserbotLoginReply(userId, ctx.chat.id, 'Send the Telegram login code.'),
+      phoneCode: (isCodeViaApp) => waitForUserbotLoginReply(
+        userId,
+        ctx.chat.id,
+        isCodeViaApp
+          ? 'Telegram sent the code to its official app on an already signed-in device, not to this bot. Check the Telegram service chat there, then enter the code here.'
+          : 'Telegram selected SMS delivery. Check your phone SMS inbox, then enter the code here. The code is sent by Telegram, not this bot.',
+      ),
       password: () => waitForUserbotLoginReply(userId, ctx.chat.id, 'Send your Telegram two-step verification password.'),
-      onError: (error) => console.error('[userbot login]', error?.message || error),
+      onError: async (error) => {
+        const reason = String(error?.errorMessage || error?.message || 'Unknown Telegram error')
+          .replace(/[\r\n]+/g, ' ')
+          .slice(0, 180);
+        console.error('[userbot login]', reason);
+        await ctx.api.sendMessage(
+          ctx.chat.id,
+          `Telegram rejected the sign-in request (${reason}). Check the phone number and API credentials, then try /login again.`,
+        );
+        return true;
+      },
     });
 
     const session = client.session.save();
@@ -812,7 +828,10 @@ bot.command('login', async (ctx) => {
     await ctx.reply('✅ Telegram account connected. You can now use /import.');
   } catch (error) {
     console.error('[userbot login]', error?.message || error);
-    await ctx.reply(`❌ Sign-in failed: ${error?.message || 'Unknown error'}`);
+    const message = error?.message === 'AUTH_USER_CANCEL'
+      ? 'Sign-in stopped. Check the previous message, correct the issue, then try /login again.'
+      : `Sign-in failed: ${error?.message || 'Unknown error'}`;
+    await ctx.reply(`❌ ${message}`);
   }
 });
 

@@ -178,7 +178,7 @@ async function fetchSeasonEpisodes(tmdbId: string, season: number): Promise<Epis
 
 // ── Spinner & screens ──────────────────────────────────────────────────────────
 
-function Spinner({ size = 40, color = '#e50914' }: { size?: number; color?: string }) {
+function Spinner({ size = 40, color = 'var(--mov-accent)' }: { size?: number; color?: string }) {
   return (
     <div style={{
       width: size, height: size,
@@ -236,7 +236,7 @@ function ErrorScreen({ poster, title, onRetry }: { poster: string; title: string
       <div className="cine-vignette" />
       <div className="cine-loading-content" style={{ position: 'relative', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 20, padding: '0 36px', textAlign: 'center', maxWidth: 340 }}>
         <div className="cine-error-icon">
-          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#e50914" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--mov-accent)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <circle cx="12" cy="12" r="10"/>
             <line x1="12" y1="8" x2="12" y2="12"/>
             <line x1="12" y1="16" x2="12.01" y2="16"/>
@@ -250,8 +250,8 @@ function ErrorScreen({ poster, title, onRetry }: { poster: string; title: string
             </div>
           )}
         </div>
-        <button onClick={onRetry} style={{ marginTop: 4, padding: '11px 32px', background: '#e50914', color: '#fff', border: 'none', borderRadius: 6, fontSize: 14, fontWeight: 700, cursor: 'pointer', letterSpacing: 0.3, boxShadow: '0 4px 20px rgba(229,9,20,0.4)' }}>
-          Try Again
+        <button onClick={onRetry} style={{ marginTop: 4, padding: '11px 32px', background: 'var(--mov-accent)', color: '#17120f', border: 'none', borderRadius: 6, fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>
+          Try again
         </button>
       </div>
     </div>
@@ -555,7 +555,7 @@ function EpisodePanel({ tmdbId, currentSeason, currentEpisode, onSelect, onClose
                   style={{
                     width: '100%', display: 'flex', alignItems: 'center', gap: 14,
                     padding: '12px 16px',
-                    background: s.season_number === currentSeason ? 'rgba(229,9,20,0.1)' : 'transparent',
+                    background: s.season_number === currentSeason ? 'rgba(var(--mov-accent-rgb),0.1)' : 'transparent',
                     border: 'none', borderBottom: '1px solid rgba(255,255,255,0.04)',
                     cursor: 'pointer', textAlign: 'left',
                   }}
@@ -564,7 +564,7 @@ function EpisodePanel({ tmdbId, currentSeason, currentEpisode, onSelect, onClose
                   <div style={{
                     width: 40, height: 58, borderRadius: 5, overflow: 'hidden', flexShrink: 0,
                     border: s.season_number === currentSeason
-                      ? '1.5px solid rgba(229,9,20,0.6)' : '1px solid rgba(255,255,255,0.08)',
+                      ? '1.5px solid rgba(var(--mov-accent-rgb),0.6)' : '1px solid rgba(255,255,255,0.08)',
                     boxShadow: '0 2px 8px rgba(0,0,0,0.5)',
                   }}>
                     {s.poster_path ? (
@@ -580,7 +580,7 @@ function EpisodePanel({ tmdbId, currentSeason, currentEpisode, onSelect, onClose
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{
                       fontWeight: 700, fontSize: 14,
-                      color: s.season_number === currentSeason ? '#e50914' : '#f0f0f0',
+                      color: s.season_number === currentSeason ? 'var(--mov-accent)' : '#f0f0f0',
                       overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                     }}>{s.name}</div>
                     <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.35)', marginTop: 3 }}>
@@ -590,7 +590,7 @@ function EpisodePanel({ tmdbId, currentSeason, currentEpisode, onSelect, onClose
                   {s.season_number === currentSeason && (
                     <div style={{
                       fontSize: 9, fontWeight: 800, letterSpacing: 0.8,
-                      color: '#e50914', flexShrink: 0, textTransform: 'uppercase',
+                      color: 'var(--mov-accent)', flexShrink: 0, textTransform: 'none',
                     }}>Now</div>
                   )}
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.25)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
@@ -620,7 +620,7 @@ function EpisodePanel({ tmdbId, currentSeason, currentEpisode, onSelect, onClose
                     style={{
                       width: '100%', display: 'flex', alignItems: 'flex-start', gap: 12,
                       padding: '12px 16px',
-                      background: isActive ? 'rgba(229,9,20,0.12)' : 'transparent',
+                      background: isActive ? 'rgba(var(--mov-accent-rgb),0.12)' : 'transparent',
                       border: 'none', borderBottom: '1px solid rgba(255,255,255,0.04)',
                       cursor: 'pointer', textAlign: 'left',
                     }}
@@ -629,7 +629,7 @@ function EpisodePanel({ tmdbId, currentSeason, currentEpisode, onSelect, onClose
                     <div style={{
                       width: 32, flexShrink: 0, paddingTop: ep.still_path ? 0 : 2,
                       fontWeight: 800, fontSize: 13, fontVariantNumeric: 'tabular-nums',
-                      color: isActive ? '#e50914' : 'rgba(255,255,255,0.25)',
+                      color: isActive ? 'var(--mov-accent)' : 'rgba(255,255,255,0.25)',
                     }}>
                       {String(ep.episode_number).padStart(2, '0')}
                     </div>
@@ -639,7 +639,7 @@ function EpisodePanel({ tmdbId, currentSeason, currentEpisode, onSelect, onClose
                         <div style={{
                           position: 'relative', width: '100%', aspectRatio: '16/9',
                           borderRadius: 6, overflow: 'hidden', marginBottom: 8,
-                          border: isActive ? '1.5px solid rgba(229,9,20,0.5)' : '1px solid rgba(255,255,255,0.06)',
+                          border: isActive ? '1.5px solid rgba(var(--mov-accent-rgb),0.5)' : '1px solid rgba(255,255,255,0.06)',
                           boxShadow: '0 2px 8px rgba(0,0,0,0.4)',
                         }}>
                           <img
@@ -650,12 +650,12 @@ function EpisodePanel({ tmdbId, currentSeason, currentEpisode, onSelect, onClose
                           {isActive && (
                             <div style={{
                               position: 'absolute', inset: 0,
-                              background: 'rgba(229,9,20,0.15)',
+                              background: 'rgba(var(--mov-accent-rgb),0.15)',
                               display: 'flex', alignItems: 'center', justifyContent: 'center',
                             }}>
                               <div style={{
                                 width: 28, height: 28, borderRadius: '50%',
-                                background: 'rgba(229,9,20,0.85)',
+                                background: 'rgba(var(--mov-accent-rgb),0.85)',
                                 display: 'flex', alignItems: 'center', justifyContent: 'center',
                               }}>
                                 <svg width="10" height="12" viewBox="0 0 10 12" fill="#fff">
@@ -915,8 +915,8 @@ function CinePlayer(props: PlayerProps) {
             style={{
               flexShrink: 0,
               height: 32, padding: '0 12px', borderRadius: 6, fontSize: 12, fontWeight: 700,
-              background: 'rgba(229,9,20,0.88)', color: '#fff',
-              border: '1px solid rgba(229,9,20,0.5)', cursor: 'pointer',
+              background: 'rgba(var(--mov-accent-rgb),0.88)', color: '#17120f',
+              border: '1px solid rgba(var(--mov-accent-rgb),0.5)', cursor: 'pointer',
               display: 'flex', alignItems: 'center', gap: 5,
             }}
           >
@@ -971,9 +971,9 @@ function CinePlayer(props: PlayerProps) {
             <button key={q.quality} onClick={() => onQuality(q.quality)} style={{
               height: 28, padding: '0 11px', borderRadius: 5, border: 'none', cursor: 'pointer',
               fontSize: 11, fontWeight: 700, letterSpacing: 0.2,
-              background: activeQ === q.quality ? '#e50914' : 'rgba(255,255,255,0.12)',
-              color: '#fff',
-              boxShadow: activeQ === q.quality ? '0 2px 10px rgba(229,9,20,0.4)' : 'none',
+              background: activeQ === q.quality ? 'var(--mov-accent)' : 'rgba(255,255,255,0.12)',
+              color: activeQ === q.quality ? '#17120f' : '#fff',
+              boxShadow: 'none',
             }}>{q.quality}</button>
           ))}
         </div>
