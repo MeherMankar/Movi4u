@@ -162,6 +162,11 @@ export default function DiscoverHome() {
   const resultStart = catalog && catalog.totalResults > 0 ? (page - 1) * 20 + 1 : 0;
   const resultEnd = catalog ? Math.min((page - 1) * 20 + catalog.results.length, catalog.totalResults) : 0;
   const genreNames = new Map(genres.map((genre) => [genre.id, genre.name]));
+  const featuredItem = catalog?.results[0];
+  const featuredLabel = query ? "Top search result" : "Top result";
+  const resultsTitle = query
+    ? `Search results for "${query}"`
+    : `${category === "latest" ? "Latest" : category === "popular" ? "Popular" : "Trending"} ${type === "movie" ? "movies" : "series"}`;
 
   return (
     <main className="discover-shell">
@@ -194,7 +199,6 @@ export default function DiscoverHome() {
           <button className={`discover-side-link${type === "movie" && category === "popular" && !query ? " is-active" : ""}`} type="button" onClick={() => selectBrowseView("movies")}>Movies</button>
           <button className={`discover-side-link${type === "tv" && category === "popular" && !query ? " is-active" : ""}`} type="button" onClick={() => selectBrowseView("series")}>Series</button>
           <button className={`discover-side-link${category === "latest" && !query ? " is-active" : ""}`} type="button" onClick={() => selectBrowseView("latest")}>Latest</button>
-          <a className="discover-side-link" href={`${import.meta.env.BASE_URL}?library=1`}>My library</a>
           <div className="discover-sidebar-note">
             Browse title information from TMDB. Mov4u does not host or provide media streams from this catalog.
           </div>
@@ -203,8 +207,8 @@ export default function DiscoverHome() {
         <section className="discover-content" aria-labelledby="discover-title">
           <div className="discover-intro">
             <p className="discover-eyebrow">Mov4u catalog</p>
-            <h1 id="discover-title">Discover movies and series</h1>
-            <p>Browse by popularity, release date, language, and genre.</p>
+            <h1 id="discover-title">Browse movies and series</h1>
+            <p>Choose a release, popularity, language, or genre filter.</p>
           </div>
 
           <div className="discover-filters">
@@ -264,7 +268,7 @@ export default function DiscoverHome() {
           </div>
 
           <div className="discover-results-heading">
-            <h2>{query ? `Search results for "${query}"` : type === "movie" ? "Movies" : "Series"}</h2>
+            <h2>{resultsTitle}</h2>
             <span>{catalog ? `${resultStart}–${resultEnd} of ${catalog.totalResults.toLocaleString()}` : ""}</span>
           </div>
 
@@ -281,8 +285,11 @@ export default function DiscoverHome() {
           )}
 
           {loading && (
-            <div className="discover-grid" aria-label="Loading catalog" aria-busy="true">
-              {Array.from({ length: 10 }, (_, index) => <div className="discover-card-skeleton" key={index} />)}
+            <div aria-label="Loading catalog" aria-busy="true">
+              <div className="discover-feature-skeleton" />
+              <div className="discover-grid">
+                {Array.from({ length: 6 }, (_, index) => <div className="discover-card-skeleton" key={index} />)}
+              </div>
             </div>
           )}
 
@@ -294,45 +301,82 @@ export default function DiscoverHome() {
           )}
 
           {!loading && !error && catalog && catalog.results.length > 0 && (
-            <div className="discover-grid" aria-label={type === "movie" ? "Movie catalog" : "Series catalog"}>
-              {catalog.results.map((item) => {
-                const poster = posterSource(item.posterPath);
-                return (
-                  <article className="discover-card" key={item.id}>
-                    <a
-                      className="discover-poster-link"
-                      href={`https://www.themoviedb.org/${type}/${item.id}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      aria-label={`View ${item.title} on TMDB`}
-                    >
-                      {poster
-                        ? <img className="discover-poster" src={poster} alt="" loading="lazy" />
-                        : <span className="discover-poster discover-poster-empty" aria-hidden="true">MOV4U</span>}
-                      <span className="discover-poster-rating">
-                        {item.voteAverage > 0 ? `TMDB ${item.voteAverage.toFixed(1)}` : "TMDB"}
-                      </span>
-                    </a>
-                    <div className="discover-card-copy">
-                      <h3>{item.title}</h3>
-                      <p className="discover-card-meta">
-                        {releaseYear(item.releaseDate) || "Year unavailable"}
-                        {item.originalLanguage ? ` / ${item.originalLanguage.toUpperCase()}` : ""}
+            <>
+              {featuredItem && (
+                <article className="discover-feature" aria-label={featuredLabel}>
+                  <a
+                    className="discover-feature-poster"
+                    href={`https://www.themoviedb.org/${type}/${featuredItem.id}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label={`View ${featuredItem.title} on TMDB`}
+                  >
+                    {featuredItem.posterPath
+                      ? <img src={posterSource(featuredItem.posterPath)} alt="" />
+                      : <span className="discover-feature-poster-empty"><span>{featuredItem.title}</span><small>{releaseYear(featuredItem.releaseDate)}</small></span>}
+                  </a>
+                  <div className="discover-feature-copy">
+                    <p className="discover-feature-label">{featuredLabel}</p>
+                    <h3>{featuredItem.title}</h3>
+                    <p className="discover-feature-meta">
+                      {releaseYear(featuredItem.releaseDate) || "Year unavailable"}
+                      {featuredItem.originalLanguage ? ` · ${featuredItem.originalLanguage.toUpperCase()}` : ""}
+                      {featuredItem.voteAverage > 0 ? ` · TMDB ${featuredItem.voteAverage.toFixed(1)}` : ""}
+                    </p>
+                    {featuredItem.genreIds.length > 0 && (
+                      <p className="discover-feature-genres">
+                        {featuredItem.genreIds.map((id) => genreNames.get(id)).filter(Boolean).join(" · ")}
                       </p>
-                      {item.overview && <p className="discover-card-overview">{item.overview}</p>}
-                      {item.genreIds.length > 0 && (
-                        <p className="discover-card-genres">
-                          {item.genreIds.slice(0, 2).map((id) => genreNames.get(id)).filter(Boolean).join(", ")}
-                        </p>
-                      )}
-                      <a className="discover-details-link" href={`https://www.themoviedb.org/${type}/${item.id}`} target="_blank" rel="noopener noreferrer">
-                        Details on TMDB
-                      </a>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
+                    )}
+                    {featuredItem.overview && <p className="discover-feature-overview">{featuredItem.overview}</p>}
+                    <a className="discover-feature-link" href={`https://www.themoviedb.org/${type}/${featuredItem.id}`} target="_blank" rel="noopener noreferrer">
+                      View title on TMDB
+                    </a>
+                  </div>
+                </article>
+              )}
+              {catalog.results.length > 1 && (
+                <>
+                  <div className="discover-results-heading discover-more-heading">
+                    <h2>{query ? "More results" : "More to browse"}</h2>
+                  </div>
+                  <div className="discover-grid" aria-label={type === "movie" ? "Movie catalog" : "Series catalog"}>
+                    {catalog.results.slice(1).map((item) => {
+                      const poster = posterSource(item.posterPath);
+                      return (
+                        <article className="discover-card" key={item.id}>
+                          <a
+                            className="discover-poster-link"
+                            href={`https://www.themoviedb.org/${type}/${item.id}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            aria-label={`View ${item.title} on TMDB`}
+                          >
+                            {poster
+                              ? <img className="discover-poster" src={poster} alt="" loading="lazy" />
+                              : <span className="discover-poster discover-poster-empty"><span>{item.title}</span><small>{releaseYear(item.releaseDate)}</small></span>}
+                          </a>
+                          <div className="discover-card-copy">
+                            <h3>{item.title}</h3>
+                            <p className="discover-card-meta">
+                              {releaseYear(item.releaseDate) || "Year unavailable"}
+                              {item.originalLanguage ? ` / ${item.originalLanguage.toUpperCase()}` : ""}
+                              {item.voteAverage > 0 ? ` / TMDB ${item.voteAverage.toFixed(1)}` : ""}
+                            </p>
+                            {item.overview && <p className="discover-card-overview">{item.overview}</p>}
+                            {item.genreIds.length > 0 && (
+                              <p className="discover-card-genres">
+                                {item.genreIds.slice(0, 2).map((id) => genreNames.get(id)).filter(Boolean).join(" · ")}
+                              </p>
+                            )}
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+            </>
           )}
 
           {!loading && !error && catalog && catalog.totalPages > 1 && (
