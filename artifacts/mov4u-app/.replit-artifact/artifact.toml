@@ -1,0 +1,31 @@
+kind = "web"
+previewPath = "/mov4u-app/"
+title = "Mov4u Player"
+version = "1.0.0"
+id = "artifacts/mov4u-app"
+router = "path"
+
+[[integratedSkills]]
+name = "react-vite"
+version = "1.0.0"
+
+[[services]]
+name = "web"
+paths = [ "/mov4u-app/" ]
+localPort = 23175
+
+[services.development]
+run = "pnpm --filter @workspace/mov4u-app run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/mov4u-app", "run", "build" ]
+publicDir = "artifacts/mov4u-app/dist/public"
+serve = "static"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "23175"
+BASE_PATH = "/mov4u-app/"
