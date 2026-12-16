@@ -1,137 +1,154 @@
-# 🎬 Movi4u
+# Movi4u
 
-A Telegram bot + streaming web app that lets users watch movies and series free, inside Telegram — no ads, no redirects.
+Movi4u is a pnpm monorepo for discovering movies and series, watching selected content in a Telegram Mini App, and using a Telegram bot. It includes a React/Vite web app, an Express API, and a grammY Telegram bot.
 
-## Architecture
+## Features
 
+- Browse trending, popular, and latest movies and series
+- Search titles and filter catalog results
+- Search and share title details from Telegram
+- Open the web player or personal library from Telegram
+- Play local video files directly in the browser
+- Import supported private-channel videos through an owner-authorized Telegram userbot
+- Store watchlist, liked titles, and browser playback history locally
+
+## Monorepo layout
+
+```text
+artifacts/
+  api-server/       Express API and production static-file server
+  movi4u-app/       React 19 and Vite web app
+  tg-bot/           grammY Telegram bot
+lib/
+  api-client-react/ Generated React API client
+  api-spec/         OpenAPI specification
+  api-zod/          Generated Zod schemas
+  db/               Drizzle database package
+scripts/            Workspace utility scripts
 ```
-pnpm monorepo
-├── artifacts/
-│   ├── api-server/     Express API + static file server (built with esbuild)
-│   ├── movi4u-app/      React + Vite player web app (served by api-server in prod)
-│   └── tg-bot/         Telegram bot (grammY)
-└── Dockerfile          Multi-stage build → single deployable image
-```
 
-In production the **api-server** serves the React frontend as static files and runs alongside the **Telegram bot** (started by `start.sh`).
+The production container serves the compiled web app and API from the Express server, while `start.sh` runs the Telegram bot alongside it.
 
----
+## Requirements
 
-## Environment Variables
+- Node.js 20+
+- pnpm 10+
+- A Telegram bot token
+- A TMDB API key for catalog and trending features
+
+## Environment variables
 
 | Variable | Required | Description |
-|---|---|---|
-| `TELEGRAM_BOT_TOKEN` | ✅ Required | Get from [@BotFather](https://t.me/BotFather) on Telegram |
-| `OWNER_ID` | Required for imports | Numeric Telegram user ID allowed to use owner-only bot commands |
-| `TMDB_API_KEY` | ⚠️ Optional | [themoviedb.org](https://www.themoviedb.org/settings/api) free account. Enables web catalog browsing and bot Trending, Popular, and Genre browse. |
-| `PLAYER_URL` | ✅ Required | Full URL of your deployed service (e.g. `https://your-app.onrender.com/movi4u-app/`). The bot uses this to build the Watch links it sends to users. |
-| `PORT` | Optional | HTTP port for the API server. Defaults to `8080`. Render sets this automatically to `10000`. |
-| `NODE_ENV` | Optional | Set to `production` in Docker/Render (already in Dockerfile). |
-| `TELEGRAM_API_ID` | Optional | Telegram API ID from [my.telegram.org](https://my.telegram.org) for userbot imports |
-| `TELEGRAM_API_HASH` | Optional | Telegram API hash for userbot imports |
-| `TELEGRAM_USERBOT_SESSION` | Optional | Optional session-string override; normally, sign in with `/login` and the bot stores the session under `MOVIE_STORAGE_DIR` |
-| `MOVIE_STORAGE_DIR` | Optional | Directory for imported video files; defaults to `data/movies` in the repository root |
-| `MAX_IMPORTED_VIDEO_BYTES` | Optional | Maximum video size accepted by `/import`; defaults to 4 GiB |
+| --- | --- | --- |
+| `TELEGRAM_BOT_TOKEN` | Yes | Bot token issued by [BotFather](https://t.me/BotFather) |
+| `TMDB_API_KEY` | For catalog browsing | Server-side TMDB API key |
+| `PLAYER_URL` | Recommended | Public web app URL used to create Watch links |
+| `OWNER_ID` | For imports | Numeric Telegram user ID allowed to import videos |
+| `PORT` | No | API port; defaults to `8080` in the Docker image |
+| `NODE_ENV` | No | Set to `production` for Docker and static frontend serving |
+| `TELEGRAM_API_ID` | For private imports | Telegram API ID from `my.telegram.org` |
+| `TELEGRAM_API_HASH` | For private imports | Telegram API hash from `my.telegram.org` |
+| `TELEGRAM_USERBOT_SESSION` | No | Pre-generated userbot session string |
+| `MOVIE_STORAGE_DIR` | No | Imported video and session directory; defaults to `data/movies` |
+| `MAX_IMPORTED_VIDEO_BYTES` | No | Maximum imported file size; defaults to 4 GiB |
+| `BUY_ME_A_COFFEE_URL` | No | Optional support link shown by the bot |
+| `API_PROXY_TARGET` | No | Local API target for the Vite dev server; defaults to `http://127.0.0.1:8080` |
 
-### Import videos from private Telegram channels
+## Local development
 
-The optional userbot feature copies one video post at a time from a private channel that the logged-in Telegram account can already access. It does not join channels or bypass channel restrictions. Only the configured `OWNER_ID` can run `/import`, and only in a private chat with the bot. Import only videos you have the right to store and make available.
-
-1. Set `TELEGRAM_API_ID` and `TELEGRAM_API_HASH` from [my.telegram.org](https://my.telegram.org).
-2. Configure `OWNER_ID`, `PLAYER_URL`, and a persistent `MOVIE_STORAGE_DIR` on the deployment.
-3. In a private chat with the bot, send `/login`. Reply with your phone number, Telegram login code, and 2-step verification password if requested. Telegram chooses where the code is delivered (often the Telegram service chat on an already signed-in device); the code does not come from this bot. If you cannot access the code, use `/login qr` and scan the QR with Telegram on a device already signed in to that account (`Settings` → `Devices` → `Link Desktop Device`). The QR refreshes automatically and should not be shared. `/login sms` requests SMS/call fallback, which Telegram may not offer for the number. The bot deletes each text reply after receiving it and saves the session to `MOVIE_STORAGE_DIR/telegram-userbot.session`. Use `/logout` to disconnect and remove the saved session. Avoid setting `TELEGRAM_USERBOT_SESSION` unless you specifically want to provide a pre-generated session instead.
-4. Send `/import https://t.me/c/<channel>/<message> | Movie title`. The account must already be a member of the channel. The supported link format is a private channel post link (`t.me/c/...`); imported videos support MP4, WebM, MOV, MKV, AVI, M4V, and 3GP files.
-
-The bot downloads a separate copy onto the server. Its returned watch URL is a bearer link: anyone who has it can play that imported file. Browser codec support varies by container and device. Use persistent disk storage for deployments that restart or redeploy; imported videos stored on an ephemeral filesystem are lost when that filesystem is replaced. Set `MAX_IMPORTED_VIDEO_BYTES` to a positive byte count to change the default size limit.
-
-### What works without TMDB_API_KEY
-
-- ✅ `/movie <title>` — search via free IMDB API
-- ✅ `/series <title>` — search via free IMDB API
-- ✅ `/search <title>` — search via free IMDB API
-- ✅ Plain text search in chat
-- ✅ Movie/series detail cards (via free Cinemeta/Stremio API)
-- ✅ Personal library and playback history
-- ❌ Web catalog search, filters, and genre lists — need TMDB key
-- ❌ `/trending` — needs TMDB key
-- ❌ `/popular` — needs TMDB key
-- ❌ `/popular_series` — needs TMDB key
-- ❌ `/genres` — needs TMDB key
-
----
-
-## Deploy to Render
-
-1. Push this repo to GitHub
-2. Go to [render.com](https://render.com) → New → Blueprint
-3. Connect your GitHub repo — Render will read `render.yaml` automatically
-4. Set the secret environment variables when prompted:
-   - `TELEGRAM_BOT_TOKEN`
-   - `TMDB_API_KEY` (optional)
-   - `PLAYER_URL` → set this **after** your first deploy once you know the Render URL
-
-> **Tip:** After first deploy, copy the `https://your-app.onrender.com` URL, set it as `PLAYER_URL` (add `/movi4u-app/` at the end), then redeploy.
-
----
-
-## Deploy with Docker (any server)
-
-```bash
-# Build
-docker build -t movi4u .
-
-# Run
-docker run -d \
-  -p 8080:8080 \
-  -e TELEGRAM_BOT_TOKEN=your_token_here \
-  -e TMDB_API_KEY=your_key_here \
-  -e PLAYER_URL=https://your-domain.com/movi4u-app/ \
-  --name movi4u \
-  movi4u
-```
-
-Health check: `GET /api/health`
-
----
-
-## Local Development (Replit or any machine with pnpm)
+Install dependencies:
 
 ```bash
 pnpm install
-
-# Copy and fill in your secrets
-cp .env.example .env
-
-# Start all services in separate terminals:
-pnpm --filter @workspace/api-server run dev       # API server → :8080
-pnpm --filter @workspace/movi4u-app run dev        # Vite dev server → :23175
-pnpm --filter @workspace/tg-bot run start         # Telegram bot
 ```
 
-The Vite dev server proxies `/api` to `http://127.0.0.1:8080`; set `API_PROXY_TARGET` if your API server uses another address.
+Create `.env` in the repository root for the Telegram bot:
 
-## Web Catalog
+```env
+TELEGRAM_BOT_TOKEN=
+TMDB_API_KEY=
+PLAYER_URL=http://localhost:23175
+OWNER_ID=
+```
 
-The web app opens to a metadata catalog with movie/series tabs, title search, trending/popular/latest views, language and genre filters, and pagination. Catalog cards link to TMDB for title details; they are not stream links. Configure `TMDB_API_KEY` on the API server to enable catalog requests. The catalog API keeps the key server-side.
+Start the services in separate terminals:
 
-The **Local file** control plays a video selected from your device with browser-native controls. The file is never uploaded.
+```bash
+PORT=8080 pnpm --filter @workspace/api-server run dev
+PORT=23175 BASE_PATH=/ pnpm --filter @workspace/movi4u-app run dev
+pnpm --filter @workspace/tg-bot run dev
+```
 
-## Personal Library
+The Vite app proxies `/api` requests to `http://127.0.0.1:8080` by default.
 
-The app includes a personal library with **Continue watching**, **Watchlist**, and **Liked** shelves. Search saved titles by name, year, or description, and select multiple entries to remove them from the current shelf. Open `/?library=1` on the player site to view it; use the player screen buttons to save or like a title. Library data is stored in that browser's local storage and is not synced between devices or Telegram accounts.
+The API server does not automatically load `.env`. Export `TMDB_API_KEY`, `PORT`, and other API variables in the shell before starting it, or add a shell-specific environment loader to the API start command.
 
-Continue watching remembers the last opened title and, for series, the selected season and episode. Exact playback timestamps are not available for the cross-origin iframe player. In Telegram, `/library` opens the library as a Mini App and `/web` opens the catalog in a browser.
+Useful checks:
 
----
+```bash
+pnpm run typecheck
+pnpm run build
+pnpm --filter @workspace/tg-bot test
+```
 
-## Tech Stack
+## Docker
 
-| Layer | Tech |
-|---|---|
-| Bot framework | [grammY](https://grammy.dev) + @grammyjs/runner (concurrent) |
-| Movie search | [IMDB suggestion API](https://v2.sg.media-imdb.com/suggests/) (free, no key) |
-| Movie metadata | [Cinemeta / Stremio](https://cinemeta.strem.io) (free, no key) |
-| Trending/Browse | [TMDB API](https://www.themoviedb.org/) (free key) |
-| Frontend | React 18 + Vite + Vidstack player |
-| API server | Express 5 + esbuild bundle |
-| Container | Docker multi-stage (Node 20 slim) |
+Build and run the complete application:
+
+```bash
+docker build -t movi4u .
+
+docker run --rm \
+  -p 8080:8080 \
+  -e TELEGRAM_BOT_TOKEN=your_bot_token \
+  -e TMDB_API_KEY=your_tmdb_key \
+  -e PLAYER_URL=https://your-domain.example/ \
+  -e OWNER_ID=your_numeric_user_id \
+  movi4u
+```
+
+The combined service listens on port `8080` and exposes `/api/health` as its health endpoint.
+
+## Render deployment
+
+The repository includes `render.yaml` for a Docker Blueprint deployment. In Render:
+
+1. Create a Blueprint from this repository.
+2. Set `TELEGRAM_BOT_TOKEN`.
+3. Set `TMDB_API_KEY` if catalog browsing is required.
+4. Deploy once, then set `PLAYER_URL` to the public service URL.
+5. Redeploy after changing `PLAYER_URL`.
+
+Use persistent disk storage if deployed imported videos must survive restarts or redeployments.
+
+## Private-channel imports
+
+The optional userbot imports videos from private-channel posts that the logged-in account can already access. It is restricted to `OWNER_ID` and private bot chats.
+
+1. Set `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, `OWNER_ID`, `MOVIE_STORAGE_DIR`, and `PLAYER_URL`.
+2. Run `/login` in a private chat with the bot.
+3. Complete the phone, QR, or SMS login flow shown by the bot.
+4. Send `/import https://t.me/c/<channel>/<message> | Movie title`.
+
+Supported imports include 3G2, 3GP, ASF, AVI, F4V, FLV, M2TS, M4V, MKV, MOV, MP4, MPEG/MPG, MTS, OGV, TS, VOB, WebM, and WMV. The player supplies the correct container MIME type and falls back to a download link if direct playback fails. Browser codec support still depends on the audio/video codecs inside the file; files requiring unsupported codecs need a compatible external player such as VLC.
+
+Import only content you are authorized to store and distribute. Imported watch links are bearer links: anyone holding the link can access the file.
+
+## Telegram commands
+
+| Command | Purpose |
+| --- | --- |
+| `/movie <title>` | Search for a movie |
+| `/series <title>` | Search for a series |
+| `/search <title>` | Search both types |
+| `/trending`, `/popular`, `/genres` | Browse TMDB catalog content |
+| `/library` | Open the personal library Mini App |
+| `/web` | Open the web catalog |
+| `/import <link> \| <title>` | Import an authorized private-channel video |
+| `/login`, `/login qr`, `/login sms`, `/logout` | Manage the optional userbot session |
+
+## Storage and privacy
+
+The web library is stored in browser local storage and is not synchronized across devices or Telegram accounts. It includes Continue watching, Watchlist, and Liked shelves.
+
+Imported videos are stored on the server under `MOVIE_STORAGE_DIR`. Configure persistent storage in hosted environments when files must survive process replacement.
