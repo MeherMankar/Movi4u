@@ -978,7 +978,10 @@ bot.command('help', async (ctx) => {
   await ctx.reply(
     `🎬 <b>Movi4u — Help</b>\n\n` +
     `/web — Open Movi4u in a browser\n\n` +
-    `${OWNER_ID ? '/login [qr|sms] — Connect your Telegram account (owner only)\n/logout — Disconnect the userbot account\n/save &lt;url&gt; [movie|tv] [quality] [lang] — Bypass a link &amp; add it to the library\n/addmovie &lt;private post link&gt; | &lt;title&gt; — Add an authorized video reference\n/import &lt;private post link&gt; | &lt;title&gt; — Legacy import alias\n/channels — List accessible and registered chats\n/addchannel -1001234567890 — Register a channel\n/removechannel -1001234567890 — Remove a registered channel\n/scan, /sync — Start an incremental background scan\n/scanstatus — Show scan progress\n/stopscan — Stop the active scan\n\n' : ''}` +
+    `/scan, /sync — Start an incremental background scan\n` +
+    `/scanstatus — Show scan progress\n` +
+    `/stopscan — Stop the active scan\n\n` +
+    `${OWNER_ID ? '/login [qr|sms] — Connect your Telegram account (owner only)\n/logout — Disconnect the userbot account\n/save &lt;url&gt; [movie|tv] [quality] [lang] — Bypass a link &amp; add it to the library\n/addmovie &lt;private post link&gt; | &lt;title&gt; — Add an authorized video reference\n/import &lt;private post link&gt; | &lt;title&gt; — Legacy import alias\n/channels — List accessible and registered chats (owner)\n/addchannel -1001234567890 — Register a channel (owner)\n/removechannel -1001234567890 — Remove a registered channel (owner)\n\n' : ''}` +
     `<i>Public bot interaction is limited to website access and owner indexing workflows.</i>`,
     { parse_mode: 'HTML' }
   );
@@ -1111,11 +1114,11 @@ bot.command('channels', async (ctx) => {
 });
 
 bot.command(['scan', 'sync'], async (ctx) => {
-  if (!OWNER_ID || String(ctx.from?.id) !== OWNER_ID || ctx.chat.type !== 'private') {
-    return ctx.reply('This command is only available to the configured bot owner in a private chat.');
-  }
   if (process.env.ENABLE_TELEGRAM_INDEXER === 'false') {
     return ctx.reply('Telegram indexing is disabled. Set ENABLE_TELEGRAM_INDEXER=true on the dedicated worker.');
+  }
+  if (ctx.chat.type !== 'private') {
+    return ctx.reply('Use /scan or /sync in a private chat to protect the indexing workflow.');
   }
   const key = String(ctx.from.id);
   if (indexingState.get(key)?.running) {
@@ -1206,7 +1209,7 @@ bot.command(['scan', 'sync'], async (ctx) => {
 });
 
 bot.command('scanstatus', async (ctx) => {
-  if (!OWNER_ID || String(ctx.from?.id) !== OWNER_ID || ctx.chat.type !== 'private') return;
+  if (ctx.chat.type !== 'private') return;
   const state = indexingState.get(String(ctx.from.id));
   if (!state) return ctx.reply('No Telegram scan has been started in this session.');
   await ctx.reply(
@@ -1217,7 +1220,7 @@ bot.command('scanstatus', async (ctx) => {
 });
 
 bot.command('stopscan', async (ctx) => {
-  if (!OWNER_ID || String(ctx.from?.id) !== OWNER_ID || ctx.chat.type !== 'private') return;
+  if (ctx.chat.type !== 'private') return;
   const state = indexingState.get(String(ctx.from.id));
   if (!state?.running) return ctx.reply('No Telegram scan is running.');
   state.stop = true;
