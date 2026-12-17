@@ -1,0 +1,67 @@
+const YEAR_RE = /\b((?:19|20)\d{2})\b/i;
+const QUALITY_RE = /\b(2160p|4k|1080p|720p|480p|360p)\b/i;
+const CODEC_RE = /\b(x265|x264|hevc|av1|h\.?265|h\.?264)\b/i;
+const SOURCE_RE = /\b(web[- ]?dl|web[- ]?rip|bluray|bdrip|dvdrip|hdtv|hdts|camrip|webrip)\b/i;
+const LANGUAGE_RE = /\b(hindi|telugu|tamil|english|malayalam|kannada|marathi|punjabi|gujarati|bengali|korean|japanese|chinese|spanish|french|german|arabic|russian|portuguese)\b/i;
+const SEASON_RE = /\b(?:s|season\s*)0*(\d{1,2})(?!\d)/i;
+const EPISODE_RE = /\b(?:e|ep(?:isode)?\s*)0*(\d{1,3})(?!\d)/i;
+const SXEX_RE = /\bS0*(\d{1,2})E0*(\d{1,3})(?!\d)/i;
+const PART_RE = /\b(?:part|pt|cd|disc|disk)[.\s_-]*(\d{1,2})\b/i;
+
+function cleanTitle(text) {
+  return text
+    .replace(/\.(mkv|mp4|avi|mov|wmv|flv|webm|ts)$/i, "")
+    .replace(YEAR_RE, "")
+    .replace(SEASON_RE, "")
+    .replace(EPISODE_RE, "")
+    .replace(PART_RE, "")
+    .replace(/\b(2160p|4k|1080p|720p|480p|360p|x265|x264|hevc|av1|web[- ]?dl|web[- ]?rip|bluray|bdrip|dvdrip|hdtv|hdts|camrip|hindi|telugu|tamil|english|malayalam|kannada|marathi|punjabi|gujarati|bengali|korean|japanese|chinese|spanish|french|german|arabic|russian|portuguese)\b.*$/i, "")
+    .replace(/[._]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function parseFileName(fileName = "") {
+  const text = String(fileName || "");
+  const year = text.match(YEAR_RE)?.[1] || null;
+  const quality = text.match(QUALITY_RE)?.[1]?.toLowerCase() || null;
+  const codec = text.match(CODEC_RE)?.[1]?.toLowerCase() || null;
+  const source = text.match(SOURCE_RE)?.[1]?.toLowerCase() || null;
+  const language = text.match(LANGUAGE_RE)?.[1]?.toLowerCase() || null;
+  const sxex = text.match(SXEX_RE);
+  const season = sxex?.[1]
+    ? Number(sxex[1])
+    : text.match(SEASON_RE)?.[1]
+      ? Number(text.match(SEASON_RE)[1])
+      : null;
+  const episode = sxex?.[2]
+    ? Number(sxex[2])
+    : text.match(EPISODE_RE)?.[1]
+      ? Number(text.match(EPISODE_RE)[1])
+      : null;
+  const part = text.match(PART_RE)?.[1] ? Number(text.match(PART_RE)[1]) : null;
+  const title = cleanTitle(text);
+  return {
+    title,
+    year: year ? Number(year) : null,
+    quality,
+    codec,
+    source,
+    language,
+    season,
+    episode,
+    part,
+    category: season || episode ? "series" : "movie",
+  };
+}
+
+export function semanticKey(parsed) {
+  if (!parsed.title) return "";
+  const parts = [
+    parsed.title.toLowerCase().replace(/[^a-z0-9]+/g, ""),
+    parsed.season ? `s${parsed.season}` : "",
+    parsed.episode ? `e${parsed.episode}` : "",
+    parsed.quality ?? "",
+  ];
+  return parts.join(":");
+}

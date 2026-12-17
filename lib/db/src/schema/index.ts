@@ -48,6 +48,13 @@ export const telegramMediaSchema = z.object({
   fileSize: z.number().int().nonnegative().nullable().optional(),
   mimeType: z.string().nullable().optional(),
   originalFilename: z.string().nullable().optional(),
+  cleanTitle: z.string().nullable().optional(),
+  quality: z.string().nullable().optional(),
+  language: z.string().nullable().optional(),
+  season: z.number().int().positive().nullable().optional(),
+  episode: z.number().int().positive().nullable().optional(),
+  part: z.number().int().positive().nullable().optional(),
+  semanticKey: z.string().nullable().optional(),
   createdAt: z.date().default(() => new Date()),
 });
 

@@ -8,6 +8,7 @@ import QRCode from 'qrcode';
 import { TelegramClient } from 'telegram';
 import { StringSession } from 'telegram/sessions/index.js';
 import { parsePrivateMessageLink, videoExtensionFor } from './importSupport.mjs';
+import { parseFileName } from './fileParser.mjs';
 import {
   registerChannel,
   upsertMediaItem,
@@ -17,6 +18,10 @@ import {
   findByTelegramMessage,
   findMediaSourceByReference,
   getMediaItemByTmdbId,
+  getMediaItemById,
+  getMediaSourcesByMediaId,
+  searchIndexedMedia,
+  getIndexedMedia,
   createIndexingJob,
   updateIndexingJob,
   completeIndexingJob,
@@ -164,6 +169,20 @@ function buildImdbKeyboard(results, filterType = 'all') {
     rows.push([{ text: `${icon} ${r.l}${year}`.substring(0, 60), callback_data: cbData }]);
     if (rows.length >= 8) break;
   }
+
+  function buildIndexedKeyboard(items) {
+    const rows = [];
+    for (const item of items) {
+      const id = String(item.id || '');
+      if (!id) continue;
+      const year = item.releaseYear ? ` (${item.releaseYear})` : '';
+      rows.push([{
+        text: `🎬 ${String(item.title || 'Untitled').slice(0, 52)}${year}`,
+        callback_data: `indexed_${id}`,
+      }]);
+    }
+    return rows.length ? rows : null;
+  }
   return rows.length ? rows : null;
 }
 
@@ -293,6 +312,45 @@ async function sendTvDetail(chatId, imdbId) {
   } catch (err) {
     console.error('sendTvDetail error:', err?.message);
     await safeEdit(chatId, waitMsg?.message_id, '⚠️ Could not load series details. Please try again.');
+  }
+
+  async function sendIndexedMediaDetail(chatId, mediaId) {
+    const waitMsg = await safeSend(chatId, '⏳ Loading indexed title...');
+    try {
+      const item = await getMediaItemById(String(mediaId));
+      if (!item) {
+        await safeEdit(chatId, waitMsg?.message_id, '❌ Indexed title not found.');
+        return;
+      }
+      const sources = await getMediaSourcesByMediaId(String(item.id));
+      const title = String(item.title || 'Untitled');
+      const year = item.releaseYear ? String(item.releaseYear) : '';
+      const category = item.mediaType === 'tv' ? 'Series' : 'Movie';
+      const overview = typeof item.metadata?.overview === 'string' ? item.metadata.overview : '';
+      const text =
+        `<b>${h(title)}</b>\n` +
+        `${category}${year ? ` · ${h(year)}` : ''}\n` +
+        `${sources.length} available source${sources.length === 1 ? '' : 's'}\n\n` +
+        (overview ? `${h(overview).slice(0, 500)}\n\n` : '') +
+        `Open Movi4u to play this title.`;
+      const watchUrl = new URL(MINI_APP_BASE);
+      watchUrl.searchParams.set('type', item.mediaType === 'tv' ? 'tv' : 'movie');
+      watchUrl.searchParams.set('title', title);
+      watchUrl.searchParams.set('mediaId', String(item.id));
+      if (item.tmdbId) watchUrl.searchParams.set('id', String(item.tmdbId));
+      if (item.releaseYear) watchUrl.searchParams.set('year', String(item.releaseYear));
+      if (overview) watchUrl.searchParams.set('overview', overview.slice(0, 150));
+      try { await bot.api.deleteMessage(chatId, waitMsg?.message_id); } catch (_) {}
+      await safeSend(chatId, text, {
+        parse_mode: 'HTML',
+        reply_markup: {
+          inline_keyboard: [[{ text: '▶️ Open in Movi4u', url: watchUrl.toString() }]],
+        },
+      });
+    } catch (error) {
+      console.error('sendIndexedMediaDetail error:', error?.message || error);
+      await safeEdit(chatId, waitMsg?.message_id, '⚠️ Could not load indexed title.');
+    }
   }
 }
 
@@ -684,7 +742,8 @@ async function importPrivateChannelVideo(link, titleOverride) {
     (attribute) => attribute.className === 'DocumentAttributeFilename',
   );
   const originalName = filenameAttribute?.fileName || 'Telegram video';
-  const defaultTitle = path.parse(originalName).name.replace(/[._]+/g, ' ').trim() || 'Imported movie';
+  const parsedName = parseFileName(originalName);
+  const defaultTitle = parsedName.title || path.parse(originalName).name.replace(/[._]+/g, ' ').trim() || 'Imported movie';
   const title = String(titleOverride || defaultTitle).trim().slice(0, 120);
   if (!title) throw new Error('Enter a title for this movie.');
   const source = `telegram:channel:-100${channelId}:${messageId}`;
@@ -700,6 +759,12 @@ async function importPrivateChannelVideo(link, titleOverride) {
         telegramChatId,
         telegramMessageId: messageId,
         authorizedImport: true,
+        quality: parsedName.quality,
+        language: parsedName.language,
+        season: parsedName.season,
+        episode: parsedName.episode,
+        category: parsedName.category,
+        tags: [parsedName.quality, parsedName.language, parsedName.codec, parsedName.source].filter(Boolean),
       },
     });
   } catch (error) {
@@ -902,6 +967,8 @@ bot.command('start', async (ctx) => {
       await sendTmdbMovieDetail(userId, inner.slice('movie_'.length));
     } else if (inner.startsWith('tv_')) {
       await sendTmdbTvDetail(userId, inner.slice('tv_'.length));
+    } else if (inner.startsWith('indexed_')) {
+      await sendIndexedMediaDetail(userId, inner.slice('indexed_'.length));
     }
     return;
   }
@@ -929,6 +996,7 @@ bot.command('help', async (ctx) => {
     `/movie &lt;title&gt; — Search movies\n` +
     `/series &lt;title&gt; — Search web series\n` +
     `/search &lt;title&gt; — Search both\n` +
+    `/browse — Browse indexed movies and series\n` +
     `/trending — What's trending today\n` +
     `/popular — Top movies\n` +
     `/popular_series — Top web series\n` +
@@ -1676,6 +1744,32 @@ async function sendMovi4uLink(ctx, openAsWebApp) {
 bot.command('library', (ctx) => sendMovi4uLink(ctx, true));
 bot.command('web', (ctx) => sendMovi4uLink(ctx, false));
 
+bot.command('browse', async (ctx) => {
+  await ctx.reply(
+    '📂 <b>Browse indexed media</b>\n\nChoose a category or quality:',
+    {
+      parse_mode: 'HTML',
+      reply_markup: {
+        inline_keyboard: [
+          [
+            { text: 'All', callback_data: 'browse_all' },
+            { text: 'Movies', callback_data: 'browse_movie' },
+            { text: 'Series', callback_data: 'browse_tv' },
+          ],
+          [
+            { text: '1080p', callback_data: 'browse_1080p' },
+            { text: '720p', callback_data: 'browse_720p' },
+          ],
+          [
+            { text: 'Hindi', callback_data: 'browse_hindi' },
+            { text: 'English', callback_data: 'browse_english' },
+          ],
+        ],
+      },
+    },
+  );
+});
+
 bot.command('request', async (ctx) => {
   const title = ctx.match?.trim();
   if (!title) {
@@ -1757,7 +1851,8 @@ bot.on('callback_query:data', async (ctx) => {
   // Acknowledge immediately so Telegram stops showing the loading spinner
   // For group callbacks on movie/series — we answer with a DM deep-link URL instead
   const isMovieOrTv = data.startsWith('imdb_movie_') || data.startsWith('imdb_tv_') ||
-                      data.startsWith('movie_')      || data.startsWith('tv_');
+                      data.startsWith('movie_')      || data.startsWith('tv_') ||
+                      data.startsWith('indexed_');
 
   if (isGroup && isMovieOrTv) {
     const botUsername = await getBotUsername();
@@ -1780,6 +1875,33 @@ bot.on('callback_query:data', async (ctx) => {
   if (data === 'quick_series')   { handlePopularSeries(chatId); return; }
   if (data === 'quick_genres')   { handleGenres(chatId); return; }
 
+  if (data.startsWith('browse_')) {
+    const filter = data.slice('browse_'.length);
+    let type = '';
+    let query = '';
+    if (filter === 'movie' || filter === 'tv') type = filter;
+    else if (filter !== 'all') query = filter;
+    try {
+      const indexed = await getIndexedMedia({ type, query, page: 1, limit: 10 });
+      const keyboard = buildIndexedKeyboard(indexed.results);
+      if (!keyboard) {
+        await ctx.editMessageText('❌ No indexed media found for this filter.');
+        return;
+      }
+      await ctx.editMessageText(
+        `📂 <b>Indexed media</b>\nFilter: <b>${h(filter)}</b>\n\nTap a title for details:`,
+        {
+          parse_mode: 'HTML',
+          reply_markup: { inline_keyboard: keyboard },
+        },
+      );
+    } catch (error) {
+      console.error('browse error:', error?.message || error);
+      await ctx.editMessageText('⚠️ Could not load indexed media.');
+    }
+    return;
+  }
+
   // ── IMDB-sourced movie detail ──────────────────────────────────────────────
   if (data.startsWith('imdb_movie_')) {
     await sendMovieDetail(chatId, data.slice('imdb_movie_'.length));
@@ -1801,6 +1923,11 @@ bot.on('callback_query:data', async (ctx) => {
   // ── TMDB-sourced TV detail ─────────────────────────────────────────────────
   if (data.startsWith('tv_')) {
     await sendTmdbTvDetail(chatId, data.slice('tv_'.length));
+    return;
+  }
+
+  if (data.startsWith('indexed_')) {
+    await sendIndexedMediaDetail(chatId, data.slice('indexed_'.length));
     return;
   }
 
@@ -1852,8 +1979,12 @@ bot.on('message:text', async (ctx) => {
 
   const waitMsg = await safeSend(chatId, `🔎 Searching for <b>${h(query)}</b>...`);
   try {
-    const results  = await imdbSearch(query);
-    const keyboard = buildImdbKeyboard(results, 'all');
+    const indexed = await searchIndexedMedia(query, 8);
+    let keyboard = buildIndexedKeyboard(indexed);
+    if (!keyboard) {
+      const results = await imdbSearch(query);
+      keyboard = buildImdbKeyboard(results, 'all');
+    }
 
     if (!keyboard) {
       await safeEdit(chatId, waitMsg?.message_id,
@@ -1911,6 +2042,7 @@ bot.api.setMyCommands([
   { command: 'movie',          description: '🎬 Search a movie' },
   { command: 'series',         description: '📺 Search a web series' },
   { command: 'search',         description: '🔎 Search movies & series' },
+  { command: 'browse',         description: '📂 Browse indexed media' },
   { command: 'trending',       description: '🔥 Trending today' },
   { command: 'popular',        description: '🌟 Popular movies' },
   { command: 'popular_series', description: '📡 Popular web series' },

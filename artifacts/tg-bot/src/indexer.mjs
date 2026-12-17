@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { TelegramClient } from "telegram";
 import { StringSession } from "telegram/sessions/index.js";
 import { videoExtensionFor } from "./importSupport.mjs";
+import { parseFileName, semanticKey } from "./fileParser.mjs";
 import {
   initializeMongoDatabase,
   disconnectMongo,
@@ -86,6 +87,7 @@ async function scanJob(job) {
         const videoAttribute = document.attributes?.find(
           (attribute) => attribute.className === "DocumentAttributeVideo",
         );
+        const parsed = parseFileName(filenameAttribute?.fileName || message.message || "");
         await upsertTelegramMedia({
           sourceId: null,
           telegramChatId: chatId,
@@ -95,6 +97,13 @@ async function scanJob(job) {
           fileSize: Number(document.size) || null,
           mimeType: String(document.mimeType || "").toLowerCase() || null,
           originalFilename: filenameAttribute?.fileName || null,
+          cleanTitle: parsed.title,
+          quality: parsed.quality,
+          language: parsed.language,
+          season: parsed.season,
+          episode: parsed.episode,
+          part: parsed.part,
+          semanticKey: semanticKey(parsed),
           duration: videoAttribute?.duration ?? null,
           width: videoAttribute?.w ?? null,
           height: videoAttribute?.h ?? null,
@@ -103,10 +112,7 @@ async function scanJob(job) {
           sourceType: "telegram_document",
           container: extension,
         });
-        const rawTitle = String(filenameAttribute?.fileName || message.message || "").trim();
-        const title = rawTitle
-          ? rawTitle.replace(/\.[^.]+$/, "").replace(/[._]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 300)
-          : `Telegram media ${messageId}`;
+        const title = parsed.title || `Telegram media ${messageId}`;
         const mediaItem = await upsertMediaItem({
           mediaType: "movie",
           title,
@@ -116,6 +122,8 @@ async function scanJob(job) {
             telegramChatId: chatId,
             telegramMessageId: messageId,
             sourceType: "telegram_document",
+            category: parsed.category,
+            tags: [parsed.quality, parsed.language, parsed.codec, parsed.source].filter(Boolean),
           },
         });
         const sourceReference = `telegram:channel:${chatId}:${messageId}`;
@@ -131,6 +139,8 @@ async function scanJob(job) {
             resolution: null,
             language: null,
             container: extension,
+            quality: parsed.quality,
+            language: parsed.language,
             mimeType: String(document.mimeType || "").toLowerCase() || null,
             fileSize: Number(document.size) || null,
             isActive: true,
