@@ -53,6 +53,16 @@ export function heartbeatIndexingJob(id: string, leaseToken: string, changes?: R
 export function updateIndexingProgress(id: string, leaseToken: string, progress: Record<string, unknown>): Promise<Record<string, unknown> | null>;
 export function releaseIndexingJob(id: string, leaseToken: string, status?: string): Promise<Record<string, unknown> | null>;
 export function recoverStaleIndexingJobs(staleBefore?: Date): Promise<number>;
+export function getTelegramGroupSettings(chatId: string): Promise<Record<string, unknown> | null>;
+export function upsertTelegramGroupSettings(chatId: string, changes: Record<string, unknown>, updatedBy: string): Promise<Record<string, unknown> | null>;
+export function getForceSubscriptionSettings(): Promise<Record<string, unknown> | null>;
+export function upsertForceSubscriptionSettings(changes: Record<string, unknown>, updatedBy: string): Promise<Record<string, unknown> | null>;
+export function upsertMediaPartGroup(input: Record<string, unknown>): Promise<Record<string, unknown> | null>;
+export function getMediaPartGroups(limit?: number): Promise<Record<string, unknown>[]>;
+export function getTelegramBrowseSummary(limit?: number): Promise<{ recent: Record<string, unknown>[]; popularSourceIds: string[]; qualities: Array<{ value: unknown; count: number }>; languages: Array<{ value: unknown; count: number }> }>;
+export function createTelegramSearchSession(input: Record<string, unknown>): Promise<Record<string, unknown> | null>;
+export function getTelegramSearchSession(sessionId: string): Promise<Record<string, unknown> | null>;
+export function deleteTelegramSearchSession(sessionId: string): Promise<boolean>;
 export function savePlaybackProgress(input: Record<string, unknown>): Promise<Record<string, unknown> | null>;
 export function getPlaybackHistory(userId: string, mediaId: string, episodeId?: string): Promise<Record<string, unknown> | null>;
 export function getUserPlaybackHistory(userId: string, limit?: number): Promise<Record<string, unknown>[]>;

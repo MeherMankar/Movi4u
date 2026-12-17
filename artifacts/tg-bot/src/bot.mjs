@@ -22,6 +22,7 @@ import {
   getMediaSourcesByMediaId,
   searchIndexedMedia,
   getIndexedMedia,
+  suggestIndexedMedia,
   createIndexingJob,
   updateIndexingJob,
   completeIndexingJob,
@@ -35,6 +36,19 @@ import {
   getAllChannels,
   deleteChannel,
   setChannelEnabled,
+  getTelegramGroupSettings,
+  upsertTelegramGroupSettings,
+  getForceSubscriptionSettings,
+  upsertForceSubscriptionSettings,
+  upsertMediaPartGroup,
+  getMediaPartGroups,
+  getTelegramMedia,
+  getTelegramBrowseSummary,
+  createTelegramSearchSession,
+  getTelegramSearchSession,
+  deleteTelegramSearchSession,
+  getIndexingJobs,
+  retryIndexingJob,
 } from '@workspace/db/mongo';
 
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN;
@@ -118,6 +132,34 @@ function cacheSet(key, val) { _cache.set(key, { val, ts: Date.now() }); }
 // Key: `grp_${chatId}_${msgId}` | expires naturally when message is deleted
 const _groupSearch = new Map(); // key → { query }
 const _titleRequests = new Map();
+const searchSessions = new Map();
+
+async function createSearchSession(ctx, query, filters = {}) {
+  const id = randomUUID().replace(/-/g, '').slice(0, 10);
+  const session = {
+    chatId: String(ctx.chat?.id || ''),
+    userId: String(ctx.from?.id || ''),
+    query: String(query || '').trim().slice(0, 120),
+    filters,
+    expiresAt: Date.now() + 10 * 60 * 1000,
+  };
+  searchSessions.set(id, session);
+  await createTelegramSearchSession({ sessionId: id, ...session, expiresAt: new Date(session.expiresAt) }).catch(() => null);
+  return id;
+}
+
+async function getSearchSession(id, ctx) {
+  let session = searchSessions.get(id);
+  if (!session) session = await getTelegramSearchSession(id).catch(() => null);
+  if (!session) return null;
+  const expiresAt = session.expiresAt instanceof Date ? session.expiresAt.getTime() : Number(session.expiresAt) || Date.parse(session.expiresAt) || 0;
+  if (expiresAt < Date.now()) {
+    searchSessions.delete(id);
+    return null;
+  }
+  if (session.chatId !== String(ctx.chat?.id || '') || session.userId !== String(ctx.from?.id || '')) return null;
+  return session;
+}
 
 // ── IMDB free search (no API key) ────────────────────────────────────────────
 // Uses IMDB's undocumented suggestion API — same source as the search bar on imdb.com
@@ -1124,7 +1166,7 @@ bot.command(['scan', 'sync'], async (ctx) => {
   if (indexingState.get(key)?.running) {
     return ctx.reply('A Telegram scan is already running. Use /scanstatus.');
   }
-  indexingState.set(key, { running: true, stop: false, processed: 0, scannedChannels: 0 });
+  indexingState.set(key, { running: true, stop: false, processed: 0, duplicates: 0, failed: 0, scannedChannels: 0 });
   ctx.reply('🔄 Telegram background scan started. Use /scanstatus for progress.');
 
   setImmediate(async () => {
@@ -1158,12 +1200,14 @@ bot.command(['scan', 'sync'], async (ctx) => {
         if (job?.id) state.jobId = String(job.id);
         const messages = await client.getMessages(dialog.entity, { limit: 100 });
         let lastMessageId = 0;
-        for (const message of messages) {
+        for (let messageIndex = 0; messageIndex < messages.length; messageIndex++) {
+          const message = messages[messageIndex];
           if (state.stop) break;
           const document = message?.media?.document;
           if (document && videoExtensionFor(document)) {
             state.processed++;
-            if (!(await findByTelegramMessage(String(dialog.id), Number(message.id)))) {
+            const alreadyIndexed = await findByTelegramMessage(String(dialog.id), Number(message.id));
+            if (!alreadyIndexed) {
               try {
                 await createTelegramMedia({
                   sourceId: null,
@@ -1176,11 +1220,24 @@ bot.command(['scan', 'sync'], async (ctx) => {
                   originalFilename: null,
                 });
               } catch (error) {
-                if (!isDuplicateKeyError(error)) throw error;
+                if (isDuplicateKeyError(error)) state.duplicates++;
+                else {
+                  state.failed++;
+                  console.warn('[scan] media indexing failed:', error?.message || error);
+                }
               }
-            }
+            } else state.duplicates++;
           }
           if (Number(message.id) > lastMessageId) lastMessageId = Number(message.id);
+          if ((messageIndex + 1) % 25 === 0) {
+            const progress = `Indexing progress: ${state.processed} media, ${state.duplicates} duplicates, ${state.failed} failed`;
+            if (state.progressMessageId) {
+              await bot.api.editMessageText(ctx.chat.id, state.progressMessageId, progress).catch(() => {});
+            } else {
+              const sent = await ctx.reply(progress).catch(() => null);
+              state.progressMessageId = sent?.message_id;
+            }
+          }
         }
         if (job?.id) {
           if (state.stop) {
@@ -1214,7 +1271,8 @@ bot.command('scanstatus', async (ctx) => {
   if (!state) return ctx.reply('No Telegram scan has been started in this session.');
   await ctx.reply(
     `Telegram scan: ${state.running ? 'running' : 'stopped'}\n` +
-    `Channels scanned: ${state.scannedChannels || 0}\nMedia found: ${state.processed || 0}` +
+    `Channels scanned: ${state.scannedChannels || 0}\nMedia found: ${state.processed || 0}\n` +
+    `Duplicates: ${state.duplicates || 0}\nFailed: ${state.failed || 0}` +
     (state.error ? `\nError: ${state.error}` : ''),
   );
 });
@@ -1228,6 +1286,23 @@ bot.command('stopscan', async (ctx) => {
     await cancelIndexingJob(state.jobId).catch(() => {});
   }
   await ctx.reply('🛑 Stop requested. The scan will stop after the current channel.');
+});
+
+bot.command('jobs', async (ctx) => {
+  if (String(ctx.from?.id) !== OWNER_ID) return ctx.reply('Only the application owner can view indexing jobs.');
+  const jobs = await getIndexingJobs(10).catch(() => []);
+  if (!ctx.chat || ctx.chat.type !== 'private') return ctx.reply('Use /jobs in a private chat.');
+  if (!jobs.length) return ctx.reply('No indexing jobs found.');
+  const lines = jobs.map((job) =>
+    `${String(job.id).slice(-8)} · ${job.status || 'unknown'} · processed ${job.totalProcessedMessages || 0} · discovered ${job.discoveredMediaCount || 0} · duplicates ${job.duplicateCount || 0} · failed ${job.failedCount || 0}`);
+  await ctx.reply(lines.join('\n'), {
+    reply_markup: {
+      inline_keyboard: jobs.slice(0, 5).filter((job) => ['failed', 'stopped', 'completed'].includes(job.status)).map((job) => [{
+        text: `Retry ${String(job.id).slice(-8)}`,
+        callback_data: `jr_${String(job.id).slice(-12)}`,
+      }]),
+    },
+  });
 });
 
 bot.command('import', async (ctx) => {
@@ -1642,9 +1717,135 @@ async function sendMovi4uLink(ctx, openAsWebApp) {
 
 bot.command('web', (ctx) => sendMovi4uLink(ctx, false));
 
-bot.command('browse', async (ctx) => {
+async function isGroupAdministrator(ctx) {
+  if (String(ctx.from?.id) === OWNER_ID) return true;
+  if (!ctx.chat || !['group', 'supergroup'].includes(ctx.chat.type)) return ctx.chat?.type === 'private';
+  try {
+    const administrators = await ctx.api.getChatAdministrators(ctx.chat.id);
+    return administrators.some((member) =>
+      String(member.user.id) === String(ctx.from?.id) && ['creator', 'administrator'].includes(member.status));
+  } catch {
+    return false;
+  }
+}
+
+bot.command('groupsettings', async (ctx) => {
+  if (!ctx.chat || !['group', 'supergroup'].includes(ctx.chat.type)) {
+    return ctx.reply('Use /groupsettings in a group.');
+  }
+  if (!await isGroupAdministrator(ctx)) return ctx.reply('Only group administrators or the application owner can change settings.');
+  const settings = await getTelegramGroupSettings(ctx.chat.id).catch(() => null);
   await ctx.reply(
-    '📂 <b>Browse indexed media</b>\n\nChoose a category or quality:',
+    `Group settings:\nSearch: ${settings?.groupSearchEnabled !== false ? 'enabled' : 'disabled'}\nPage size: ${settings?.pageSize || 10}\nAllowed filters: ${(settings?.allowedFilters || ['quality', 'language', 'type']).join(', ')}`,
+  );
+});
+
+bot.command('groupsearch', async (ctx) => {
+  if (!ctx.chat || !['group', 'supergroup'].includes(ctx.chat.type)) return ctx.reply('Use /groupsearch in a group.');
+  if (!await isGroupAdministrator(ctx)) return ctx.reply('Only group administrators or the application owner can change settings.');
+  const value = String(ctx.match || '').trim().toLowerCase();
+  if (!['on', 'off'].includes(value)) return ctx.reply('Usage: /groupsearch on or /groupsearch off');
+  await upsertTelegramGroupSettings(ctx.chat.id, { groupSearchEnabled: value === 'on' }, ctx.from.id);
+  await ctx.reply(`Group search ${value === 'on' ? 'enabled' : 'disabled'}.`);
+});
+
+bot.command('forcesub', async (ctx) => {
+  if (String(ctx.from?.id) !== OWNER_ID) return ctx.reply('Only the application owner can configure force-subscription.');
+  const argument = String(ctx.match || '').trim();
+  if (!argument) {
+    const settings = await getForceSubscriptionSettings().catch(() => null);
+    return ctx.reply(`Force-subscription: ${settings?.enabled === true ? 'enabled' : 'disabled'}\nChannels: ${(settings?.channels || []).join(', ') || 'none'}`);
+  }
+  if (argument === 'off') {
+    await upsertForceSubscriptionSettings({ enabled: false }, ctx.from.id);
+    return ctx.reply('Force-subscription disabled.');
+  }
+  if (argument === 'on') {
+    await upsertForceSubscriptionSettings({ enabled: true }, ctx.from.id);
+    return ctx.reply('Force-subscription enabled.');
+  }
+  const channels = argument.split(/\s+/).filter((channel) => /^@[A-Za-z0-9_]{5,32}$/.test(channel));
+  if (!channels.length) return ctx.reply('Provide @channel usernames, or use /forcesub on/off.');
+  await upsertForceSubscriptionSettings({ channels }, ctx.from.id);
+  await ctx.reply(`Authorized subscription channels updated: ${channels.join(', ')}`);
+});
+
+async function enforceForceSubscription(ctx) {
+  if (String(ctx.from?.id) === OWNER_ID) return true;
+  const settings = await getForceSubscriptionSettings().catch(() => null);
+  if (settings?.enabled !== true || !Array.isArray(settings.channels) || !settings.channels.length) return true;
+  const unavailable = [];
+  const missing = [];
+  for (const channel of settings.channels) {
+    try {
+      const membership = await ctx.api.getChatMember(channel, ctx.from.id);
+      if (!['member', 'administrator', 'creator'].includes(membership.status)) missing.push(channel);
+    } catch {
+      unavailable.push(channel);
+    }
+  }
+  if (missing.length || unavailable.length) {
+    const channels = [...new Set([...missing, ...unavailable])].join(', ');
+    await ctx.reply(`Join ${channels} to use this feature. Membership checks may be unavailable if the bot cannot access a channel.`);
+    return false;
+  }
+  return true;
+}
+
+bot.command('parts', async (ctx) => {
+  if (!await enforceForceSubscription(ctx)) return;
+  const query = String(ctx.match || '').trim().toLowerCase();
+  const groups = await getMediaPartGroups(100).catch(() => []);
+  const matches = groups.filter((group) =>
+    !query || String(group.mediaTitleKey || '').toLowerCase().includes(query));
+  if (!matches.length) return ctx.reply('No confident multipart groups were found.');
+  const keyboard = matches.slice(0, 10).map((group) => [{
+    text: `${group.mediaTitleKey} (${group.partNumbers.join(', ')})${group.releaseYear ? ` ${group.releaseYear}` : ''}`.slice(0, 60),
+    callback_data: `pg_${String(group.id || '').slice(-12)}`,
+  }]);
+  await ctx.reply('Multipart media:', { reply_markup: { inline_keyboard: keyboard } });
+});
+
+bot.command('search', async (ctx) => {
+  if (!await enforceForceSubscription(ctx)) return;
+  const query = String(ctx.match || '').trim();
+  if (!query) return ctx.reply('Use /search <title>, for example: /search Avengers Endgame');
+  if (query.length > 120) return ctx.reply('Search text must be 120 characters or fewer.');
+  const sessionId = await createSearchSession(ctx, query);
+  const session = await getSearchSession(sessionId, ctx);
+  if (!session) return ctx.reply('Could not start that search.');
+  try {
+    const result = await getIndexedMedia({ query, page: 1, limit: 10 });
+    const keyboard = buildIndexedKeyboard(result.results);
+    if (!keyboard) {
+      const suggestions = await suggestIndexedMedia(query, 5).catch(() => []);
+      const suggestionText = suggestions.length
+        ? `\nDid you mean: ${suggestions.map((item) => item.title).join(', ')}`
+        : '';
+      await ctx.reply(`No indexed media found for "${h(query)}".${suggestionText}`, { parse_mode: 'HTML' });
+      return;
+    }
+    const navigation = [];
+    if (result.totalPages > 1) navigation.push({ text: `Page 1/${result.totalPages}`, callback_data: `s_${sessionId}_1` });
+    if (result.totalPages > 1) navigation.push({ text: 'Next ▶', callback_data: `s_${sessionId}_2` });
+    keyboard.push(navigation);
+    await ctx.reply(`🔎 <b>Search: ${h(query)}</b>\nPage 1/${result.totalPages}`, {
+      parse_mode: 'HTML',
+      reply_markup: { inline_keyboard: keyboard },
+    });
+  } catch (error) {
+    console.error('search error:', error?.message || error);
+    await ctx.reply('Could not search indexed media right now.');
+  }
+});
+
+bot.command('browse', async (ctx) => {
+  if (!await enforceForceSubscription(ctx)) return;
+  const summary = await getTelegramBrowseSummary(8).catch(() => null);
+  const qualityText = summary?.qualities?.slice(0, 4).map((item) => `${item.value} (${item.count})`).join(', ') || 'No indexed qualities';
+  const languageText = summary?.languages?.slice(0, 4).map((item) => `${item.value} (${item.count})`).join(', ') || 'No indexed languages';
+  await ctx.reply(
+    `📂 <b>Browse indexed media</b>\nPopular qualities: ${h(qualityText)}\nPopular languages: ${h(languageText)}\n\nChoose a category or filter:`,
     {
       parse_mode: 'HTML',
       reply_markup: {
@@ -1657,15 +1858,67 @@ bot.command('browse', async (ctx) => {
           [
             { text: '1080p', callback_data: 'browse_1080p' },
             { text: '720p', callback_data: 'browse_720p' },
+            { text: '2160p', callback_data: 'browse_2160p' },
           ],
           [
             { text: 'Hindi', callback_data: 'browse_hindi' },
             { text: 'English', callback_data: 'browse_english' },
+            { text: 'Unknown', callback_data: 'browse_unknown' },
           ],
         ],
       },
     },
   );
+});
+
+bot.command('filters', async (ctx) => {
+  await ctx.reply('Choose filters. Filters can be combined in the browse callback menus:', {
+    reply_markup: {
+      inline_keyboard: [
+        [
+          { text: 'Movies', callback_data: 'ft_type_movie' },
+          { text: 'TV Series', callback_data: 'ft_type_tv' },
+        ],
+        [
+          { text: '360p', callback_data: 'ft_quality_360p' },
+          { text: '480p', callback_data: 'ft_quality_480p' },
+          { text: '720p', callback_data: 'ft_quality_720p' },
+        ],
+        [
+          { text: '1080p', callback_data: 'ft_quality_1080p' },
+          { text: '2160p', callback_data: 'ft_quality_2160p' },
+          { text: 'Unknown', callback_data: 'ft_quality_unknown' },
+        ],
+        [
+          { text: 'Hindi', callback_data: 'ft_language_hindi' },
+          { text: 'English', callback_data: 'ft_language_english' },
+          { text: 'Marathi', callback_data: 'ft_language_marathi' },
+        ],
+        [
+          { text: 'Tamil', callback_data: 'ft_language_tamil' },
+          { text: 'Telugu', callback_data: 'ft_language_telugu' },
+          { text: 'Other', callback_data: 'ft_language_other' },
+        ],
+        [
+          { text: '2024', callback_data: 'ft_year_2024' },
+          { text: '2023', callback_data: 'ft_year_2023' },
+          { text: '2022', callback_data: 'ft_year_2022' },
+        ],
+        [
+          { text: 'Season 1', callback_data: 'ft_season_1' },
+          { text: 'Episode 1', callback_data: 'ft_episode_1' },
+        ],
+        [
+          { text: 'WEB-DL', callback_data: 'ft_release_webdl' },
+          { text: 'BluRay', callback_data: 'ft_release_bluray' },
+        ],
+        [
+          { text: 'Telegram', callback_data: 'ft_source_telegram' },
+          { text: 'Direct', callback_data: 'ft_source_direct' },
+        ],
+      ],
+    },
+  });
 });
 
 // ── Callback query handler ────────────────────────────────────────────────────
@@ -1680,6 +1933,112 @@ bot.on('callback_query:data', async (ctx) => {
   // Acknowledge for non-group / non-movie callbacks
   try { await ctx.answerCallbackQuery(); } catch (_) {}
 
+  if (data.startsWith('ft_')) {
+    const [, kind, value] = data.split('_');
+    if (!['type', 'quality', 'language', 'year', 'season', 'episode', 'release', 'source'].includes(kind)) {
+      await ctx.editMessageText('Invalid filter.');
+      return;
+    }
+    const options = { page: 1, limit: 10 };
+    if (kind === 'type') options.type = value;
+    if (kind === 'quality') options.quality = value;
+    if (kind === 'language') options.language = value;
+    if (kind === 'year') options.year = value;
+    if (kind === 'season') options.season = value;
+    if (kind === 'episode') options.episode = value;
+    if (kind === 'release') options.releaseType = value === 'webdl' ? 'web-dl' : value;
+    if (kind === 'source') options.sourceType = value;
+    try {
+      const result = await getIndexedMedia(options);
+      const keyboard = buildIndexedKeyboard(result.results);
+      if (!keyboard) {
+        await ctx.editMessageText(`No indexed media found for ${kind}: ${value}.`);
+        return;
+      }
+      await ctx.editMessageText(`Indexed media · ${kind}: ${value} · Page 1/${result.totalPages}`, {
+        reply_markup: { inline_keyboard: keyboard },
+      });
+    } catch {
+      await ctx.editMessageText('Could not apply that filter.');
+    }
+    return;
+  }
+
+  if (data.startsWith('pg_')) {
+    const suffix = data.slice(3);
+    const groups = await getMediaPartGroups(500).catch(() => []);
+    const group = groups.find((item) => String(item.id || '').endsWith(suffix));
+    if (!group) {
+      await ctx.reply('That multipart group is no longer available.');
+      return;
+    }
+    if (ctx.chat?.type !== 'private') {
+      await ctx.reply('Request multipart parts in a private chat for authorized delivery.');
+      return;
+    }
+    const mediaRecords = await Promise.all((group.telegramMediaIds || []).map((id) => getTelegramMedia(String(id)).catch(() => null)));
+    let forwarded = 0;
+    for (const record of mediaRecords.filter(Boolean)) {
+      const reference = String(record.fileReference || '');
+      const match = reference.match(/^telegram:channel:(-?\d+):(\d+)$/);
+      if (!match) continue;
+      try {
+        await ctx.api.forwardMessage(ctx.chat.id, match[1], Number(match[2]));
+        forwarded++;
+      } catch (error) {
+        console.warn('[parts] forward failed:', error?.message || error);
+      }
+    }
+    await ctx.reply(forwarded ? `${forwarded} available part(s) sent.` : 'No authorized parts could be delivered.');
+    return;
+  }
+
+  if (data.startsWith('jr_')) {
+    if (String(ctx.from?.id) !== OWNER_ID) {
+      await ctx.reply('Only the application owner can retry indexing jobs.');
+      return;
+    }
+    const suffix = data.slice(3);
+    const jobs = await getIndexingJobs(500).catch(() => []);
+    const job = jobs.find((item) => String(item.id || '').endsWith(suffix));
+    if (!job) {
+      await ctx.reply('That indexing job is no longer available.');
+      return;
+    }
+    await retryIndexingJob(String(job.id)).catch(() => null);
+    await ctx.reply(`Retry queued for job ${String(job.id).slice(-8)}.`);
+    return;
+  }
+
+  if (data.startsWith('s_')) {
+    const [, sessionId, pageText] = data.split('_');
+    const page = /^\d+$/.test(pageText || '') ? Math.max(1, Number(pageText)) : 1;
+    const session = await getSearchSession(sessionId, ctx);
+    if (!session) {
+      await ctx.editMessageText('This search has expired or is no longer available.');
+      return;
+    }
+    try {
+      const result = await getIndexedMedia({ query: session.query, page, limit: 10, ...session.filters });
+      const keyboard = buildIndexedKeyboard(result.results);
+      if (!keyboard) {
+        await ctx.editMessageText('No indexed media found on this page.');
+        return;
+      }
+      const navigation = [];
+      if (page > 1) navigation.push({ text: '◀ Previous', callback_data: `s_${sessionId}_${page - 1}` });
+      if (page < result.totalPages) navigation.push({ text: 'Next ▶', callback_data: `s_${sessionId}_${page + 1}` });
+      if (navigation.length) keyboard.push(navigation);
+      await ctx.editMessageText(`🔎 <b>Search: ${h(session.query)}</b>\nPage ${page}/${result.totalPages}`, {
+        parse_mode: 'HTML',
+        reply_markup: { inline_keyboard: keyboard },
+      });
+    } catch (error) {
+      await ctx.editMessageText('Could not load that search page.');
+    }
+    return;
+  }
+
   if (data.startsWith('browse_')) {
     const rawFilter = data.slice('browse_'.length);
     const [filter, pagePart = '1'] = rawFilter.split(':');
@@ -1689,8 +2048,8 @@ bot.on('callback_query:data', async (ctx) => {
     let quality = '';
     let language = '';
     if (filter === 'movie' || filter === 'tv') type = filter;
-    else if (/^(360p|480p|720p|1080p|2160p)$/.test(filter)) quality = filter;
-    else if (/^(hindi|english|marathi|tamil|telugu|malayalam|kannada|bengali)$/i.test(filter)) language = filter;
+    else if (/^(360p|480p|720p|1080p|2160p|unknown)$/i.test(filter)) quality = filter;
+    else if (/^(hindi|english|marathi|tamil|telugu|malayalam|kannada|bengali|unknown|other)$/i.test(filter)) language = filter;
     else if (filter !== 'all') query = filter;
     try {
       const indexed = await getIndexedMedia({ type, query, quality, language, page, limit: 10 });
