@@ -1987,6 +1987,67 @@ bot.command('filters', async (ctx) => {
   });
 });
 
+// ── Auto-ingest: owner sends a URL in private → bypass + save automatically ──
+bot.on('message:text', async (ctx, next) => {
+  // Only in owner's private chat
+  if (!OWNER_ID || String(ctx.from?.id) !== OWNER_ID || ctx.chat?.type !== 'private') {
+    return next();
+  }
+  const text = ctx.message.text?.trim() || '';
+  // Check if the message is a URL (possibly with optional quality/type hints after it)
+  // e.g. "https://gdflix.dev/file/abc" or "https://hubcloud.foo/xyz movie 1080p"
+  const parts = text.split(/\s+/);
+  const url = parts[0];
+  if (!url || !/^https?:\/\//i.test(url)) {
+    // Not a URL — pass through to normal search/request handlers
+    return next();
+  }
+
+  // Parse optional hints: [movie|tv] [quality] [language]
+  const mediaType = ['movie', 'tv'].includes(parts[1]?.toLowerCase()) ? parts[1].toLowerCase() : 'movie';
+  const quality   = parts[2] || null;
+  const language  = parts[3] || null;
+
+  const status = await ctx.reply('⏳ Bypassing and saving…', { parse_mode: 'HTML' });
+
+  try {
+    const result = await ingestToSite(url, { mediaType, quality, language });
+    const { media, bypass, sources } = result;
+    const savedCount   = sources.saved.filter(s => !s.duplicate).length;
+    const dupCount     = sources.saved.filter(s => s.duplicate).length;
+    const skippedCount = sources.skipped.length;
+
+    let msg = `✅ <b>${h(media.title)}</b>`;
+    if (media.releaseYear) msg += ` (${media.releaseYear})`;
+    msg += '\n';
+    if (media.tmdbId) msg += `📌 TMDB #${media.tmdbId} · <i>${media.mediaType}</i>\n`;
+    msg += `\n🔗 <b>Bypass:</b> ${bypass.service} · ${bypass.resolvedLinks} link(s) · ${bypass.executionTime}\n`;
+    msg += `💾 <b>Saved:</b> ${savedCount} new source(s)`;
+    if (dupCount) msg += ` · ${dupCount} already existed`;
+    if (skippedCount) msg += ` · ${skippedCount} skipped`;
+
+    const keyboard = [];
+    if (media.tmdbId && MINI_APP_BASE) {
+      const watchUrl = `${MINI_APP_BASE}?type=${media.mediaType}&title=${encodeURIComponent(media.title)}&tmdb=${media.tmdbId}`;
+      if (/^https:\/\//i.test(watchUrl)) {
+        keyboard.push([{ text: '▶️ Watch on Movi4u', url: watchUrl }]);
+      }
+    }
+
+    await ctx.api.editMessageText(ctx.chat.id, status.message_id, msg, {
+      parse_mode: 'HTML',
+      reply_markup: keyboard.length ? { inline_keyboard: keyboard } : undefined,
+    });
+  } catch (err) {
+    console.error('[auto-ingest]', err?.message || err);
+    await ctx.api.editMessageText(
+      ctx.chat.id, status.message_id,
+      `❌ <b>Save failed:</b> ${h(err?.message || 'Unknown error')}`,
+      { parse_mode: 'HTML' },
+    );
+  }
+});
+
 // ── Callback query handler ────────────────────────────────────────────────────
 bot.on('callback_query:data', async (ctx) => {
   const chatId   = ctx.chat?.id;
