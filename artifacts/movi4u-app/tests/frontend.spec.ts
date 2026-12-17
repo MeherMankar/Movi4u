@@ -61,7 +61,7 @@ test("catalog and movie detail route render with mocked API", async ({ page }) =
   await expect(page.getByRole("button", { name: "No authorized source" })).toBeDisabled();
 });
 
-test("tv detail, season episodes, and library render cleanly", async ({ page }) => {
+test("tv detail and season episodes render cleanly", async ({ page }) => {
   await page.route("**/api/auth/me", (route) => route.fulfill({
     contentType: "application/json",
     body: JSON.stringify({ user: null }),
@@ -106,7 +106,15 @@ test("tv detail, season episodes, and library render cleanly", async ({ page }) 
   await expect(page.getByRole("heading", { name: "Game of Thrones" })).toBeVisible();
   await page.getByRole("link", { name: /Season 1/i }).first().click();
   await expect(page.getByText("Winter Is Coming")).toBeVisible();
+});
 
+test("library view renders cleanly", async ({ page }) => {
+  await page.route("**/api/auth/me", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ user: null }),
+  }));
+
+  await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto("/?library=1");
   await expect(page.getByRole("heading", { name: "Your library" })).toBeVisible();
 });
