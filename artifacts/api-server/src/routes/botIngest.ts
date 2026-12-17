@@ -26,6 +26,7 @@ import { bypassUrl } from "../lib/bypassClient";
 import {
   upsertMediaItem,
   createMediaSource,
+  updateMediaSource,
   findMediaSourceByReference,
   getMediaItemByTmdbId,
 } from "@workspace/db/mongo";
@@ -289,6 +290,10 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
     // Avoid duplicate sources
     const existing = await findMediaSourceByReference("direct", link.url);
     if (existing) {
+      // Backfill originUrl if it was saved before this feature existed
+      if (!existing.originUrl && url) {
+        await updateMediaSource(String(existing.id), { originUrl: url });
+      }
       skippedSources.push({ url: link.url, reason: "already saved" });
       savedSources.push({ id: existing.id, url: link.url, duplicate: true });
       continue;
@@ -302,6 +307,7 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
         provider: "direct",
         sourceType: "direct_https",
         sourceReference: link.url,
+        originUrl: url,                               // original bypass page URL for auto-refresh
         label: link.name ?? qualityLabel ?? null,
         quality: qualityLabel,
         language: language ?? null,

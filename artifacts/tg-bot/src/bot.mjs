@@ -12,6 +12,7 @@ import {
   registerChannel,
   upsertMediaItem,
   createMediaSource,
+  updateMediaSource,
   createTelegramMedia,
   findByTelegramMessage,
   findMediaSourceByReference,
@@ -1444,7 +1445,13 @@ async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, 
     }
 
     const existing = await findMediaSourceByReference('direct', link.url);
-    if (existing) { saved.push({ id: existing.id, url: link.url, duplicate: true }); continue; }
+    if (existing) {
+      // Backfill originUrl on sources saved before this feature existed
+      if (!existing.originUrl && inputUrl) {
+        await updateMediaSource(String(existing.id), { originUrl: inputUrl });
+      }
+      saved.push({ id: existing.id, url: link.url, duplicate: true }); continue;
+    }
 
     const qualityLabel = quality ?? link.quality ?? extractSaveQuality(link.name) ?? null;
     try {
@@ -1453,6 +1460,7 @@ async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, 
         provider: 'direct',
         sourceType: parsed.protocol === 'https:' ? 'direct_https' : 'direct_http',
         sourceReference: link.url,
+        originUrl: inputUrl,                          // original bypass page URL for auto-refresh
         label: link.name ?? qualityLabel ?? null,
         quality: qualityLabel,
         language: language ?? null,

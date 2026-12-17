@@ -22,7 +22,7 @@ import {
   getUserWatchlist,
   getContinueWatching,
 } from "@workspace/db/mongo";
-import { requireAuth, requireOwner, type AuthenticatedRequest } from "../lib/auth";
+import { optionalAuth, requireAuth, requireOwner, type AuthenticatedRequest } from "../lib/auth";
 import { createPlaybackToken } from "../lib/playbackToken";
 import { createHash } from "node:crypto";
 import { createRateLimiter } from "../lib/rateLimit";
@@ -199,7 +199,9 @@ router.delete("/playback/history/:userId", requireAuth, async (req: Authenticate
   res.json({ deleted: await deletePlaybackHistory(userId, mediaId, episodeId) });
 });
 
-router.post("/media/:id/playback", playbackLimiter, requireAuth, async (req: AuthenticatedRequest, res) => {
+import { bypassUrl } from "../lib/bypassClient";
+
+router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: AuthenticatedRequest, res) => {
   const mediaId = typeof req.params.id === "string" ? req.params.id : "";
   const sourceId = typeof req.body?.sourceId === "string" ? req.body.sourceId : "";
   if (!sourceId) {
@@ -216,8 +218,10 @@ router.post("/media/:id/playback", playbackLimiter, requireAuth, async (req: Aut
     res.status(404).json({ error: "Authorized source not found for this media item." });
     return;
   }
+
   const provider = String(source.provider);
-  const reference = String(source.sourceReference);
+
+  let reference = String(source.sourceReference);
   const adapter = findSourceAdapter(provider, reference);
   if (!adapter) {
     res.status(422).json({ error: "Unsupported provider or invalid source reference." });
@@ -226,7 +230,47 @@ router.post("/media/:id/playback", playbackLimiter, requireAuth, async (req: Aut
 
   try {
     const resolved = await adapter.resolve(reference);
-    const result = await adapter.validate(resolved);
+    let result = await adapter.validate(resolved);
+
+    // ── Auto-refresh expired/unavailable direct sources ───────────────────────
+    // If the CDN link is dead and we have the original bypass page URL stored,
+    // re-call the bypass API to get a fresh CDN link, then update the source in DB.
+    if (
+      result.status !== "available" &&
+      provider === "direct" &&
+      source.originUrl &&
+      typeof source.originUrl === "string"
+    ) {
+      try {
+        const refreshed = await bypassUrl(String(source.originUrl), { force: true });
+        if (refreshed.success && refreshed.links.length > 0) {
+          // Pick the best matching link — same quality label if available, else first
+          const qualityLabel = typeof source.quality === "string" ? source.quality.toLowerCase() : null;
+          const matchedLink = qualityLabel
+            ? (refreshed.links.find((l) =>
+                (l.quality ?? l.name ?? "").toLowerCase().includes(qualityLabel)
+              ) ?? refreshed.links[0])
+            : refreshed.links[0];
+
+          const newUrl = matchedLink.url;
+          // Update the source reference in DB to the fresh CDN URL
+          await updateMediaSource(sourceId, {
+            sourceReference: newUrl,
+            status: "available",
+            lastCheckedAt: new Date(),
+            expiresAt: null,
+          });
+
+          reference = newUrl;
+          const freshResolved = await adapter.resolve(reference);
+          result = await adapter.validate(freshResolved);
+        }
+      } catch (refreshErr) {
+        console.warn(`[playback] auto-refresh failed for source ${sourceId}:`, (refreshErr as Error).message);
+        // Fall through to return the original error
+      }
+    }
+
     if (result.status !== "available") {
       res.status(result.status === "expired" ? 410 : result.status === "unauthorized" ? 403 : 502).json({
         error: result.status,
@@ -235,10 +279,11 @@ router.post("/media/:id/playback", playbackLimiter, requireAuth, async (req: Aut
     }
     const ttlSeconds = Number(process.env.PLAYBACK_SESSION_TTL_SECONDS || 300);
     const expiresAt = new Date(Date.now() + ttlSeconds * 1000);
-    const token = createPlaybackToken(mediaId, reference, String(req.authUser?.id), ttlSeconds);
+    const userId = String(req.authUser?.id ?? "anonymous");
+    const token = createPlaybackToken(mediaId, reference, userId, ttlSeconds);
     await createPlaybackSession({
       tokenHash: createHash("sha256").update(token).digest("hex"),
-      userId: String(req.authUser?.id),
+      userId,
       mediaId,
       sourceId: reference,
       expiresAt,
