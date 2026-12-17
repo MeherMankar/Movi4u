@@ -13,6 +13,7 @@ import { makeSignedCallback, parseSignedCallback, verifyCallbackPayload } from '
 import {
   registerChannel,
   upsertMediaItem,
+  createMediaItem,
   createMediaSource,
   updateMediaSource,
   createTelegramMedia,
@@ -1556,20 +1557,50 @@ async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, 
     : null;
 
   if (!mediaItem) {
-    mediaItem = await upsertMediaItem({
-      tmdbId: tmdbHit?.id,
-      mediaType: resolvedType,
-      title,
-      releaseYear,
-      posterPath,
-      metadata: {
-        overview: tmdbHit?.overview ?? '',
-        voteAverage: tmdbHit?.vote_average ?? null,
-        genreIds: tmdbHit?.genre_ids ?? [],
-        bypassService: bypass.service,
-        ingestedAt: new Date().toISOString(),
-      },
-    });
+    if (tmdbHit?.id) {
+      // Known TMDB title — safe to upsert on the unique (tmdbId, mediaType) index
+      mediaItem = await upsertMediaItem({
+        tmdbId: tmdbHit.id,
+        mediaType: resolvedType,
+        title,
+        releaseYear,
+        posterPath,
+        metadata: {
+          overview: tmdbHit?.overview ?? '',
+          voteAverage: tmdbHit?.vote_average ?? null,
+          genreIds: tmdbHit?.genre_ids ?? [],
+          bypassService: bypass.service,
+          ingestedAt: new Date().toISOString(),
+        },
+      });
+    } else {
+      // No TMDB match — check by title+type first to avoid creating duplicates,
+      // then insert fresh (no tmdbId → never touches the unique index)
+      const { getMongoDb } = await import('@workspace/db/mongo');
+      const db = await getMongoDb();
+      const existing = await db.collection('mediaItems').findOne({
+        title: String(title),
+        mediaType: resolvedType,
+        tmdbId: { $exists: false },
+      });
+      if (existing) {
+        const { default: normalizeDoc } = { default: (d) => d ? { ...d, id: String(d._id), _id: undefined } : null };
+        mediaItem = normalizeDoc(existing);
+      } else {
+        mediaItem = await createMediaItem({
+          tmdbId: undefined,
+          mediaType: resolvedType,
+          title,
+          releaseYear,
+          posterPath,
+          metadata: {
+            overview: '',
+            bypassService: bypass.service,
+            ingestedAt: new Date().toISOString(),
+          },
+        });
+      }
+    }
   }
 
   if (!mediaItem?.id) throw new Error('Failed to save media item to database.');

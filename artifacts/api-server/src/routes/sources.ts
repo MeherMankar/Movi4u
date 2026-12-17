@@ -21,10 +21,11 @@ import {
   getWatchlistItem,
   getUserWatchlist,
   getContinueWatching,
+  createPlaybackFailure,
 } from "@workspace/db/mongo";
 import { optionalAuth, requireAuth, requireOwner, type AuthenticatedRequest } from "../lib/auth";
 import { createPlaybackToken } from "../lib/playbackToken";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createRateLimiter } from "../lib/rateLimit";
 import { z } from "zod";
 import { DirectMediaAdapter, TelegramMediaAdapter } from "../lib/sourceAdapters";
@@ -36,6 +37,12 @@ const playbackLimiter = createRateLimiter({
   limit: Number(process.env.PLAYBACK_RATE_LIMIT || 60),
   name: "playback",
 });
+
+async function recordPlaybackFailure(input: { mediaId: string; sourceId: string; category: string; safeMessage: string }) {
+  await createPlaybackFailure({ ...input, correlationId: randomUUID() }).catch((error) => {
+    logger.warn({ err: error instanceof Error ? error.message : String(error) }, "playback failure persistence failed");
+  });
+}
 
 router.get("/watchlist", requireAuth, async (req: AuthenticatedRequest, res) => {
   const limit = typeof req.query.limit === "string" ? Number(req.query.limit) : 100;
@@ -225,6 +232,7 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
   let reference = String(source.sourceReference);
   const adapter = findSourceAdapter(provider, reference);
   if (!adapter) {
+    await recordPlaybackFailure({ mediaId, sourceId, category: "source_unavailable", safeMessage: "Unsupported provider or invalid source reference" });
     res.status(422).json({ error: "Unsupported provider or invalid source reference." });
     return;
   }
@@ -273,6 +281,8 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
     }
 
     if (result.status !== "available") {
+      const category = result.status === "unauthorized" ? "authorization" : result.status === "expired" ? "expired_session" : "source_unavailable";
+      await recordPlaybackFailure({ mediaId, sourceId, category, safeMessage: result.status });
       await updateMediaSource(sourceId, {
         status: result.status,
         isAvailable: false,
@@ -308,6 +318,7 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Source validation failed.";
+    await recordPlaybackFailure({ mediaId, sourceId, category: "streaming", safeMessage: "Source validation failed" });
     res.status(422).json({ error: message });
   }
 });

@@ -25,10 +25,12 @@ import { z } from "zod";
 import { bypassUrl } from "../lib/bypassClient";
 import {
   upsertMediaItem,
+  createMediaItem,
   createMediaSource,
   updateMediaSource,
   findMediaSourceByReference,
   getMediaItemByTmdbId,
+  getMongoDb,
 } from "@workspace/db/mongo";
 import { DirectMediaAdapter } from "../lib/sourceAdapters";
 
@@ -247,25 +249,51 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
   // ── 4. Upsert mediaItem ───────────────────────────────────────────────────
   let mediaItem;
   if (tmdb?.id) {
-    // Try to find existing first (avoids duplicate key error)
     mediaItem = await getMediaItemByTmdbId(tmdb.id, resolvedType);
   }
 
   if (!mediaItem) {
-    mediaItem = await upsertMediaItem({
-      tmdbId: tmdb?.id,
-      mediaType: resolvedType,
-      title,
-      releaseYear,
-      posterPath,
-      metadata: {
-        overview: tmdb?.overview ?? "",
-        voteAverage: tmdb?.vote_average ?? null,
-        genreIds: tmdb?.genre_ids ?? [],
-        bypassService: bypassResult.service,
-        ingestedAt: new Date().toISOString(),
-      },
-    });
+    if (tmdb?.id) {
+      // Known TMDB title — safe to upsert on the unique (tmdbId, mediaType) index
+      mediaItem = await upsertMediaItem({
+        tmdbId: tmdb.id,
+        mediaType: resolvedType,
+        title,
+        releaseYear,
+        posterPath,
+        metadata: {
+          overview: tmdb?.overview ?? "",
+          voteAverage: tmdb?.vote_average ?? null,
+          genreIds: tmdb?.genre_ids ?? [],
+          bypassService: bypassResult.service,
+          ingestedAt: new Date().toISOString(),
+        },
+      });
+    } else {
+      // No TMDB match — query by title+type first, then insert fresh
+      // (never pass tmdbId: null to upsertMediaItem — hits the unique index)
+      const db = await getMongoDb();
+      const existing = await db.collection("mediaItems").findOne({
+        title: String(title),
+        mediaType: resolvedType,
+        tmdbId: { $exists: false },
+      }) as Record<string, unknown> | null;
+      if (existing) {
+        mediaItem = { ...existing, id: String(existing._id), _id: undefined };
+      } else {
+        mediaItem = await createMediaItem({
+          mediaType: resolvedType,
+          title,
+          releaseYear,
+          posterPath: posterPath ?? null,
+          metadata: {
+            overview: "",
+            bypassService: bypassResult.service,
+            ingestedAt: new Date().toISOString(),
+          },
+        });
+      }
+    }
   }
 
   if (!mediaItem?.id) {

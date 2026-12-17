@@ -84,7 +84,13 @@ export function getOwnerUsersPage(options?: { page?: number; limit?: number; que
 export function setUserSuspended(id: string, suspended: boolean, metadata?: Record<string, unknown>): Promise<Record<string, unknown> | null>;
 export function revokeUserAuthSessions(userId: string): Promise<number>;
 export function createAdminAuditLog(input: Record<string, unknown>): Promise<Record<string, unknown> | null>;
-export function getAdminAuditLogs(limit?: number): Promise<Record<string, unknown>[]>;
+export function getAdminAuditLogs(options?: Record<string, unknown>): Promise<{ logs: Record<string, unknown>[]; page: number; pageSize: number; total: number; totalPages: number }>;
+export function createPlaybackFailure(input: Record<string, unknown>): Promise<Record<string, unknown> | null>;
+export function getPlaybackFailures(options?: Record<string, unknown>): Promise<{ failures: Record<string, unknown>[]; summary: Array<{ category: string; count: number }>; page: number; pageSize: number; total: number; totalPages: number }>;
+export function getOwnerMediaCatalogue(options?: Record<string, unknown>): Promise<{ media: Record<string, unknown>[]; page: number; pageSize: number; total: number; totalPages: number }>;
+export function getOwnerMediaSourcesPage(options?: Record<string, unknown>): Promise<{ sources: Record<string, unknown>[]; page: number; pageSize: number; total: number; totalPages: number }>;
+export function getOwnerWorkerObservability(staleAfterMs?: number): Promise<Record<string, unknown>>;
+export function getOwnerAnalyticsRange(options?: Record<string, unknown>): Promise<Record<string, unknown>>;
 export function getOwnerDashboardOverview(): Promise<Record<string, number>>;
 export function updateUserRole(id: string, role: "owner" | "user"): Promise<Record<string, unknown> | null>;
 export function createAuthSession(input: Record<string, unknown>): Promise<Record<string, unknown> | null>;

@@ -4,6 +4,11 @@ import { requireAuth, requireOwner, type AuthenticatedRequest } from "../lib/aut
 import {
   createAdminAuditLog,
   getAdminAuditLogs,
+  getPlaybackFailures,
+  getOwnerMediaCatalogue,
+  getOwnerMediaSourcesPage,
+  getOwnerWorkerObservability,
+  getOwnerAnalyticsRange,
   getAllChannels,
   getIndexingJobs,
   getOwnerDashboardOverview,
@@ -31,10 +36,90 @@ router.get("/owner/dashboard", requireAuth, requireOwner, async (_req, res) => {
 
 router.get("/owner/audit", requireAuth, requireOwner, async (_req, res) => {
   try {
-    res.json({ logs: await getAdminAuditLogs(100) });
+    res.json(await getAdminAuditLogs({
+      page: typeof _req.query.page === "string" ? Number(_req.query.page) : 1,
+      limit: typeof _req.query.limit === "string" ? Number(_req.query.limit) : 20,
+      action: typeof _req.query.action === "string" ? _req.query.action.slice(0, 100) : "",
+      actorId: typeof _req.query.actorId === "string" ? _req.query.actorId.slice(0, 100) : "",
+      targetType: typeof _req.query.targetType === "string" ? _req.query.targetType.slice(0, 100) : "",
+      from: typeof _req.query.from === "string" ? _req.query.from : null,
+      to: typeof _req.query.to === "string" ? _req.query.to : null,
+    }));
   } catch (error) {
     logger.error({ err: error instanceof Error ? error.message : String(error) }, "owner audit log failed");
     res.status(502).json({ error: "Audit log is temporarily unavailable." });
+  }
+});
+
+router.get("/owner/playback-failures", requireAuth, requireOwner, async (req, res) => {
+  try {
+    res.json(await getPlaybackFailures({
+      page: typeof req.query.page === "string" ? Number(req.query.page) : 1,
+      limit: typeof req.query.limit === "string" ? Number(req.query.limit) : 20,
+      mediaId: typeof req.query.mediaId === "string" ? req.query.mediaId.slice(0, 100) : "",
+      sourceId: typeof req.query.sourceId === "string" ? req.query.sourceId.slice(0, 100) : "",
+      category: typeof req.query.category === "string" ? req.query.category.slice(0, 100) : "",
+      from: typeof req.query.from === "string" ? req.query.from : null,
+      to: typeof req.query.to === "string" ? req.query.to : null,
+    }));
+  } catch (error) {
+    logger.error({ err: error instanceof Error ? error.message : String(error) }, "owner playback failures failed");
+    res.status(502).json({ error: "Playback failure data is temporarily unavailable." });
+  }
+});
+
+router.get("/owner/media", requireAuth, requireOwner, async (req, res) => {
+  try {
+    res.json(await getOwnerMediaCatalogue({
+      page: typeof req.query.page === "string" ? Number(req.query.page) : 1,
+      limit: typeof req.query.limit === "string" ? Number(req.query.limit) : 20,
+      query: typeof req.query.query === "string" ? req.query.query.slice(0, 120) : "",
+      type: typeof req.query.type === "string" ? req.query.type : "",
+    }));
+  } catch (error) {
+    logger.error({ err: error instanceof Error ? error.message : String(error) }, "owner media catalogue failed");
+    res.status(502).json({ error: "Media catalogue is temporarily unavailable." });
+  }
+});
+
+router.get("/owner/media-sources", requireAuth, requireOwner, async (req, res) => {
+  try {
+    res.json(await getOwnerMediaSourcesPage({
+      page: typeof req.query.page === "string" ? Number(req.query.page) : 1,
+      limit: typeof req.query.limit === "string" ? Number(req.query.limit) : 20,
+      mediaId: typeof req.query.mediaId === "string" ? req.query.mediaId.slice(0, 100) : "",
+    }));
+  } catch (error) {
+    logger.error({ err: error instanceof Error ? error.message : String(error) }, "owner media sources failed");
+    res.status(502).json({ error: "Media source data is temporarily unavailable." });
+  }
+});
+
+router.get("/owner/workers", requireAuth, requireOwner, async (_req, res) => {
+  try {
+    res.json(await getOwnerWorkerObservability(120000));
+  } catch (error) {
+    logger.error({ err: error instanceof Error ? error.message : String(error) }, "owner workers failed");
+    res.status(502).json({ error: "Worker status is temporarily unavailable." });
+  }
+});
+
+router.get("/owner/analytics", requireAuth, requireOwner, async (req, res) => {
+  const from = typeof req.query.from === "string" ? req.query.from : undefined;
+  const to = typeof req.query.to === "string" ? req.query.to : undefined;
+  if ((from && Number.isNaN(Date.parse(from))) || (to && Number.isNaN(Date.parse(to)))) {
+    res.status(400).json({ error: "Invalid date range." });
+    return;
+  }
+  if (from && to && Date.parse(from) > Date.parse(to)) {
+    res.status(400).json({ error: "Invalid date range." });
+    return;
+  }
+  try {
+    res.json(await getOwnerAnalyticsRange({ from, to }));
+  } catch (error) {
+    logger.error({ err: error instanceof Error ? error.message : String(error) }, "owner analytics failed");
+    res.status(502).json({ error: "Analytics is temporarily unavailable." });
   }
 });
 

@@ -441,6 +441,9 @@ button {
 .owner-stat-card span { color:#a3a3a3; font-size:12px; }
 .owner-stat-card strong { font-size:24px; }
 .owner-user-tools { display:flex; gap:8px; margin-bottom:12px; }
+.owner-audit-tools { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px; }
+.owner-audit-tools input { background:#151515; border:1px solid #333; color:#fff; border-radius:6px; padding:8px 10px; }
+.owner-audit-tools button { background:#202020; color:#fff; border:1px solid #333; border-radius:6px; padding:8px 12px; }
 .owner-user-tools input { flex:1; min-width:0; background:#151515; border:1px solid #333; color:#fff; border-radius:6px; padding:8px 10px; }
 .owner-table-wrap { overflow-x:auto; border:1px solid #292929; border-radius:8px; }
 .owner-table-wrap table { width:100%; border-collapse:collapse; min-width:620px; }
