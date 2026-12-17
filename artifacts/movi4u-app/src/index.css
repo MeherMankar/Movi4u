@@ -2,11 +2,11 @@
 
 /* ── Shared brand and catalog colors ──────────────────────────────── */
 :root {
-  --mov-accent: #d77b58;
-  --mov-accent-ink: #e8a083;
-  --mov-accent-hover: #c36c4c;
-  --mov-accent-contrast: #241510;
-  --mov-accent-rgb: 215,123,88;
+  --mov-accent: #e50914;
+  --mov-accent-ink: #ff4d55;
+  --mov-accent-hover: #c20811;
+  --mov-accent-contrast: #ffffff;
+  --mov-accent-rgb: 229,9,20;
   --catalog-paper: #141312;
   --catalog-surface: #1e1c1a;
   --catalog-raised: #292623;
@@ -541,6 +541,16 @@ video { display: block; }
 }
 .cine-top-btn:active {
   transform: scale(0.97);
+}
+.cine-source-select {
+  max-width: 220px;
+  height: 32px;
+  border: 1px solid rgba(255,255,255,.18) !important;
+  background: rgba(8,8,8,.78) !important;
+  color: #fff;
+  border-radius: 6px;
+  padding: 0 8px;
+  font-size: 12px;
 }
 .cine-top-btn-red {
   transition: background 0.15s ease, transform 0.12s ease !important;

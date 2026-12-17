@@ -35,6 +35,19 @@ function releaseYear(date: string): string {
   return /^\d{4}/.test(date) ? date.slice(0, 4) : "";
 }
 
+function playerUrl(item: { id: number; title: string; posterPath: string | null; releaseDate: string; overview: string }, type: CatalogType) {
+  const params = new URLSearchParams({
+    type,
+    id: String(item.id),
+    title: item.title,
+  });
+  if (item.posterPath) params.set("poster", item.posterPath);
+  if (item.overview) params.set("overview", item.overview);
+  const year = releaseYear(item.releaseDate);
+  if (year) params.set("year", year);
+  return `${import.meta.env.BASE_URL}?${params.toString()}`;
+}
+
 export default function DiscoverHome() {
   const [type, setType] = useState<CatalogType>("movie");
   const [category, setCategory] = useState<CatalogCategory>("trending");
@@ -343,10 +356,8 @@ export default function DiscoverHome() {
                   <article className="discover-card" key={item.id}>
                     <a
                       className="discover-poster-link"
-                      href={`https://www.themoviedb.org/${type}/${item.id}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      aria-label={`View ${item.title} on TMDB${item.voteAverage > 0 ? `, rating ${item.voteAverage.toFixed(1)}` : ""}`}
+                      href={playerUrl(item, type)}
+                      aria-label={`Watch ${item.title}${item.voteAverage > 0 ? `, rating ${item.voteAverage.toFixed(1)}` : ""}`}
                     >
                       {poster
                         ? <img className="discover-poster" src={poster} alt="" loading="lazy" />
@@ -360,7 +371,7 @@ export default function DiscoverHome() {
                     </a>
                     <div className="discover-card-copy">
                       <h3>
-                        <a className="discover-title-link" href={`https://www.themoviedb.org/${type}/${item.id}`} target="_blank" rel="noopener noreferrer">
+                        <a className="discover-title-link" href={playerUrl(item, type)}>
                           {item.title}
                         </a>
                       </h3>

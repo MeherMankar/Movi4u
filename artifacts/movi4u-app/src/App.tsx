@@ -123,7 +123,17 @@ function videoProxyUrl(url: string) {
   return `${API_BASE}/video-proxy?url=${encodeURIComponent(url)}`;
 }
 
-async function resolveRegisteredSources(tmdbId: string, type: string) {
+interface RegisteredSourceOption {
+  id: string;
+  label?: string | null;
+  quality?: string | null;
+  resolution?: string | null;
+  language?: string | null;
+  container?: string | null;
+  format?: string | null;
+}
+
+async function resolveRegisteredSources(tmdbId: string, type: string, sourceId?: string) {
   if (!tmdbId) return null;
   try {
     const lookup = await fetch(`${API_BASE}/media/by-tmdb/${encodeURIComponent(tmdbId)}/${encodeURIComponent(type === 'tv' ? 'tv' : 'movie')}`, {
@@ -133,7 +143,8 @@ async function resolveRegisteredSources(tmdbId: string, type: string) {
     if (!lookup.ok) return null;
     const data = await lookup.json();
     const mediaId = data?.media?.id as string | undefined;
-    const source = (data?.sources as Array<{ id: string }> | undefined)?.[0];
+    const sources = (data?.sources as RegisteredSourceOption[] | undefined) || [];
+    const source = sourceId ? sources.find((item) => item.id === sourceId) : sources[0];
     if (!mediaId || !source?.id) return null;
 
     const csrf = document.cookie.split('; ').find((entry) => entry.startsWith('movi4u_csrf='))?.split('=')[1] || '';
@@ -155,10 +166,12 @@ async function resolveRegisteredSources(tmdbId: string, type: string) {
       return {
         src: `${API_BASE}/telegram/stream/${encodeURIComponent(reference)}?token=${encodeURIComponent(playback.playbackToken)}&mediaId=${encodeURIComponent(mediaId)}`,
         mimeType: playback.mimeType || 'video/mp4',
+        sources,
+        activeSource: source,
       };
     }
     if (playback.playbackType === 'direct' && playback.url) {
-      return { src: playback.url, mimeType: playback.mimeType || 'video/mp4' };
+      return { src: playback.url, mimeType: playback.mimeType || 'video/mp4', sources, activeSource: source };
     }
     return null;
   } catch {
@@ -789,6 +802,9 @@ interface PlayerProps {
   libraryError: string;
   initialPosition: number;
   onPlaybackUpdate: (position: number, duration: number) => void;
+  registeredSources: RegisteredSourceOption[];
+  activeRegisteredSource: RegisteredSourceOption | null;
+  onRegisteredSourceSelect: (source: RegisteredSourceOption) => void;
 }
 
 function CinePlayer(props: PlayerProps) {
@@ -801,6 +817,7 @@ function CinePlayer(props: PlayerProps) {
     isLiked, isWatchlisted, onToggleLike, onToggleWatchlist, onOpenLibrary, libraryError,
     initialPosition,
     onPlaybackUpdate,
+    registeredSources, activeRegisteredSource, onRegisteredSourceSelect,
   } = props;
 
   const playerRef = useRef<MediaPlayerInstance>(null);
@@ -969,6 +986,22 @@ function CinePlayer(props: PlayerProps) {
           {isWatchlisted ? "Saved" : "Save"}
         </button>
         <button className="cine-top-btn cine-library-action" onClick={onOpenLibrary}>Library</button>
+        {registeredSources.length > 1 && (
+          <select
+            aria-label="Select video source"
+            value={activeRegisteredSource?.id || registeredSources[0]?.id}
+            onChange={(event) => {
+              const source = registeredSources.find((item) => item.id === event.target.value);
+              if (source) onRegisteredSourceSelect(source);
+            }}
+            className="cine-top-btn cine-source-select"
+          >
+            {registeredSources.map((source) => {
+              const label = [source.label, source.quality, source.resolution, source.language, source.container].filter(Boolean).join(" · ");
+              return <option key={source.id} value={source.id}>{label || "Available source"}</option>;
+            })}
+          </select>
+        )}
         {libraryError && (
           <div className="library-player-error" role="alert">{libraryError}</div>
         )}
@@ -1253,6 +1286,8 @@ export default function App() {
   const [iframePlayerIdx, setIframePlayerIdx] = useState(0); // 0=SP, 1=sflix
   const [hlsSrc,          setHlsSrc]         = useState('');
   const [directSrc,       setDirectSrc]      = useState('');
+  const [registeredSources, setRegisteredSources] = useState<RegisteredSourceOption[]>([]);
+  const [activeRegisteredSource, setActiveRegisteredSource] = useState<RegisteredSourceOption | null>(null);
   const [directMimeType,  setDirectMimeType] = useState<ImportedVideoMimeType>('video/mp4');
   const [autoFs,          setAutoFs]         = useState(false);
   const vidlinkUrlRef = useRef<string>('');
@@ -1388,6 +1423,8 @@ export default function App() {
     if (registered) {
       setDirectMimeType(registered.mimeType);
       setDirectSrc(registered.src);
+      setRegisteredSources(registered.sources || []);
+      setActiveRegisteredSource(registered.activeSource || null);
       setPlayerMode('vidstack');
       setAppMode('playing');
       return;
@@ -1452,6 +1489,17 @@ export default function App() {
       }).catch(() => {});
     }
   }, [sourceId, tmdbId, type, imdbId, isTV, buildIframeSrc]);
+
+  const selectRegisteredSource = useCallback(async (source: RegisteredSourceOption) => {
+    const registered = await resolveRegisteredSources(tmdbId, type, source.id);
+    if (!registered) return;
+    setDirectMimeType(registered.mimeType);
+    setDirectSrc(registered.src);
+    setHlsSrc('');
+    setIframeSrc('');
+    setPlayerMode('vidstack');
+    setActiveRegisteredSource(source);
+  }, [tmdbId, type]);
 
   useEffect(() => {
     if (hasMedia) load(initSeason, initEpisode);
@@ -1608,6 +1656,9 @@ export default function App() {
       libraryError={libraryError}
       initialPosition={Number.isFinite(initPosition) ? initPosition : 0}
       onPlaybackUpdate={updatePlayback}
+      registeredSources={registeredSources}
+      activeRegisteredSource={activeRegisteredSource}
+      onRegisteredSourceSelect={selectRegisteredSource}
     />
   );
 }
