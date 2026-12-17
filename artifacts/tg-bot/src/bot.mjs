@@ -956,35 +956,19 @@ bot.command('start', async (ctx) => {
   const userId = ctx.from?.id;
   const name   = h(ctx.from?.first_name || 'there');
 
-  // ── Group→Private deep link: gsp_imdb_movie_tt... / gsp_imdb_tv_tt... / gsp_movie_123 / gsp_tv_123 ──
-  if (param?.startsWith('gsp_')) {
-    const inner = param.slice(4); // strip 'gsp_'
-    if (inner.startsWith('imdb_movie_')) {
-      await sendMovieDetail(userId, inner.slice('imdb_movie_'.length));
-    } else if (inner.startsWith('imdb_tv_')) {
-      await sendTvDetail(userId, inner.slice('imdb_tv_'.length));
-    } else if (inner.startsWith('movie_')) {
-      await sendTmdbMovieDetail(userId, inner.slice('movie_'.length));
-    } else if (inner.startsWith('tv_')) {
-      await sendTmdbTvDetail(userId, inner.slice('tv_'.length));
-    } else if (inner.startsWith('indexed_')) {
-      await sendIndexedMediaDetail(userId, inner.slice('indexed_'.length));
-    }
+  if (param?.startsWith('indexed_')) {
+    await sendIndexedMediaDetail(userId, param.slice('indexed_'.length));
     return;
   }
 
   await ctx.reply(
     `🎬 <b>Hey ${name}, welcome to Movi4u!</b>\n\n` +
-    `Stream any movie or series — <b>free, no ads, no redirects</b> — right inside Telegram.\n\n` +
-    `<b>Just type a movie or series name</b> to search instantly.\n\n` +
-    `Or use the buttons below to explore 👇`,
+    `This bot is for authorized movie/series indexing and opening the Movi4u website.\n\n` +
+    `Use /help for owner indexing commands or /web to open the website.`,
     {
       parse_mode: 'HTML',
       reply_markup: {
-        inline_keyboard: [
-          [{ text: '🔥 Trending', callback_data: 'quick_trending' }, { text: '🌟 Popular Movies', callback_data: 'quick_popular' }],
-          [{ text: '📺 Popular Series', callback_data: 'quick_series' }, { text: '🎭 Browse Genres', callback_data: 'quick_genres' }],
-        ],
+        inline_keyboard: [[{ text: '🌐 Open Movi4u', url: MINI_APP_BASE }]],
       },
     }
   );
@@ -993,25 +977,9 @@ bot.command('start', async (ctx) => {
 bot.command('help', async (ctx) => {
   await ctx.reply(
     `🎬 <b>Movi4u — Help</b>\n\n` +
-    `/movie &lt;title&gt; — Search movies\n` +
-    `/series &lt;title&gt; — Search web series\n` +
-    `/search &lt;title&gt; — Search both\n` +
-    `/browse — Browse indexed movies and series\n` +
-    `/trending — What's trending today\n` +
-    `/popular — Top movies\n` +
-    `/popular_series — Top web series\n` +
-    `/genres — Browse by genre\n\n` +
-    `/random — Pick a surprise title\n` +
-    `/library — Open your personal library\n` +
-    `/web — Open Movi4u in a browser\n` +
-    `/request &lt;title&gt; — Ask the owner to add a title\n\n` +
+    `/web — Open Movi4u in a browser\n\n` +
     `${OWNER_ID ? '/login [qr|sms] — Connect your Telegram account (owner only)\n/logout — Disconnect the userbot account\n/save &lt;url&gt; [movie|tv] [quality] [lang] — Bypass a link &amp; add it to the library\n/addmovie &lt;private post link&gt; | &lt;title&gt; — Add an authorized video reference\n/import &lt;private post link&gt; | &lt;title&gt; — Legacy import alias\n/channels — List accessible and registered chats\n/addchannel -1001234567890 — Register a channel\n/removechannel -1001234567890 — Remove a registered channel\n/scan, /sync — Start an incremental background scan\n/scanstatus — Show scan progress\n/stopscan — Stop the active scan\n\n' : ''}` +
-    `<b>Each result shows:</b>\n` +
-    `• IMDB rating &amp; runtime\n` +
-    `• Full plot overview &amp; cast\n` +
-    `• Trailer on YouTube\n` +
-    `• Free watch link — no ads\n\n` +
-    `<i>In groups: just type a movie name — I search automatically!</i>`,
+    `<i>Public bot interaction is limited to website access and owner indexing workflows.</i>`,
     { parse_mode: 'HTML' }
   );
 });
@@ -1647,78 +1615,6 @@ bot.command('save', async (ctx) => {
   }
 });
 
-bot.command('movie', async (ctx) => {
-  const chatId = ctx.chat.id;
-  const query = ctx.match?.trim();
-  if (!query) {
-    return ctx.reply('Usage: /movie &lt;title&gt;\nExample: /movie Inception', { parse_mode: 'HTML' });
-  }
-  const waitMsg = await safeSend(chatId, `🔍 Searching for movie: <b>${h(query)}</b>...`);
-  try {
-    const results = await imdbSearch(query);
-    const keyboard = buildImdbKeyboard(results, 'movie');
-    if (!keyboard) {
-      return safeEdit(chatId, waitMsg?.message_id, `❌ No movies found for "<b>${h(query)}</b>". Try a different spelling.`);
-    }
-    await safeEdit(chatId, waitMsg?.message_id, `🎬 <b>Movie results for "${h(query)}":</b>\n\nTap a title for details &amp; watch links:`, {
-      reply_markup: { inline_keyboard: keyboard }
-    });
-  } catch (err) {
-    console.error('/movie error:', err?.message);
-    await safeEdit(chatId, waitMsg?.message_id, '⚠️ Search failed. Please try again later.');
-  }
-});
-
-bot.command('series', async (ctx) => {
-  const chatId = ctx.chat.id;
-  const query = ctx.match?.trim();
-  if (!query) {
-    return ctx.reply('Usage: /series &lt;title&gt;\nExample: /series Breaking Bad', { parse_mode: 'HTML' });
-  }
-  const waitMsg = await safeSend(chatId, `🔍 Searching for series: <b>${h(query)}</b>...`);
-  try {
-    const results = await imdbSearch(query);
-    const keyboard = buildImdbKeyboard(results, 'series');
-    if (!keyboard) {
-      return safeEdit(chatId, waitMsg?.message_id, `❌ No series found for "<b>${h(query)}</b>". Try a different spelling.`);
-    }
-    await safeEdit(chatId, waitMsg?.message_id, `📺 <b>Series results for "${h(query)}":</b>\n\nTap a title for details &amp; watch links:`, {
-      reply_markup: { inline_keyboard: keyboard }
-    });
-  } catch (err) {
-    console.error('/series error:', err?.message);
-    await safeEdit(chatId, waitMsg?.message_id, '⚠️ Search failed. Please try again later.');
-  }
-});
-
-bot.command('search', async (ctx) => {
-  const chatId = ctx.chat.id;
-  const query = ctx.match?.trim();
-  if (!query) {
-    return ctx.reply('Usage: /search &lt;title&gt;\nExample: /search Dark Knight', { parse_mode: 'HTML' });
-  }
-  const waitMsg = await safeSend(chatId, `🔎 Searching: <b>${h(query)}</b>...`);
-  try {
-    const results = await imdbSearch(query);
-    const keyboard = buildImdbKeyboard(results, 'all');
-    if (!keyboard) {
-      return safeEdit(chatId, waitMsg?.message_id, `❌ Nothing found for "<b>${h(query)}</b>".`);
-    }
-    await safeEdit(chatId, waitMsg?.message_id, `🔎 <b>Results for "${h(query)}":</b>\n🎬 = Movie  📺 = Series\n\nTap for details &amp; watch links:`, {
-      reply_markup: { inline_keyboard: keyboard }
-    });
-  } catch (err) {
-    console.error('/search error:', err?.message);
-    await safeEdit(chatId, waitMsg?.message_id, '⚠️ Search failed. Please try again later.');
-  }
-});
-
-bot.command('trending',       (ctx) => handleTrending(ctx.chat.id));
-bot.command('popular',        (ctx) => handlePopularMovies(ctx.chat.id));
-bot.command('popular_series', (ctx) => handlePopularSeries(ctx.chat.id));
-bot.command('genres',         (ctx) => handleGenres(ctx.chat.id));
-bot.command('random',         (ctx) => handleRandom(ctx.chat.id));
-
 async function sendMovi4uLink(ctx, openAsWebApp) {
   if (!MINI_APP_BASE) {
     await ctx.reply('⚠️ Movi4u URL is not configured. Set PLAYER_URL and restart the bot.');
@@ -1741,7 +1637,6 @@ async function sendMovi4uLink(ctx, openAsWebApp) {
   });
 }
 
-bot.command('library', (ctx) => sendMovi4uLink(ctx, true));
 bot.command('web', (ctx) => sendMovi4uLink(ctx, false));
 
 bot.command('browse', async (ctx) => {
@@ -1770,110 +1665,17 @@ bot.command('browse', async (ctx) => {
   );
 });
 
-bot.command('request', async (ctx) => {
-  const title = ctx.match?.trim();
-  if (!title) {
-    await ctx.reply('Usage: /request &lt;movie or series title&gt;', { parse_mode: 'HTML' });
-    return;
-  }
-  const userId = ctx.from?.id;
-  const key = `${ctx.chat.id}:${userId}:${Date.now()}`;
-  _titleRequests.set(key, {
-    title: title.slice(0, 200),
-    userId,
-    chatId: ctx.chat.id,
-    username: ctx.from?.username || '',
-    createdAt: Date.now(),
-  });
-  if (_titleRequests.size > 200) {
-    const oldest = [..._titleRequests.entries()].sort((a, b) => a[1].createdAt - b[1].createdAt)[0];
-    if (oldest) _titleRequests.delete(oldest[0]);
-  }
-  if (OWNER_ID) {
-    const handle = ctx.from?.username ? `@${ctx.from.username}` : `ID ${userId}`;
-    await safeSend(Number(OWNER_ID), `📥 <b>New title request</b>\n<b>${h(title)}</b>\nFrom: ${h(handle)}`);
-  }
-  await ctx.reply(`✅ Request saved: <b>${h(title)}</b>\nThe owner will review it.`, { parse_mode: 'HTML' });
-});
-
-bot.command('requests', async (ctx) => {
-  if (!OWNER_ID || String(ctx.from?.id) !== OWNER_ID) {
-    await ctx.reply('This command is only available to the bot owner.');
-    return;
-  }
-  const requests = [..._titleRequests.values()].sort((a, b) => b.createdAt - a.createdAt).slice(0, 20);
-  if (!requests.length) {
-    await ctx.reply('📭 No title requests yet.');
-    return;
-  }
-  const lines = requests.map((request, index) => {
-    const handle = request.username ? `@${request.username}` : `ID ${request.userId}`;
-    return `${index + 1}. ${h(request.title)} — ${h(handle)}`;
-  });
-  await ctx.reply(`📥 <b>Recent title requests</b>\n\n${lines.join('\n')}`, { parse_mode: 'HTML' });
-});
-
 // ── Callback query handler ────────────────────────────────────────────────────
 bot.on('callback_query:data', async (ctx) => {
   const chatId   = ctx.chat?.id;
   const userId   = ctx.from?.id;
   if (!chatId) return;
   const data     = ctx.callbackQuery.data || '';
-  const isGroup  = ctx.chat?.type === 'group' || ctx.chat?.type === 'supergroup';
-
-  // ── Regenerate group search results ───────────────────────────────────────
-  if (data.startsWith('regen_')) {
-    const key    = data.slice(6);
-    const stored = _groupSearch.get(key);
-    if (!stored) {
-      await ctx.answerCallbackQuery({ text: '⏰ Search expired. Type your query again.' });
-      return;
-    }
-    await ctx.answerCallbackQuery({ text: '🔄 Refreshing results...' });
-    try {
-      const results  = await imdbSearch(stored.query);
-      const keyboard = buildImdbKeyboard(results, 'all');
-      if (!keyboard) {
-        await ctx.editMessageText(`❌ No results for "<b>${h(stored.query)}</b>".`, { parse_mode: 'HTML' });
-        return;
-      }
-      keyboard.push([{ text: '🔄 Regenerate', callback_data: data }]);
-      await ctx.editMessageText(
-        `🔎 <b>Results for "${h(stored.query)}":</b>\n🎬 = Movie  📺 = Series\n\n<i>Tap a title — details sent to your DM 📩</i>`,
-        { parse_mode: 'HTML', reply_markup: { inline_keyboard: keyboard } }
-      );
-    } catch (err) {
-      console.error('regen error:', err?.message);
-    }
-    return;
-  }
 
   // Acknowledge immediately so Telegram stops showing the loading spinner
   // For group callbacks on movie/series — we answer with a DM deep-link URL instead
-  const isMovieOrTv = data.startsWith('imdb_movie_') || data.startsWith('imdb_tv_') ||
-                      data.startsWith('movie_')      || data.startsWith('tv_') ||
-                      data.startsWith('indexed_');
-
-  if (isGroup && isMovieOrTv) {
-    const botUsername = await getBotUsername();
-    if (!botUsername) {
-      try { await ctx.answerCallbackQuery({ text: '⚠️ Bot not ready yet. Try again in a moment.' }); } catch (_) {}
-      return;
-    }
-    const startParam = `gsp_${data}`; // max 64 chars — all our keys are well within limit
-    try {
-      await ctx.answerCallbackQuery({ url: `https://t.me/${botUsername}?start=${startParam}` });
-    } catch (_) {}
-    return;
-  }
-
   // Acknowledge for non-group / non-movie callbacks
   try { await ctx.answerCallbackQuery(); } catch (_) {}
-
-  if (data === 'quick_trending') { handleTrending(chatId); return; }
-  if (data === 'quick_popular')  { handlePopularMovies(chatId); return; }
-  if (data === 'quick_series')   { handlePopularSeries(chatId); return; }
-  if (data === 'quick_genres')   { handleGenres(chatId); return; }
 
   if (data.startsWith('browse_')) {
     const filter = data.slice('browse_'.length);
@@ -1902,127 +1704,11 @@ bot.on('callback_query:data', async (ctx) => {
     return;
   }
 
-  // ── IMDB-sourced movie detail ──────────────────────────────────────────────
-  if (data.startsWith('imdb_movie_')) {
-    await sendMovieDetail(chatId, data.slice('imdb_movie_'.length));
-    return;
-  }
-
-  // ── IMDB-sourced TV detail ─────────────────────────────────────────────────
-  if (data.startsWith('imdb_tv_')) {
-    await sendTvDetail(chatId, data.slice('imdb_tv_'.length));
-    return;
-  }
-
-  // ── TMDB-sourced movie detail (trending/popular/genre) ────────────────────
-  if (data.startsWith('movie_')) {
-    await sendTmdbMovieDetail(chatId, data.slice('movie_'.length));
-    return;
-  }
-
-  // ── TMDB-sourced TV detail ─────────────────────────────────────────────────
-  if (data.startsWith('tv_')) {
-    await sendTmdbTvDetail(chatId, data.slice('tv_'.length));
-    return;
-  }
-
   if (data.startsWith('indexed_')) {
     await sendIndexedMediaDetail(chatId, data.slice('indexed_'.length));
     return;
   }
 
-  // Genre browse
-  if (data.startsWith('genre_')) {
-    const parts = data.split('_');
-    const mediaType = parts[1];
-    const genreId = parts[2];
-    const genreName = (() => { try { return decodeURIComponent(parts.slice(3).join('_')); } catch (_) { return parts.slice(3).join(' '); } })();
-    const icon = mediaType === 'movie' ? '🎬' : '📺';
-    const waitMsg = await safeSend(chatId, `${icon} Loading top ${h(genreName)} ${mediaType === 'movie' ? 'movies' : 'series'}...`);
-    try {
-      const endpoint = mediaType === 'movie' ? '/discover/movie' : '/discover/tv';
-      const res = await tmdb(endpoint, { with_genres: genreId, sort_by: 'popularity.desc' });
-      const keyboard = buildResultKeyboard(res.results, mediaType);
-      if (!keyboard) {
-        return safeEdit(chatId, waitMsg?.message_id, '❌ No results found for this genre.');
-      }
-      await safeEdit(chatId, waitMsg?.message_id,
-        `${icon} <b>Top ${h(genreName)} ${mediaType === 'movie' ? 'Movies' : 'Series'}:</b>\n\nTap for details &amp; watch links:`, {
-        reply_markup: { inline_keyboard: keyboard }
-      });
-    } catch (err) {
-      console.error('genre error:', err?.message);
-      await safeEdit(chatId, waitMsg?.message_id, '⚠️ Could not load genre results. Try again later.');
-    }
-    return;
-  }
-});
-
-// ── Plain text auto-search ────────────────────────────────────────────────────
-// Private: search and show results directly.
-// Group:   search every message, show results with Regenerate button,
-//          auto-delete after 10 min. Tapping a result opens bot DM.
-bot.on('message:text', async (ctx) => {
-  const rawText = ctx.message.text || '';
-  if (rawText.startsWith('/') || rawText.length < 2) return;
-
-  const isGroup = ctx.chat?.type === 'group' || ctx.chat?.type === 'supergroup';
-  const chatId  = ctx.chat.id;
-  let query     = rawText.trim();
-
-  if (isGroup) {
-    // Strip @mention if present, otherwise treat whole message as query
-    const botUsername = await getBotUsername();
-    query = rawText.replace(new RegExp(`@${botUsername}`, 'gi'), '').trim();
-    if (!query || query.length < 2) return; // ignore empty / single-char messages
-  }
-
-  const waitMsg = await safeSend(chatId, `🔎 Searching for <b>${h(query)}</b>...`);
-  try {
-    const indexed = await searchIndexedMedia(query, 8);
-    let keyboard = buildIndexedKeyboard(indexed);
-    if (!keyboard) {
-      const results = await imdbSearch(query);
-      keyboard = buildImdbKeyboard(results, 'all');
-    }
-
-    if (!keyboard) {
-      await safeEdit(chatId, waitMsg?.message_id,
-        `❌ Nothing found for "<b>${h(query)}</b>".\nTry a different spelling or use /movie / /series.`);
-      return;
-    }
-
-    if (isGroup) {
-      // Store query for Regenerate, keyed by chat+waitMsg id
-      const regenKey = `${chatId}_${waitMsg?.message_id}`;
-      _groupSearch.set(regenKey, { query });
-      keyboard.push([{ text: '🔄 Regenerate', callback_data: `regen_${regenKey}` }]);
-
-      const sentMsg = await safeEdit(chatId, waitMsg?.message_id,
-        `🔎 <b>Results for "${h(query)}":</b>\n🎬 = Movie  📺 = Series\n\n` +
-        `<i>Tap a title — details will be sent to your DM 📩</i>`,
-        { reply_markup: { inline_keyboard: keyboard } }
-      );
-
-      // Auto-delete both the user's search message and the results after 10 min
-      const resultMsgId = sentMsg?.message_id ?? waitMsg?.message_id;
-      setTimeout(() => {
-        bot.api.deleteMessage(chatId, resultMsgId).catch(() => {});
-        bot.api.deleteMessage(chatId, ctx.message.message_id).catch(() => {});
-        _groupSearch.delete(regenKey);
-      }, 10 * 60 * 1000);
-
-    } else {
-      // Private chat — show results directly, no DM redirect needed
-      await safeEdit(chatId, waitMsg?.message_id,
-        `🔎 <b>Results for "${h(query)}":</b>\n🎬 = Movie  📺 = Series\n\nTap for details &amp; watch links:`,
-        { reply_markup: { inline_keyboard: keyboard } }
-      );
-    }
-  } catch (err) {
-    console.error('auto-search error:', err?.message);
-    await safeEdit(chatId, waitMsg?.message_id, '⚠️ Search failed. Please try again.');
-  }
 });
 
 // ── Bot error handler ─────────────────────────────────────────────────────────
@@ -2039,22 +1725,16 @@ bot.catch((err) => {
 
 // Register command menu
 bot.api.setMyCommands([
-  { command: 'movie',          description: '🎬 Search a movie' },
-  { command: 'series',         description: '📺 Search a web series' },
-  { command: 'search',         description: '🔎 Search movies & series' },
   { command: 'browse',         description: '📂 Browse indexed media' },
-  { command: 'trending',       description: '🔥 Trending today' },
-  { command: 'popular',        description: '🌟 Popular movies' },
-  { command: 'popular_series', description: '📡 Popular web series' },
-  { command: 'genres',         description: '🎭 Browse by genre' },
-  { command: 'random',         description: '🎲 Surprise me' },
-  { command: 'library',        description: '📚 Open your library' },
   { command: 'web',            description: '🌐 Open Movi4u in a browser' },
-  { command: 'request',        description: '📥 Request a title' },
-  { command: 'requests',       description: '🛠 View title requests (owner)' },
   { command: 'login',          description: '🔐 Connect Telegram account (QR: /login qr)' },
   { command: 'logout',         description: '🚪 Disconnect Telegram account' },
   { command: 'import',         description: '📤 Import private-channel video (owner)' },
+  { command: 'save',           description: '📥 Index a direct URL (owner)' },
+  { command: 'channels',       description: '📡 List indexed channels (owner)' },
+  { command: 'scan',           description: '🔄 Start indexing scan (owner)' },
+  { command: 'scanstatus',     description: '📊 Show scan status (owner)' },
+  { command: 'stopscan',       description: '🛑 Stop indexing scan (owner)' },
   { command: 'help',           description: '❓ How to use Movi4u' },
 ]).catch((err) => console.error('[setMyCommands]', err?.message));
 
