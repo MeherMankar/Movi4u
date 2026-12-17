@@ -1467,20 +1467,29 @@ async function callBypassApi(url, force = false) {
 
 /**
  * Extract a clean TMDB search title from a raw filename or page title.
- * Strips quality tags, year, dots, underscores, and common hosting page titles.
+ * Returns { title, isSeries } — isSeries=true when the filename contains season/episode markers.
  */
 function extractSaveTitle(raw) {
   if (!raw || raw.length < 2) return null;
   const generics = ['google drive files sharing', 'gdrive', 'file sharing', 'download page', 'index of', 'untitled', 'unknown'];
   if (generics.some(g => raw.toLowerCase().includes(g))) return null;
+
+  // Detect series before stripping — S01, S01E01, Season 1, E(01-08) etc.
+  const isSeries = /\b(s\d{1,2}|season\s*\d|e\d{1,2}|episode\s*\d|\d+x\d+)/i.test(raw);
+
   let title = raw
     .replace(/\.(mkv|mp4|avi|mov|wmv|flv|webm|ts)$/i, '')
+    // Strip year in brackets
     .replace(/[\[\(]\d{4}[\]\)].*$/i, '')
-    .replace(/\b(1080p|720p|480p|2160p|4k|hdr|bluray|webrip|web-dl|dvdrip|hdcam|hindi|english|dubbed|sub|season|complete|pack|s\d{1,2}e\d{1,2})\b.*/i, '')
+    // Strip season/episode notation: S03E01, S03 E(01-08), Season 3 Episode 1, E01-08
+    .replace(/\b(s\d{1,2}\s*e[\d\-\(\)]+|s\d{1,2}|season\s*\d+(\s*episode\s*\d+)?|e\d{1,2}[\d\-\(\)]*|\d+x\d+)\b.*/i, '')
+    // Strip quality/encoding tags and everything after
+    .replace(/\b(1080p|720p|480p|2160p|4k|hdr|bluray|webrip|web[-_]dl|dvdrip|hdcam|jhs|x265|x264|hevc|avc|hindi|english|tamil|telugu|dubbed|sub|complete|pack)\b.*/i, '')
     .replace(/[._]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  return title.length >= 2 ? title : null;
+
+  return title.length >= 2 ? { title, isSeries } : null;
 }
 
 function extractSaveYear(raw) {
@@ -1496,11 +1505,12 @@ function extractSaveQuality(raw) {
 }
 
 /**
- * Search TMDB for a title. Tries the given type first, then the other.
+ * Search TMDB for a title. Tries preferredType first, then the other.
  */
-async function tmdbSaveSearch(title, type) {
+async function tmdbSaveSearch(title, preferredType) {
   if (!TMDB_KEY || !title) return null;
-  for (const t of [type, type === 'movie' ? 'tv' : 'movie']) {
+  const order = preferredType === 'tv' ? ['tv', 'movie'] : ['movie', 'tv'];
+  for (const t of order) {
     try {
       const url = new URL(`${TMDB_BASE}/search/${t}`);
       url.searchParams.set('api_key', TMDB_KEY);
@@ -1532,12 +1542,14 @@ async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, 
 
   // ── 2. Auto-detect TMDB ───────────────────────────────────────────────────
   const rawTitle = bypass.fileName ?? bypass.title;
-  const searchTitle = extractSaveTitle(rawTitle);
+  const extracted = extractSaveTitle(rawTitle);
   let tmdbHit = null;
   let resolvedType = mediaType;
 
-  if (searchTitle) {
-    const found = await tmdbSaveSearch(searchTitle, mediaType);
+  if (extracted) {
+    // If filename contains S01/Season markers, search tv first regardless of hint
+    const preferredType = extracted.isSeries ? 'tv' : mediaType;
+    const found = await tmdbSaveSearch(extracted.title, preferredType);
     if (found) {
       tmdbHit = found.hit;
       resolvedType = found.type;
@@ -1546,7 +1558,7 @@ async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, 
 
   const title =
     tmdbHit?.title ?? tmdbHit?.name ?? tmdbHit?.original_title ?? tmdbHit?.original_name ??
-    searchTitle ?? 'Unknown Title';
+    extracted?.title ?? 'Unknown Title';
   const releaseYear = tmdbHit
     ? Number((tmdbHit.release_date ?? tmdbHit.first_air_date ?? '').slice(0, 4)) || undefined
     : extractSaveYear(rawTitle);
