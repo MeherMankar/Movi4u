@@ -492,7 +492,7 @@ function IframePlayer({
               <button onClick={onToggleWatchlist} aria-pressed={isWatchlisted}>
                 {isWatchlisted ? "In watchlist" : "Add to watchlist"}
               </button>
-              <button onClick={onOpenLibrary}>My library</button>
+              <button onClick={onOpenLibrary}>My library</button><button onClick={() => window.location.assign(import.meta.env.BASE_URL)}>Catalog</button>
             </div>
           </div>
         </div>
@@ -986,7 +986,7 @@ function CinePlayer(props: PlayerProps) {
         <button className="cine-top-btn cine-library-action" onClick={onToggleWatchlist} aria-pressed={isWatchlisted}>
           {isWatchlisted ? "Saved" : "Save"}
         </button>
-        <button className="cine-top-btn cine-library-action" onClick={onOpenLibrary}>Library</button>
+        <button className="cine-top-btn cine-library-action" onClick={onOpenLibrary}>Library</button><button className="cine-top-btn cine-library-action" onClick={() => window.location.assign(import.meta.env.BASE_URL)}>Catalog</button>
         {registeredSources.length > 1 && (
           <select
             aria-label="Select video source"

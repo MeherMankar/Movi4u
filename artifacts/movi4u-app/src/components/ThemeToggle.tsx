@@ -5,7 +5,8 @@ type Theme = "dark" | "light";
 
 const themeStorageKey = "movi4u-theme";
 
-function readTheme(): Theme {
+export function readTheme(): Theme {
+  if (typeof window === "undefined") return "dark";
   const savedTheme = window.localStorage.getItem(themeStorageKey);
   const theme = savedTheme === "light" ? "light" : "dark";
   document.documentElement.dataset.theme = theme;
@@ -25,15 +26,15 @@ export default function ThemeToggle() {
 
   return (
     <button
-      className="theme-toggle"
+      className="m4u-header-pill"
       type="button"
       onClick={toggleTheme}
       aria-label={`Switch to ${nextTheme} theme`}
       aria-pressed={theme === "light"}
       title={`Switch to ${nextTheme} theme`}
     >
-      <Icon size={16} aria-hidden="true" />
-      <span>{nextTheme === "light" ? "Light" : "Dark"}</span>
+      <Icon size={15} aria-hidden="true" />
+      <span className="m4u-hide-mobile">{nextTheme === "light" ? "Light" : "Dark"}</span>
     </button>
   );
 }

@@ -1,5 +1,8 @@
 import { useEffect, useState } from "react";
 import { useParams } from "wouter";
+import { ArrowLeft, Bookmark, Check, Clock, Globe, Play, Star } from "lucide-react";
+import Navbar from "./Navbar";
+import { PosterArt } from "./PosterArt";
 
 interface MovieDetailData {
   id: number;
@@ -14,10 +17,6 @@ interface MovieDetailData {
   language: string;
   overview: string;
   productionCountries: string[];
-}
-
-function imageUrl(path: string | null, size: "w342" | "w780") {
-  return path ? `https://image.tmdb.org/t/p/${size}${path}` : "";
 }
 
 function csrfToken() {
@@ -43,16 +42,19 @@ export default function MovieDetail() {
       fetch(`/api/media/by-tmdb/${encodeURIComponent(params.id)}/movie`, { signal: controller.signal }).then((response) =>
         response.ok ? response.json() : { sources: [] },
       ),
-    ]).then(([detail, media]) => {
-      setMovie(detail);
-      setSourceCount(Array.isArray(media.sources) ? media.sources.length : 0);
-      setError("");
-    }).catch((cause) => {
-      if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "Movie details unavailable.");
-    }).finally(() => setLoading(false));
+    ])
+      .then(([detail, media]) => {
+        setMovie(detail);
+        setSourceCount(Array.isArray(media.sources) ? media.sources.length : 0);
+        setError("");
+      })
+      .catch((cause) => {
+        if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "Movie details unavailable.");
+      })
+      .finally(() => setLoading(false));
 
     fetch(`/api/watchlist/${encodeURIComponent(params.id)}`, { credentials: "include" })
-      .then((response) => response.ok ? response.json() : { item: null })
+      .then((response) => (response.ok ? response.json() : { item: null }))
       .then((data) => setWatchlisted(Boolean(data.item)))
       .catch(() => setWatchlisted(false));
     return () => controller.abort();
@@ -85,33 +87,144 @@ export default function MovieDetail() {
     window.location.assign(`${import.meta.env.BASE_URL}?${query.toString()}`);
   }
 
-  if (loading) return <main className="detail-shell"><div className="detail-loading" role="status">Loading movie…</div></main>;
-  if (error || !movie) return <main className="detail-shell"><div className="detail-error" role="alert">{error || "Movie unavailable."}</div></main>;
-
   return (
-    <main className="detail-shell">
-      <section className="detail-content">
-        <div className="detail-copy">
-          <p className="detail-eyebrow">Movie</p>
-          <h1>{movie.title}</h1>
-          {movie.originalTitle !== movie.title && <p className="detail-original">{movie.originalTitle}</p>}
-          <p className="detail-meta">
-            {movie.releaseDate?.slice(0, 4)}{movie.runtime ? ` · ${movie.runtime} min` : ""}{movie.rating ? ` · TMDB ${movie.rating.toFixed(1)}` : ""}
-          </p>
-          {movie.genres.length > 0 && <p className="detail-genres">{movie.genres.join(" · ")}</p>}
-          {movie.overview && <p className="detail-overview">{movie.overview}</p>}
-          <div className="detail-actions">
-            <button type="button" onClick={play} disabled={sourceCount === 0}>
-              {sourceCount === 0 ? "No authorized source" : "Play"}
-            </button>
-            <button type="button" onClick={() => void toggleWatchlist()}>
-              {watchlisted ? "Remove from My List" : "Add to My List"}
-            </button>
-            <a href={import.meta.env.BASE_URL}>Back</a>
+    <div className="m4u-page-shell">
+      <Navbar activePage="detail" />
+
+      {loading ? (
+        <main className="detail-shell">
+          <div className="detail-loading" role="status">
+            <div className="cine-spinner" />
+            <span>Loading movie…</span>
           </div>
-          {sourceCount !== null && <p className="detail-source-count">{sourceCount} authorized {sourceCount === 1 ? "source" : "sources"}</p>}
-        </div>
-      </section>
-    </main>
+        </main>
+      ) : error || !movie ? (
+        <main className="detail-shell">
+          <div className="detail-error" role="alert">
+            <p>{error || "Movie unavailable."}</p>
+            <a className="m4u-btn-secondary" href={import.meta.env.BASE_URL}>
+              <ArrowLeft size={15} aria-hidden="true" />
+              <span>Back to Discover</span>
+            </a>
+          </div>
+        </main>
+      ) : (
+        <main className="detail-shell">
+          <div
+            className={`detail-backdrop${movie.backdropPath ? "" : " is-ambient"}`}
+            style={
+              movie.backdropPath
+                ? { backgroundImage: `url(https://image.tmdb.org/t/p/w1280${movie.backdropPath})` }
+                : undefined
+            }
+            aria-hidden="true"
+          />
+
+          <div className="detail-container">
+            <a className="detail-breadcrumb" href={import.meta.env.BASE_URL}>
+              <ArrowLeft size={15} aria-hidden="true" />
+              <span>Back to catalog</span>
+            </a>
+
+            <section className="detail-hero">
+              <div className="detail-poster-frame">
+                <PosterArt
+                  title={movie.title}
+                  mediaType="movie"
+                  releaseYear={movie.releaseDate?.slice(0, 4)}
+                  tmdbId={movie.id}
+                  posterPath={movie.posterPath}
+                  fetchRemote={false}
+                />
+              </div>
+
+              <div className="detail-copy">
+                <div className="detail-badges">
+                  <span className="m4u-badge is-accent">Movie</span>
+                  {movie.releaseDate ? (
+                    <span className="m4u-badge">{movie.releaseDate.slice(0, 4)}</span>
+                  ) : null}
+                  {movie.runtime ? (
+                    <span className="m4u-badge">
+                      <Clock size={11} aria-hidden="true" />
+                      {movie.runtime} min
+                    </span>
+                  ) : null}
+                  {movie.rating ? (
+                    <span className="m4u-badge is-rating">
+                      <Star size={11} fill="currentColor" aria-hidden="true" />
+                      TMDB {movie.rating.toFixed(1)}
+                    </span>
+                  ) : null}
+                  {movie.language ? (
+                    <span className="m4u-badge">
+                      <Globe size={11} aria-hidden="true" />
+                      {movie.language.toUpperCase()}
+                    </span>
+                  ) : null}
+                </div>
+
+                <h1>{movie.title}</h1>
+                {movie.originalTitle !== movie.title && (
+                  <p className="detail-original">{movie.originalTitle}</p>
+                )}
+
+                {movie.genres.length > 0 && (
+                  <div className="detail-genre-chips">
+                    {movie.genres.map((genre) => (
+                      <span className="detail-genre-chip" key={genre}>
+                        {genre}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {movie.overview && <p className="detail-overview">{movie.overview}</p>}
+
+                <div className="detail-actions">
+                  <button
+                    type="button"
+                    className="m4u-btn-primary"
+                    onClick={play}
+                    disabled={sourceCount === 0}
+                  >
+                    <Play size={16} fill="currentColor" aria-hidden="true" />
+                    <span>{sourceCount === 0 ? "No authorized source" : "Play"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`m4u-btn-secondary${watchlisted ? " is-saved" : ""}`}
+                    onClick={() => void toggleWatchlist()}
+                  >
+                    {watchlisted ? (
+                      <Check size={16} aria-hidden="true" />
+                    ) : (
+                      <Bookmark size={16} aria-hidden="true" />
+                    )}
+                    <span>{watchlisted ? "Remove from My List" : "Add to My List"}</span>
+                  </button>
+                  <a className="m4u-btn-ghost" href={import.meta.env.BASE_URL}>
+                    Back
+                  </a>
+                </div>
+
+                <div className="detail-footer-meta">
+                  {sourceCount !== null && (
+                    <span className="detail-source-count">
+                      {sourceCount} authorized {sourceCount === 1 ? "source" : "sources"}
+                    </span>
+                  )}
+                  {movie.productionCountries.length > 0 && (
+                    <span className="detail-countries">
+                      {movie.productionCountries.join(" · ")}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </section>
+          </div>
+        </main>
+      )}
+    </div>
   );
 }

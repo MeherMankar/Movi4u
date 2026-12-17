@@ -1,5 +1,5 @@
-import { useEffect, useState, type FormEvent } from "react";
-import { UserRound } from "lucide-react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { LogIn, LogOut, ShieldCheck, UserRound, X } from "lucide-react";
 
 type AuthUser = { id: string; email: string; role: "owner" | "user" } | null;
 
@@ -28,10 +28,12 @@ export default function AuthBar() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
   const [channels, setChannels] = useState<Array<Record<string, unknown>>>([]);
   const [jobs, setJobs] = useState<Array<Record<string, unknown>>>([]);
   const [channelId, setChannelId] = useState("");
+  const containerRef = useRef<HTMLDivElement>(null);
 
   async function refreshIndexing() {
     const [channelResponse, jobResponse] = await Promise.all([
@@ -44,10 +46,11 @@ export default function AuthBar() {
 
   async function addChannel(event: FormEvent) {
     event.preventDefault();
+    if (!channelId.trim()) return;
     const response = await authRequest("/channels", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ telegramChatId: channelId, title: `Telegram ${channelId}` }),
+      body: JSON.stringify({ telegramChatId: channelId.trim(), title: `Telegram ${channelId.trim()}` }),
     });
     if (response.ok) {
       setChannelId("");
@@ -85,96 +88,226 @@ export default function AuthBar() {
     if (panelOpen && user?.role === "owner") void refreshIndexing();
   }, [panelOpen, user]);
 
+  useEffect(() => {
+    if (!open && !panelOpen) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
+        setOpen(false);
+        setPanelOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setOpen(false);
+        setPanelOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [open, panelOpen]);
+
   async function login(event: FormEvent) {
     event.preventDefault();
     setError("");
-    const response = await authRequest("/auth/login", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email, password }),
-    });
-    if (!response.ok) {
-      const data = await response.json().catch(() => ({}));
-      setError(data.error || "Login failed.");
-      return;
+    setSubmitting(true);
+    try {
+      const response = await authRequest("/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password }),
+      });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        setError(data.error || "Login failed.");
+        return;
+      }
+      const data = await response.json();
+      setUser(data.user);
+      setPassword("");
+      setOpen(false);
+    } finally {
+      setSubmitting(false);
     }
-    const data = await response.json();
-    setUser(data.user);
-    setPassword("");
-    setOpen(false);
   }
 
   async function logout() {
     await authRequest("/auth/logout", { method: "POST" });
     setUser(null);
+    setPanelOpen(false);
   }
 
   return (
-    <div className="auth-bar">
+    <div className="auth-bar" ref={containerRef}>
       {user ? (
         <div className="auth-actions">
           {user.role === "owner" && (
-            <button type="button" className="auth-button" title="Owner panel" aria-label="Open owner panel" onClick={() => setPanelOpen((value) => !value)}>
-              <UserRound size={16} /><span>Owner</span>
+            <button
+              type="button"
+              className={`m4u-header-pill${panelOpen ? " is-active" : ""}`}
+              title="Owner console"
+              aria-label="Open owner panel"
+              aria-expanded={panelOpen}
+              onClick={() => setPanelOpen((value) => !value)}
+            >
+              <ShieldCheck size={15} aria-hidden="true" />
+              <span className="m4u-hide-mobile">Owner</span>
             </button>
           )}
-          <button type="button" className="auth-button" title="Log out" aria-label="Log out" onClick={logout}>
-            <UserRound size={16} /><span>Logout</span>
+          <button
+            type="button"
+            className="m4u-header-pill"
+            title={`Signed in as ${user.email} · Log out`}
+            aria-label="Log out"
+            onClick={logout}
+          >
+            <LogOut size={15} aria-hidden="true" />
+            <span className="m4u-hide-mobile">Sign out</span>
           </button>
         </div>
       ) : (
-        <button type="button" className="auth-button" title="Login" aria-label="Login" onClick={() => setOpen((value) => !value)}>
-          <UserRound size={16} /><span>Login</span>
+        <button
+          type="button"
+          className={`m4u-header-pill${open ? " is-active" : ""}`}
+          title="Sign in"
+          aria-label="Login"
+          aria-expanded={open}
+          onClick={() => setOpen((value) => !value)}
+        >
+          <UserRound size={15} aria-hidden="true" />
+          <span className="m4u-hide-mobile">Sign in</span>
         </button>
       )}
+
       {open && !user && (
-        <form onSubmit={login} style={{ marginTop: 8, width: 260, display: "grid", gap: 8, padding: 12, borderRadius: 10, background: "rgba(0,0,0,.92)" }}>
-          <input aria-label="Email" type="email" required value={email} onChange={(event) => setEmail(event.target.value)} placeholder="Email" style={{ padding: 8 }} />
-          <input aria-label="Password" type="password" required minLength={8} value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Password" style={{ padding: 8 }} />
-          {error && <div style={{ color: "#ff8a8a", fontSize: 12 }}>{error}</div>}
-          <button type="submit" style={{ padding: "8px", borderRadius: 6, border: 0 }}>Sign in</button>
+        <form className="auth-popover" onSubmit={login} aria-label="Account sign in">
+          <div className="auth-popover-header">
+            <div className="auth-popover-title">
+              <LogIn size={15} aria-hidden="true" />
+              <span>Sign in to Movi4u</span>
+            </div>
+            <button
+              type="button"
+              className="auth-popover-close"
+              onClick={() => setOpen(false)}
+              aria-label="Close sign in"
+            >
+              <X size={14} />
+            </button>
+          </div>
+          <label className="auth-field">
+            <span>Email</span>
+            <input
+              aria-label="Email"
+              type="email"
+              required
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              placeholder="you@example.com"
+            />
+          </label>
+          <label className="auth-field">
+            <span>Password</span>
+            <input
+              aria-label="Password"
+              type="password"
+              required
+              minLength={8}
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              placeholder="••••••••"
+            />
+          </label>
+          {error && <div className="auth-error" role="alert">{error}</div>}
+          <button type="submit" className="auth-submit-btn" disabled={submitting}>
+            {submitting ? "Signing in…" : "Sign in"}
+          </button>
         </form>
       )}
+
       {panelOpen && user?.role === "owner" && (
-        <div style={{ marginTop: 8, width: 320, maxHeight: "70vh", overflow: "auto", display: "grid", gap: 10, padding: 12, borderRadius: 10, background: "rgba(0,0,0,.92)" }}>
-          <strong>Telegram Indexing</strong>
-          <form onSubmit={addChannel} style={{ display: "flex", gap: 6 }}>
-            <input aria-label="Telegram channel ID" value={channelId} onChange={(event) => setChannelId(event.target.value)} placeholder="-1001234567890" style={{ minWidth: 0, flex: 1, padding: 8 }} />
-            <button type="submit" style={{ padding: "8px", borderRadius: 6, border: 0 }}>Add</button>
+        <div className="owner-panel" role="dialog" aria-label="Telegram Indexing">
+          <div className="auth-popover-header">
+            <div className="auth-popover-title">
+              <ShieldCheck size={15} aria-hidden="true" />
+              <span>Telegram Indexing</span>
+            </div>
+            <button
+              type="button"
+              className="auth-popover-close"
+              onClick={() => setPanelOpen(false)}
+              aria-label="Close owner panel"
+            >
+              <X size={14} />
+            </button>
+          </div>
+          <form onSubmit={addChannel} className="owner-channel-form">
+            <input
+              aria-label="Telegram channel ID"
+              value={channelId}
+              onChange={(event) => setChannelId(event.target.value)}
+              placeholder="-1001234567890"
+            />
+            <button type="submit" className="owner-add-btn">Add</button>
           </form>
           <div>
-            <div style={{ fontSize: 12, opacity: 0.75, marginBottom: 6 }}>Channels</div>
-            {channels.map((channel) => {
-              const id = String(channel.id);
-              const enabled = channel.enabled !== false;
-              return (
-                <div key={id} style={{ display: "grid", gridTemplateColumns: "1fr auto", gap: 6, borderTop: "1px solid rgba(255,255,255,.12)", paddingTop: 8, marginTop: 8 }}>
-                  <span>{String(channel.title || channel.telegramChannelId || id)}</span>
-                  <div style={{ display: "flex", gap: 4 }}>
-                    <button type="button" onClick={() => channelAction(id, enabled ? "disable" : "enable")} style={{ fontSize: 11 }}>{enabled ? "Disable" : "Enable"}</button>
-                    <button type="button" onClick={() => channelAction(id, "remove")} style={{ fontSize: 11 }}>Remove</button>
+            <div className="owner-panel-label">Channels ({channels.length})</div>
+            {channels.length === 0 ? (
+              <p className="owner-empty-note">No channels registered yet.</p>
+            ) : (
+              channels.map((channel) => {
+                const id = String(channel.id);
+                const enabled = channel.enabled !== false;
+                return (
+                  <div key={id} className="owner-panel-row">
+                    <span className="owner-row-title">
+                      {String(channel.title || channel.telegramChannelId || id)}
+                    </span>
+                    <div className="owner-panel-row-actions">
+                      <button type="button" onClick={() => channelAction(id, enabled ? "disable" : "enable")}>
+                        {enabled ? "Disable" : "Enable"}
+                      </button>
+                      <button type="button" className="is-danger" onClick={() => channelAction(id, "remove")}>
+                        Remove
+                      </button>
+                    </div>
                   </div>
-                </div>
-              );
-            })}
+                );
+              })
+            )}
           </div>
           <div>
-            <div style={{ fontSize: 12, opacity: 0.75, marginBottom: 6 }}>Jobs</div>
-            {jobs.map((job) => {
-              const id = String(job.id);
-              const status = String(job.status || "queued");
-              return (
-                <div key={id} style={{ borderTop: "1px solid rgba(255,255,255,.12)", paddingTop: 8, marginTop: 8 }}>
-                  <div>{status} · {String(job.discoveredMediaCount || 0)} media · {String(job.totalProcessedMessages || 0)} processed</div>
-                  {status !== "completed" && status !== "failed" && (
-                    <div style={{ display: "flex", gap: 4, marginTop: 6 }}>
-                      <button type="button" onClick={() => jobAction(id, status === "paused" ? "resume" : "pause")} style={{ fontSize: 11 }}>{status === "paused" ? "Resume" : "Pause"}</button>
-                      <button type="button" onClick={() => jobAction(id, "cancel")} style={{ fontSize: 11 }}>Cancel</button>
+            <div className="owner-panel-label">Indexing Jobs ({jobs.length})</div>
+            {jobs.length === 0 ? (
+              <p className="owner-empty-note">No active or recent jobs.</p>
+            ) : (
+              jobs.map((job) => {
+                const id = String(job.id);
+                const status = String(job.status || "queued");
+                return (
+                  <div key={id} className="owner-job-row">
+                    <div className="owner-job-meta">
+                      <span className={`owner-status-dot is-${status}`} />
+                      <strong>{status}</strong>
+                      <span>· {String(job.discoveredMediaCount || 0)} media · {String(job.totalProcessedMessages || 0)} msgs</span>
                     </div>
-                  )}
-                </div>
-              );
-            })}
+                    {status !== "completed" && status !== "failed" && (
+                      <div className="owner-panel-row-actions">
+                        <button type="button" onClick={() => jobAction(id, status === "paused" ? "resume" : "pause")}>
+                          {status === "paused" ? "Resume" : "Pause"}
+                        </button>
+                        <button type="button" className="is-danger" onClick={() => jobAction(id, "cancel")}>
+                          Cancel
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
           </div>
         </div>
       )}

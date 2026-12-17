@@ -1,6 +1,19 @@
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
+import { FolderOpen, X } from "lucide-react";
 
 const VIDEO_FILE_TYPES = ".3g2,.3gp,.asf,.avi,.f4v,.flv,.m2ts,.m4v,.mkv,.mov,.mp4,.mpeg,.mpg,.mts,.ogv,.ts,.vob,.webm,.wmv,video/*";
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "";
+  const units = ["B", "KB", "MB", "GB"];
+  let value = bytes;
+  let idx = 0;
+  while (value >= 1024 && idx < units.length - 1) {
+    value /= 1024;
+    idx += 1;
+  }
+  return `${value.toFixed(idx >= 2 ? 1 : 0)} ${units[idx]}`;
+}
 
 export default function LocalVideoPlayer() {
   const [file, setFile] = useState<File | null>(null);
@@ -47,11 +60,13 @@ export default function LocalVideoPlayer() {
         onChange={selectFile}
       />
       <button
-        className="discover-local-file"
+        className="m4u-header-pill"
         type="button"
+        title="Play a local video file from your device"
         onClick={() => inputRef.current?.click()}
       >
-        Local file
+        <FolderOpen size={15} aria-hidden="true" />
+        <span className="m4u-hide-mobile">Local file</span>
       </button>
       <dialog
         ref={dialogRef}
@@ -64,8 +79,14 @@ export default function LocalVideoPlayer() {
         }}
       >
         <div className="local-player-header">
-          <h2 id="local-player-title">{file?.name || "Local video"}</h2>
-          <button type="button" onClick={closePlayer} aria-label="Close local player">Close</button>
+          <div className="local-player-title-wrap">
+            <h2 id="local-player-title">{file?.name || "Local video"}</h2>
+            {file ? <span className="local-player-meta">{formatBytes(file.size)}</span> : null}
+          </div>
+          <button type="button" className="local-player-close" onClick={closePlayer} aria-label="Close local player">
+            <X size={16} aria-hidden="true" />
+            <span>Close</span>
+          </button>
         </div>
         {file && source && (
           <video
@@ -79,7 +100,7 @@ export default function LocalVideoPlayer() {
           />
         )}
         {playbackError && <p className="local-player-error" role="alert">{playbackError}</p>}
-        <p className="local-player-note">Played locally from your device. The file is not uploaded.</p>
+        <p className="local-player-note">Played directly on your device. Nothing is uploaded.</p>
       </dialog>
     </>
   );

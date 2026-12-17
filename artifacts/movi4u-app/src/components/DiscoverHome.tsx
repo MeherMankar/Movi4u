@@ -1,6 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Clapperboard, Search, Tv } from "lucide-react";
-import AuthBar from "./AuthBar";
+import { Link } from "wouter";
+import { ChevronLeft, ChevronRight, Clapperboard, Film, Info, Play, Sparkles, Star, Tv } from "lucide-react";
+import Navbar from "./Navbar";
+import { PosterArt, useTmdbPreviewMeta } from "./PosterArt";
 
 type CatalogType = "" | "movie" | "tv";
 
@@ -19,6 +21,168 @@ interface IndexedResponse {
   page: number;
   totalPages: number;
   totalResults: number;
+}
+
+function playerUrl(item: IndexedMedia) {
+  const params = new URLSearchParams({
+    type: item.mediaType,
+    title: item.title,
+  });
+  if (item.tmdbId) params.set("id", String(item.tmdbId));
+  else params.set("mediaId", item.id);
+  if (item.releaseYear) params.set("year", String(item.releaseYear));
+  if (item.overview) params.set("overview", item.overview);
+  return `${import.meta.env.BASE_URL}?${params.toString()}`;
+}
+
+function detailHref(item: IndexedMedia): string | null {
+  if (!item.tmdbId) return null;
+  return item.mediaType === "tv" ? `/tv/${item.tmdbId}` : `/movie/${item.tmdbId}`;
+}
+
+function SpotlightBanner({ item }: { item: IndexedMedia }) {
+  const meta = useTmdbPreviewMeta(item.tmdbId, item.mediaType, Boolean(item.tmdbId));
+  const detailPath = detailHref(item);
+  const backdropSrc = meta?.backdropPath
+    ? `https://image.tmdb.org/t/p/w1280${meta.backdropPath}`
+    : "";
+
+  return (
+    <section className="m4u-spotlight" aria-label="Featured title">
+      {backdropSrc ? (
+        <div
+          className="m4u-spotlight-bg"
+          style={{ backgroundImage: `url(${backdropSrc})` }}
+          aria-hidden="true"
+        />
+      ) : (
+        <div className="m4u-spotlight-bg is-ambient" aria-hidden="true" />
+      )}
+      <div className="m4u-spotlight-scrim" aria-hidden="true" />
+
+      <div className="m4u-spotlight-inner">
+        <div className="m4u-spotlight-poster">
+          <PosterArt
+            title={item.title}
+            mediaType={item.mediaType}
+            releaseYear={item.releaseYear}
+            tmdbId={item.tmdbId}
+            posterPath={meta?.posterPath ?? null}
+            fetchRemote={false}
+          />
+        </div>
+
+        <div className="m4u-spotlight-copy">
+          <div className="m4u-spotlight-badges">
+            <span className="m4u-badge is-accent">
+              <Sparkles size={12} aria-hidden="true" />
+              Featured
+            </span>
+            <span className="m4u-badge">
+              {item.mediaType === "tv" ? "Series" : "Movie"}
+            </span>
+            {item.releaseYear ? <span className="m4u-badge">{item.releaseYear}</span> : null}
+            {meta?.rating ? (
+              <span className="m4u-badge is-rating">
+                <Star size={11} fill="currentColor" aria-hidden="true" />
+                {meta.rating.toFixed(1)}
+              </span>
+            ) : null}
+            <span className="m4u-badge">
+              {item.sourceCount} {item.sourceCount === 1 ? "source" : "sources"}
+            </span>
+          </div>
+
+          <h2 className="m4u-spotlight-title">{item.title}</h2>
+          {item.overview ? (
+            <p className="m4u-spotlight-overview">{item.overview}</p>
+          ) : (
+            <p className="m4u-spotlight-overview">
+              Ready to stream from your indexed Movi4u catalog.
+            </p>
+          )}
+
+          <div className="m4u-spotlight-actions">
+            <a className="m4u-btn-primary" href={playerUrl(item)}>
+              <Play size={16} fill="currentColor" aria-hidden="true" />
+              <span>Watch now</span>
+            </a>
+            {detailPath && (
+              <Link className="m4u-btn-secondary" href={detailPath}>
+                <Info size={16} aria-hidden="true" />
+                <span>Details</span>
+              </Link>
+            )}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function CatalogCard({ item }: { item: IndexedMedia }) {
+  const detailPath = detailHref(item);
+  const watchUrl = playerUrl(item);
+
+  return (
+    <article className="m4u-card">
+      <div className="m4u-card-media">
+        {detailPath ? (
+          <Link className="m4u-card-poster-link" href={detailPath} aria-label={`Open ${item.title} details`}>
+            <PosterArt
+              title={item.title}
+              mediaType={item.mediaType}
+              releaseYear={item.releaseYear}
+              tmdbId={item.tmdbId}
+            />
+          </Link>
+        ) : (
+          <a className="m4u-card-poster-link" href={watchUrl} aria-label={`Watch ${item.title}`}>
+            <PosterArt
+              title={item.title}
+              mediaType={item.mediaType}
+              releaseYear={item.releaseYear}
+              tmdbId={item.tmdbId}
+            />
+          </a>
+        )}
+
+        <div className="m4u-card-overlay" aria-hidden="true">
+          <a className="m4u-card-play-fab" href={watchUrl} tabIndex={-1} aria-label={`Play ${item.title}`}>
+            <Play size={18} fill="currentColor" />
+          </a>
+        </div>
+
+        <span className="m4u-card-source-pill">
+          {item.sourceCount} {item.sourceCount === 1 ? "source" : "sources"}
+        </span>
+      </div>
+
+      <div className="m4u-card-body">
+        <h3>
+          {detailPath ? (
+            <Link className="m4u-card-title" href={detailPath}>
+              {item.title}
+            </Link>
+          ) : (
+            <a className="m4u-card-title" href={watchUrl}>
+              {item.title}
+            </a>
+          )}
+        </h3>
+        <div className="m4u-card-meta">
+          <span>{item.mediaType === "tv" ? "Series" : "Movie"}</span>
+          {item.releaseYear ? (
+            <>
+              <span aria-hidden="true">·</span>
+              <span>{item.releaseYear}</span>
+            </>
+          ) : null}
+        </div>
+        {item.overview ? <p className="m4u-card-overview">{item.overview}</p> : null}
+      </div>
+    </article>
+  );
 }
 
 export default function DiscoverHome() {
@@ -63,91 +227,174 @@ export default function DiscoverHome() {
     setQuery(term.trim());
   }
 
-  function playerUrl(item: IndexedMedia) {
-    const params = new URLSearchParams({
-      type: item.mediaType,
-      title: item.title,
-    });
-    if (item.tmdbId) params.set("id", String(item.tmdbId));
-    else params.set("mediaId", item.id);
-    if (item.releaseYear) params.set("year", String(item.releaseYear));
-    if (item.overview) params.set("overview", item.overview);
-    return `${import.meta.env.BASE_URL}?${params.toString()}`;
+  function clearSearch() {
+    setTerm("");
+    setQuery("");
+    setPage(1);
   }
 
+  const featuredItem =
+    !loading && !error && !query && page === 1 && catalog && catalog.results.length > 0
+      ? catalog.results[0]
+      : null;
+
   return (
-    <main className="discover-shell">
-      <header className="discover-header">
-        <a className="discover-brand" href={import.meta.env.BASE_URL} aria-label="Movi4u home">MOVI4U</a>
-        <form className="discover-search" role="search" onSubmit={submitSearch}>
-          <label className="visually-hidden" htmlFor="catalog-search">Search movies and series</label>
-          <Search className="discover-search-icon" size={18} aria-hidden="true" />
-          <input id="catalog-search" type="search" value={term} onChange={(event) => setTerm(event.target.value)} placeholder="Search movies and series" />
-          {term && <button type="button" className="discover-search-clear" onClick={() => { setTerm(""); setQuery(""); setPage(1); }}>Clear</button>}
-          <button type="submit" className="discover-search-submit">Search</button>
-        </form>
-      </header>
+    <div className="m4u-page-shell">
+      <Navbar
+        activePage="discover"
+        searchTerm={term}
+        onSearchTermChange={setTerm}
+        onSearchSubmit={submitSearch}
+        onSearchClear={clearSearch}
+      />
 
-      <div className="discover-layout">
-        <aside className="discover-sidebar" aria-label="Browse movies and series">
-          <button className={`discover-side-link${type === "" ? " is-active" : ""}`} type="button" onClick={() => { setType(""); setPage(1); }} aria-pressed={type === ""}>
-            <Clapperboard size={19} aria-hidden="true" /><span className="discover-side-text">All</span>
-          </button>
-          <button className={`discover-side-link${type === "movie" ? " is-active" : ""}`} type="button" onClick={() => { setType("movie"); setPage(1); }} aria-pressed={type === "movie"}>
-            <Clapperboard size={19} aria-hidden="true" /><span className="discover-side-text">Movies</span>
-          </button>
-          <button className={`discover-side-link${type === "tv" ? " is-active" : ""}`} type="button" onClick={() => { setType("tv"); setPage(1); }} aria-pressed={type === "tv"}>
-            <Tv size={19} aria-hidden="true" /><span className="discover-side-text">Series</span>
-          </button>
-          <div className="discover-account-control"><AuthBar /></div>
-        </aside>
-
-        <section className="discover-content" aria-labelledby="discover-title">
-          <div className="discover-intro">
-            <p className="discover-eyebrow">Movi4u</p>
+      <main className="m4u-main">
+        {featuredItem ? (
+          <SpotlightBanner item={featuredItem} />
+        ) : (
+          <section className="m4u-hero-intro" aria-labelledby="discover-title">
+            <p className="m4u-eyebrow">Movi4u Screening Room</p>
             <h1 id="discover-title">Movies and series</h1>
-            <p>Browse available titles</p>
+            <p className="m4u-subtitle">
+              Stream directly from your indexed collection or open a local file on your device.
+            </p>
+          </section>
+        )}
+
+        <section className="m4u-toolbar" aria-label="Catalog filters">
+          <div className="m4u-pill-tabs" role="group" aria-label="Media type">
+            <button
+              type="button"
+              className={`m4u-pill-tab${type === "" ? " is-active" : ""}`}
+              onClick={() => { setType(""); setPage(1); }}
+              aria-pressed={type === ""}
+            >
+              <Clapperboard size={14} aria-hidden="true" />
+              <span>All titles</span>
+            </button>
+            <button
+              type="button"
+              className={`m4u-pill-tab${type === "movie" ? " is-active" : ""}`}
+              onClick={() => { setType("movie"); setPage(1); }}
+              aria-pressed={type === "movie"}
+            >
+              <Film size={14} aria-hidden="true" />
+              <span>Movies</span>
+            </button>
+            <button
+              type="button"
+              className={`m4u-pill-tab${type === "tv" ? " is-active" : ""}`}
+              onClick={() => { setType("tv"); setPage(1); }}
+              aria-pressed={type === "tv"}
+            >
+              <Tv size={14} aria-hidden="true" />
+              <span>Series</span>
+            </button>
           </div>
 
-          {error && <div className="discover-message is-error" role="alert"><strong>Indexed catalog unavailable</strong><p>{error}</p></div>}
-          {loading && <div className="discover-grid" aria-busy="true">{Array.from({ length: 8 }, (_, index) => <div className="discover-card-skeleton" key={index} />)}</div>}
-
-          {!loading && !error && catalog?.totalResults === 0 && (
-            <div className="discover-message"><strong>Nothing available yet</strong><p>Check back soon for new titles.</p></div>
-          )}
-
-          {!loading && !error && catalog && catalog.results.length > 0 && (
-            <>
-              <div className="discover-results-heading">
-                <h2>{query ? `Results for "${query}"` : "Available media"}</h2>
-                <span>{catalog.totalResults} {catalog.totalResults === 1 ? "title" : "titles"}</span>
-              </div>
-              <div className="discover-grid" aria-label="Indexed media catalog">
-                {catalog.results.map((item) => (
-                  <article className="discover-card" key={item.id}>
-                    <a className="discover-poster-link" href={playerUrl(item)} aria-label={`Watch ${item.title}`}>
-                      <div className="discover-poster discover-poster-empty" role="img" aria-label={item.title}>
-                        <span className="indexed-placeholder-label">{item.title}</span>
-                      </div>
-                    </a>
-                    <div className="discover-card-copy">
-                      <h3><a className="discover-title-link" href={playerUrl(item)}>{item.title}</a></h3>
-                      <p className="discover-card-meta">{item.mediaType === "tv" ? "Series" : "Movie"}{item.releaseYear ? ` · ${item.releaseYear}` : ""}</p>
-                      <p className="discover-card-genres">{item.sourceCount} {item.sourceCount === 1 ? "source" : "sources"}</p>
-                      {item.overview && <p className="discover-card-overview">{item.overview}</p>}
-                    </div>
-                  </article>
-                ))}
-              </div>
-              <div className="discover-pagination">
-                <button type="button" disabled={page <= 1} onClick={() => setPage((value) => Math.max(1, value - 1))}>Previous</button>
-                <span>Page {catalog.page} of {catalog.totalPages}</span>
-                <button type="button" disabled={page >= catalog.totalPages} onClick={() => setPage((value) => value + 1)}>Next</button>
-              </div>
-            </>
-          )}
+          <div className="m4u-toolbar-meta">
+            {query ? (
+              <button type="button" className="m4u-active-filter-chip" onClick={clearSearch}>
+                <span>Search: “{query}”</span>
+                <span aria-hidden="true">×</span>
+              </button>
+            ) : null}
+            {!loading && !error && catalog ? (
+              <span className="m4u-count-label">
+                {catalog.totalResults} {catalog.totalResults === 1 ? "title" : "titles"}
+              </span>
+            ) : null}
+          </div>
         </section>
-      </div>
-    </main>
+
+        {error && (
+          <div className="m4u-status-card is-error" role="alert">
+            <strong>Indexed catalog unavailable</strong>
+            <p>{error}</p>
+          </div>
+        )}
+
+        {loading && (
+          <div className="m4u-grid" aria-busy="true" aria-label="Loading catalog">
+            {Array.from({ length: 10 }, (_, index) => (
+              <div className="m4u-card-skeleton" key={index}>
+                <div className="m4u-skeleton-poster" />
+                <div className="m4u-skeleton-line" />
+                <div className="m4u-skeleton-line is-short" />
+              </div>
+            ))}
+          </div>
+        )}
+
+        {!loading && !error && catalog?.totalResults === 0 && (
+          <div className="m4u-status-card">
+            <strong>{query ? `No results for "${query}"` : "Nothing available yet"}</strong>
+            <p>
+              {query
+                ? "Try clearing your search or switching between Movies and Series."
+                : "Check back soon as new titles are indexed into Movi4u."}
+            </p>
+            {query ? (
+              <button type="button" className="m4u-btn-secondary" onClick={clearSearch}>
+                Reset search
+              </button>
+            ) : null}
+          </div>
+        )}
+
+        {!loading && !error && catalog && catalog.results.length > 0 && (
+          <>
+            <div className="m4u-section-heading">
+              <h2>
+                {query
+                  ? `Results for "${query}"`
+                  : type === "movie"
+                  ? "Movies"
+                  : type === "tv"
+                  ? "TV Series"
+                  : "Available in catalog"}
+              </h2>
+            </div>
+
+            <div className="m4u-grid" aria-label="Indexed media catalog">
+              {catalog.results.map((item) => (
+                <CatalogCard key={item.id} item={item} />
+              ))}
+            </div>
+
+            {catalog.totalPages > 1 && (
+              <nav className="m4u-pagination" aria-label="Catalog pagination">
+                <button
+                  type="button"
+                  className="m4u-page-btn"
+                  disabled={page <= 1}
+                  onClick={() => setPage((value) => Math.max(1, value - 1))}
+                >
+                  <ChevronLeft size={15} aria-hidden="true" />
+                  <span>Previous</span>
+                </button>
+                <span className="m4u-page-indicator">
+                  Page {catalog.page} of {catalog.totalPages}
+                </span>
+                <button
+                  type="button"
+                  className="m4u-page-btn"
+                  disabled={page >= catalog.totalPages}
+                  onClick={() => setPage((value) => value + 1)}
+                >
+                  <span>Next</span>
+                  <ChevronRight size={15} aria-hidden="true" />
+                </button>
+              </nav>
+            )}
+          </>
+        )}
+      </main>
+
+      <footer className="m4u-footer">
+        <span>Movi4u · Private Cinema &amp; Local Playback</span>
+        <span>Metadata powered by TMDB</span>
+      </footer>
+    </div>
   );
 }
