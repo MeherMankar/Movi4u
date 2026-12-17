@@ -13,6 +13,55 @@ tags:
   - name: catalog
     description: TMDB-backed metadata catalog
 paths:
+  /media/{mediaId}/sources:
+    get:
+      operationId: listPublicMediaSources
+      summary: List safe metadata for media sources
+      parameters:
+        - name: mediaId
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        "200": {description: Public source metadata}
+        "404": {description: Media item not found}
+  /playback/{mediaId}/sources:
+    get:
+      operationId: listPlaybackSources
+      summary: List active sources for playback
+      parameters:
+        - name: mediaId
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        "200": {description: Active source metadata}
+  /playback/{mediaId}/stream/{sourceId}:
+    get:
+      operationId: streamDirectMedia
+      summary: Stream an authorized direct media source
+      parameters:
+        - name: mediaId
+          in: path
+          required: true
+          schema: {type: string}
+        - name: sourceId
+          in: path
+          required: true
+          schema: {type: string}
+        - name: token
+          in: query
+          required: true
+          schema: {type: string}
+        - name: Range
+          in: header
+          required: false
+          schema: {type: string}
+      responses:
+        "200": {description: Full media response}
+        "206": {description: Partial media response}
+        "416": {description: Range not satisfiable}
+        "401": {description: Playback authorization required}
   /channels:
     get:
       operationId: listTelegramChannels

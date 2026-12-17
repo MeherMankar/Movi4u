@@ -1,0 +1,190 @@
+import { Router, type IRouter, type Request, type Response as ExpressResponse } from "express";
+import { createHash } from "node:crypto";
+import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
+import { verifyPlaybackToken } from "../lib/playbackToken";
+import { getPlaybackSession, getMediaSourceById } from "@workspace/db/mongo";
+import { assertPublicDestination } from "../lib/sourceAdapters";
+import { parseByteRange } from "../lib/httpRange";
+import { createRateLimiter } from "../lib/rateLimit";
+
+const router: IRouter = Router();
+const activeStreams = new Set<string>();
+const streamLimiter = createRateLimiter({
+  windowMs: Number(process.env.STREAM_RATE_WINDOW_MS || 10 * 60 * 1000),
+  limit: Number(process.env.STREAM_RATE_LIMIT || 120),
+  name: "direct-stream",
+});
+
+async function fetchWithValidatedRedirect(rawUrl: string, init: RequestInit): Promise<globalThis.Response> {
+  let current = await assertPublicDestination(rawUrl);
+  for (let redirects = 0; redirects < 5; redirects++) {
+    const upstream = await fetch(current, { ...init, redirect: "manual", signal: AbortSignal.timeout(30000) });
+    if (upstream.status >= 300 && upstream.status < 400) {
+      const location = upstream.headers.get("location");
+      if (!location) return upstream;
+      current = await assertPublicDestination(new URL(location, current).toString());
+      continue;
+    }
+    return upstream;
+  }
+  throw new Error("Too many redirects.");
+}
+
+async function authorize(req: AuthenticatedRequest, res: ExpressResponse, mediaId: string, sourceId: string) {
+  const token = typeof req.query.token === "string" ? req.query.token : "";
+  if (!token) {
+    res.status(401).json({ error: "Playback authorization is required." });
+    return null;
+  }
+  const claims = verifyPlaybackToken(token, mediaId, undefined);
+  if (!claims || claims.userId !== req.authUser?.id) {
+    res.status(401).json({ error: "Invalid playback authorization." });
+    return null;
+  }
+  const session = await getPlaybackSession(createHash("sha256").update(token).digest("hex"));
+  if (!session || session.mediaId !== mediaId || session.userId !== req.authUser?.id) {
+    res.status(401).json({ error: "Playback authorization expired or revoked." });
+    return null;
+  }
+  const source = await getMediaSourceById(sourceId);
+  if (!source || String(source.mediaId) !== mediaId || session.sourceId !== String(source.sourceReference)) {
+    res.status(403).json({ error: "Source is not authorized for this media item." });
+    return null;
+  }
+  if (source.isActive === false || source.isAvailable === false) {
+    res.status(410).json({ error: "Source is disabled or unavailable." });
+    return null;
+  }
+  if (source.expiresAt && new Date(String(source.expiresAt)).getTime() <= Date.now()) {
+    res.status(410).json({ error: "Source has expired." });
+    return null;
+  }
+  if (source.provider !== "direct") {
+    res.status(422).json({ error: "This route only supports direct HTTP/HTTPS sources." });
+    return null;
+  }
+  return source;
+}
+
+async function handle(req: AuthenticatedRequest, res: ExpressResponse, headOnly: boolean) {
+  const mediaId = typeof req.params.mediaId === "string" ? req.params.mediaId : "";
+  const sourceId = typeof req.params.sourceId === "string" ? req.params.sourceId : "";
+  const source = await authorize(req, res, mediaId, sourceId);
+  if (!source) return;
+
+  try {
+    const rawUrl = String(source.sourceReference);
+    const head = await fetchWithValidatedRedirect(rawUrl, { method: "HEAD" });
+    if (head.status === 401 || head.status === 403) {
+      res.status(403).json({ error: "The provider requires authorization." });
+      return;
+    }
+    if (head.status === 404 || head.status === 410) {
+      res.status(410).json({ error: "The direct source is no longer available." });
+      return;
+    }
+    if (!head.ok && head.status !== 206) {
+      res.status(502).json({ error: `Direct source returned HTTP ${head.status}.` });
+      return;
+    }
+
+    const contentType = head.headers.get("content-type")?.split(";")[0].trim()
+      || String(source.mimeType || "application/octet-stream");
+    const lengthHeader = head.headers.get("content-length");
+    const size = lengthHeader ? Number(lengthHeader) : NaN;
+    const acceptsRanges = head.headers.get("accept-ranges")?.toLowerCase() === "bytes";
+    const rangeHeader = typeof req.headers.range === "string" ? req.headers.range : undefined;
+
+    if (headOnly) {
+      res.setHeader("Accept-Ranges", acceptsRanges ? "bytes" : "none");
+      res.setHeader("Content-Type", contentType);
+      if (Number.isSafeInteger(size) && size >= 0) res.setHeader("Content-Length", String(size));
+      res.status(200).end();
+      return;
+    }
+
+    if (rangeHeader && !acceptsRanges) {
+      res.setHeader("Accept-Ranges", "none");
+    }
+
+    const parsed = rangeHeader && Number.isSafeInteger(size)
+      ? parseByteRange(rangeHeader, size)
+      : null;
+    if (rangeHeader && Number.isSafeInteger(size) && parsed === null) {
+      res.setHeader("Content-Range", `bytes */${size}`);
+      res.status(416).end();
+      return;
+    }
+
+    if (activeStreams.size >= Number(process.env.MAX_CONCURRENT_STREAMS || 4)) {
+      res.status(503).json({ error: "Too many concurrent streams." });
+      return;
+    }
+
+    const upstream = await fetchWithValidatedRedirect(rawUrl, {
+      method: "GET",
+      headers: rangeHeader ? { Range: rangeHeader } : {},
+    });
+    if (upstream.status === 401 || upstream.status === 403) {
+      res.status(403).json({ error: "The provider requires authorization." });
+      return;
+    }
+    if (!upstream.ok && upstream.status !== 206) {
+      res.status(upstream.status).json({ error: "Direct source unavailable." });
+      return;
+    }
+
+    const responseType = upstream.headers.get("content-type")?.split(";")[0].trim() || contentType;
+    res.setHeader("Accept-Ranges", upstream.headers.get("accept-ranges") || (acceptsRanges ? "bytes" : "none"));
+    res.setHeader("Content-Type", responseType);
+    res.setHeader("Cache-Control", "private, no-store");
+    const upstreamLength = upstream.headers.get("content-length");
+    if (upstreamLength) res.setHeader("Content-Length", upstreamLength);
+    const upstreamRange = upstream.headers.get("content-range");
+    if (upstreamRange) res.setHeader("Content-Range", upstreamRange);
+    const etag = upstream.headers.get("etag");
+    if (etag) res.setHeader("ETag", etag);
+    const lastModified = upstream.headers.get("last-modified");
+    if (lastModified) res.setHeader("Last-Modified", lastModified);
+
+    res.status(upstream.status === 206 ? 206 : 200);
+    if (!upstream.body) {
+      res.end();
+      return;
+    }
+
+    const streamKey = `${req.ip}:${sourceId}`;
+    activeStreams.add(streamKey);
+    let cancelled = false;
+    req.on("close", () => { cancelled = true; });
+    const reader = upstream.body.getReader();
+    try {
+      while (!cancelled && !res.destroyed) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!res.write(Buffer.from(value)) && !res.destroyed) {
+          await new Promise<void>((resolve) => res.once("drain", resolve));
+        }
+      }
+    } finally {
+      await reader.cancel().catch(() => {});
+      activeStreams.delete(streamKey);
+      if (!res.writableEnded) res.end();
+    }
+  } catch (error) {
+    if (!res.headersSent) {
+      res.status(502).json({ error: error instanceof Error ? error.message : "Direct source unavailable." });
+    } else {
+      res.destroy();
+    }
+  }
+}
+
+router.get("/playback/:mediaId/stream/:sourceId", streamLimiter, requireAuth, (req: AuthenticatedRequest, res) => {
+  void handle(req, res, false);
+});
+router.head("/playback/:mediaId/stream/:sourceId", requireAuth, (req: AuthenticatedRequest, res) => {
+  void handle(req, res, true);
+});
+
+export default router;

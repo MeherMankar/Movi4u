@@ -216,3 +216,23 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
 ```
 
 Public endpoints remain catalogue-only. Administrative and playback-history operations require authentication; owner operations require the `owner` role. Arbitrary URL proxy routes and legacy local media playback return `410 Gone`.
+
+## Media source management
+
+Owner accounts can register Telegram or direct HTTP/HTTPS sources through:
+
+```text
+GET    /api/media/:mediaId/sources
+POST   /api/media/:mediaId/sources
+GET    /api/sources/:sourceId
+PATCH  /api/sources/:sourceId
+DELETE /api/sources/:sourceId
+POST   /api/sources/:sourceId/check
+GET    /api/sources/:sourceId/status
+POST   /api/playback/:mediaId/session
+GET    /api/playback/:mediaId/sources
+GET    /api/playback/:mediaId/stream/:sourceId
+HEAD   /api/playback/:mediaId/stream/:sourceId
+```
+
+Direct source URLs and Telegram references are stored in MongoDB. Public source listings expose display metadata only. Direct streams validate redirects and private-network destinations before fetching.

@@ -13,12 +13,14 @@ import sourcesRouter from "./sources";
 import telegramStreamRouter from "./telegramStream";
 import authRouter from "./auth";
 import indexingRouter from "./indexing";
+import directStreamRouter from "./directStream";
 
 const router: IRouter = Router();
 
 router.use(healthRouter);
 router.use(authRouter);
 router.use(indexingRouter);
+router.use(directStreamRouter);
 router.use(streamProxyRouter);
 router.use(resolveStreamRouter);
 router.use(videoProxyRouter);

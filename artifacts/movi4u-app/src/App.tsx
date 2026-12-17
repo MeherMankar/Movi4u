@@ -123,6 +123,49 @@ function videoProxyUrl(url: string) {
   return `${API_BASE}/video-proxy?url=${encodeURIComponent(url)}`;
 }
 
+async function resolveRegisteredSources(tmdbId: string, type: string) {
+  if (!tmdbId) return null;
+  try {
+    const lookup = await fetch(`${API_BASE}/media/by-tmdb/${encodeURIComponent(tmdbId)}/${encodeURIComponent(type === 'tv' ? 'tv' : 'movie')}`, {
+      credentials: 'include',
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!lookup.ok) return null;
+    const data = await lookup.json();
+    const mediaId = data?.media?.id as string | undefined;
+    const source = (data?.sources as Array<{ id: string }> | undefined)?.[0];
+    if (!mediaId || !source?.id) return null;
+
+    const csrf = document.cookie.split('; ').find((entry) => entry.startsWith('movi4u_csrf='))?.split('=')[1] || '';
+    const response = await fetch(`${API_BASE}/media/${encodeURIComponent(mediaId)}/playback`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
+      },
+      body: JSON.stringify({ sourceId: source.id }),
+      signal: AbortSignal.timeout(30000),
+    });
+    if (!response.ok) return null;
+    const playback = await response.json();
+    if (playback.playbackType === 'telegram') {
+      const reference = playback.metadata?.reference as string | undefined;
+      if (!reference) return null;
+      return {
+        src: `${API_BASE}/telegram/stream/${encodeURIComponent(reference)}?token=${encodeURIComponent(playback.playbackToken)}&mediaId=${encodeURIComponent(mediaId)}`,
+        mimeType: playback.mimeType || 'video/mp4',
+      };
+    }
+    if (playback.playbackType === 'direct' && playback.url) {
+      return { src: playback.url, mimeType: playback.mimeType || 'video/mp4' };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 async function fetchYTSTorrents(imdbId: string) {
   const base = `https://yts.mx/api/v2/movie_details.json?imdb_id=${imdbId}`;
   const urls = [
@@ -1336,6 +1379,15 @@ export default function App() {
         setDirectMimeType(importedVideoMimeType(sourceId));
         setDirectSrc(`${API_BASE}/imported-movies?source=${encodeURIComponent(sourceId)}`);
       }
+      setPlayerMode('vidstack');
+      setAppMode('playing');
+      return;
+    }
+
+    const registered = await resolveRegisteredSources(tmdbId, type);
+    if (registered) {
+      setDirectMimeType(registered.mimeType);
+      setDirectSrc(registered.src);
       setPlayerMode('vidstack');
       setAppMode('playing');
       return;

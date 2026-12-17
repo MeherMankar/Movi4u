@@ -42,13 +42,15 @@ function telegramLocation(document: InstanceType<typeof Api.Document>) {
 async function handleStream(req: AuthenticatedRequest, res: Response, headOnly: boolean) {
   const sourceId = typeof req.params.sourceId === "string" ? req.params.sourceId : "";
   const token = typeof req.query.token === "string" ? req.query.token : "";
-  const claims = token ? verifyPlaybackToken(token, undefined, sourceId) : null;
+  const mediaId = typeof req.query.mediaId === "string" ? req.query.mediaId : undefined;
+  const claims = token ? verifyPlaybackToken(token, mediaId, sourceId) : null;
   if (!claims || claims.userId !== req.authUser?.id) {
     res.status(401).json({ error: "Valid playback authorization is required." });
     return;
   }
   const session = await getPlaybackSession(createHash("sha256").update(token).digest("hex"));
-  if (!session || session.sourceId !== sourceId || session.userId !== req.authUser?.id) {
+  if (!session || session.sourceId !== sourceId || session.userId !== req.authUser?.id ||
+      (mediaId && session.mediaId !== mediaId)) {
     res.status(401).json({ error: "Playback authorization expired or revoked." });
     return;
   }

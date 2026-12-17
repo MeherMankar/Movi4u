@@ -9,17 +9,91 @@ import {
   getMediaSourceById,
   getMediaItemById,
   createPlaybackSession,
+  getMediaSourcesByMediaId,
+  createMediaSource,
+  updateMediaSource,
+  deleteMediaSource,
+  updateSourceHealth,
+  findMediaSourceByReference,
+  getMediaItemByTmdbId,
 } from "@workspace/db/mongo";
 import { requireAuth, requireOwner, type AuthenticatedRequest } from "../lib/auth";
 import { createPlaybackToken } from "../lib/playbackToken";
 import { createHash } from "node:crypto";
 import { createRateLimiter } from "../lib/rateLimit";
+import { z } from "zod";
+import { DirectMediaAdapter, TelegramMediaAdapter } from "../lib/sourceAdapters";
 
 const router: IRouter = Router();
 const playbackLimiter = createRateLimiter({
   windowMs: Number(process.env.PLAYBACK_RATE_WINDOW_MS || 10 * 60 * 1000),
   limit: Number(process.env.PLAYBACK_RATE_LIMIT || 60),
   name: "playback",
+});
+
+const sourceCreateSchema = z.object({
+  provider: z.enum(["telegram", "direct"]),
+  sourceType: z.enum(["telegram", "direct_http", "direct_https"]),
+  sourceReference: z.string().min(1).max(4096),
+  label: z.string().trim().max(100).optional(),
+  quality: z.string().trim().max(50).nullable().optional(),
+  resolution: z.string().trim().max(20).nullable().optional(),
+  language: z.string().trim().max(20).nullable().optional(),
+  audioLanguages: z.array(z.string().trim().max(20)).optional(),
+  subtitleLanguages: z.array(z.string().trim().max(20)).optional(),
+  format: z.string().trim().max(50).nullable().optional(),
+  container: z.string().trim().max(50).nullable().optional(),
+  mimeType: z.string().trim().max(100).nullable().optional(),
+  fileSize: z.number().int().nonnegative().nullable().optional(),
+  duration: z.number().int().nonnegative().nullable().optional(),
+  isActive: z.boolean().optional(),
+  expiresAt: z.string().datetime().nullable().optional(),
+});
+
+function safeSource(source: Record<string, unknown>) {
+  return {
+    id: source.id,
+    provider: source.provider,
+    sourceType: source.sourceType,
+    label: source.label ?? null,
+    quality: source.quality ?? null,
+    resolution: source.resolution ?? null,
+    language: source.language ?? null,
+    audioLanguages: source.audioLanguages ?? [],
+    subtitleLanguages: source.subtitleLanguages ?? [],
+    format: source.format ?? null,
+    container: source.container ?? null,
+    mimeType: source.mimeType ?? null,
+    fileSize: source.fileSize ?? null,
+    duration: source.duration ?? null,
+    isActive: source.isActive !== false,
+    isAvailable: source.isAvailable !== false,
+    supportsRange: source.supportsRange === true,
+    expiresAt: source.expiresAt ?? null,
+  };
+}
+
+router.get("/media/by-tmdb/:tmdbId/:mediaType", async (req, res) => {
+  const tmdbId = Number(req.params.tmdbId);
+  const mediaType = typeof req.params.mediaType === "string" ? req.params.mediaType : "";
+  if (!Number.isSafeInteger(tmdbId) || tmdbId <= 0 || !["movie", "tv", "anime"].includes(mediaType)) {
+    res.status(400).json({ error: "Invalid TMDB media identifier." });
+    return;
+  }
+  const media = await getMediaItemByTmdbId(tmdbId, mediaType);
+  if (!media) {
+    res.status(404).json({ error: "Media item not found." });
+    return;
+  }
+  const sources = await getMediaSourcesByMediaId(String(media.id));
+  res.json({
+    media: { id: media.id, tmdbId: media.tmdbId, mediaType: media.mediaType, title: media.title },
+    sources: sources
+      .filter((source) => source.isActive !== false)
+      .filter((source) => source.isAvailable !== false)
+      .filter((source) => !source.expiresAt || new Date(String(source.expiresAt)).getTime() > Date.now())
+      .map(safeSource),
+  });
 });
 
 router.post("/playback/history", requireAuth, async (req: AuthenticatedRequest, res) => {
@@ -36,6 +110,8 @@ router.post("/playback/history", requireAuth, async (req: AuthenticatedRequest, 
       episodeId: typeof req.body?.episodeId === "string" ? req.body.episodeId : "",
       playbackPosition: Number(req.body?.playbackPosition || 0),
       duration: Number(req.body?.duration || 0),
+      sourceId: typeof req.body?.sourceId === "string" ? req.body.sourceId : undefined,
+      completed: req.body?.completed === true,
     });
     res.json(record);
   } catch (error) {
@@ -136,6 +212,169 @@ router.post("/media/:id/playback", playbackLimiter, requireAuth, async (req: Aut
     const message = error instanceof Error ? error.message : "Source validation failed.";
     res.status(422).json({ error: message });
   }
+});
+
+router.get("/media/:mediaId/sources", async (req, res) => {
+  const mediaId = typeof req.params.mediaId === "string" ? req.params.mediaId : "";
+  if (!await getMediaItemById(mediaId)) {
+    res.status(404).json({ error: "Media item not found." });
+    return;
+  }
+  const sources = await getMediaSourcesByMediaId(mediaId);
+  const now = Date.now();
+  res.json({
+    sources: sources
+      .filter((source) =>
+        source.isActive !== false &&
+        (source.isAvailable !== false) &&
+        (!source.expiresAt || new Date(String(source.expiresAt)).getTime() > now),
+      )
+      .map(safeSource),
+  });
+});
+
+router.get("/playback/:mediaId/sources", async (req, res) => {
+  const mediaId = typeof req.params.mediaId === "string" ? req.params.mediaId : "";
+  const sources = await getMediaSourcesByMediaId(mediaId);
+  res.json({ sources: sources.filter((source) => source.isActive !== false).map(safeSource) });
+});
+
+router.post("/media/:mediaId/sources", requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
+  const mediaId = typeof req.params.mediaId === "string" ? req.params.mediaId : "";
+  const parsed = sourceCreateSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid source data.", details: parsed.error.flatten() });
+    return;
+  }
+  if (!await getMediaItemById(mediaId)) {
+    res.status(404).json({ error: "Media item not found." });
+    return;
+  }
+  const data = parsed.data;
+  if (data.provider === "telegram") {
+    if (!new TelegramMediaAdapter().canResolve(data.sourceReference)) {
+      res.status(400).json({ error: "Invalid Telegram source reference." });
+      return;
+    }
+  } else {
+    const adapter = new DirectMediaAdapter();
+    if (!adapter.canResolve(data.sourceReference)) {
+      res.status(400).json({ error: "Invalid direct HTTP/HTTPS source reference." });
+      return;
+    }
+  }
+  const existing = await findMediaSourceByReference(data.provider, data.sourceReference);
+  if (existing) {
+    res.status(409).json({ error: "Source reference already exists." });
+    return;
+  }
+  const source = await createMediaSource({
+    mediaId,
+    provider: data.provider,
+    sourceType: data.sourceType,
+    sourceReference: data.sourceReference,
+    label: data.label ?? null,
+    quality: data.quality ?? null,
+    resolution: data.resolution ?? null,
+    language: data.language ?? null,
+    audioLanguages: data.audioLanguages ?? [],
+    subtitleLanguages: data.subtitleLanguages ?? [],
+    format: data.format ?? null,
+    container: data.container ?? null,
+    mimeType: data.mimeType ?? null,
+    fileSize: data.fileSize ?? null,
+    duration: data.duration ?? null,
+    isActive: data.isActive !== false,
+    isAvailable: true,
+    status: "unknown",
+    supportsRange: false,
+    expiresAt: data.expiresAt ? new Date(data.expiresAt) : null,
+  });
+  res.status(201).json({ source: safeSource(source || {}) });
+});
+
+router.get("/sources/:sourceId", requireAuth, async (req: AuthenticatedRequest, res) => {
+  const sourceId = typeof req.params.sourceId === "string" ? req.params.sourceId : "";
+  const source = await getMediaSourceById(sourceId);
+  if (!source) {
+    res.status(404).json({ error: "Source not found." });
+    return;
+  }
+  if (req.authUser?.role !== "owner") {
+    res.json({ source: safeSource(source) });
+  } else {
+    res.json({ source });
+  }
+});
+
+router.patch("/sources/:sourceId", requireAuth, requireOwner, async (req, res) => {
+  const sourceId = typeof req.params.sourceId === "string" ? req.params.sourceId : "";
+  const parsed = z.object({
+    label: z.string().trim().max(100).nullable().optional(),
+    quality: z.string().trim().max(50).nullable().optional(),
+    resolution: z.string().trim().max(20).nullable().optional(),
+    language: z.string().trim().max(20).nullable().optional(),
+    audioLanguages: z.array(z.string().trim().max(20)).optional(),
+    subtitleLanguages: z.array(z.string().trim().max(20)).optional(),
+    format: z.string().trim().max(50).nullable().optional(),
+    container: z.string().trim().max(50).nullable().optional(),
+    mimeType: z.string().trim().max(100).nullable().optional(),
+    fileSize: z.number().int().nonnegative().nullable().optional(),
+    duration: z.number().int().nonnegative().nullable().optional(),
+    isActive: z.boolean().optional(),
+    expiresAt: z.string().datetime().nullable().optional(),
+  }).safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid source update." });
+    return;
+  }
+  const changes: Record<string, unknown> = { ...parsed.data };
+  if (parsed.data.expiresAt !== undefined) {
+    changes.expiresAt = parsed.data.expiresAt ? new Date(parsed.data.expiresAt) : null;
+  }
+  const source = await updateMediaSource(sourceId, changes);
+  if (!source) res.status(404).json({ error: "Source not found." });
+  else res.json({ source });
+});
+
+router.delete("/sources/:sourceId", requireAuth, requireOwner, async (req, res) => {
+  const sourceId = typeof req.params.sourceId === "string" ? req.params.sourceId : "";
+  res.json({ deleted: await deleteMediaSource(sourceId) });
+});
+
+router.post("/sources/:sourceId/check", requireAuth, requireOwner, async (req, res) => {
+  const sourceId = typeof req.params.sourceId === "string" ? req.params.sourceId : "";
+  const source = await getMediaSourceById(sourceId);
+  if (!source) {
+    res.status(404).json({ error: "Source not found." });
+    return;
+  }
+  const provider = String(source.provider);
+  const adapter = provider === "telegram" ? new TelegramMediaAdapter() : new DirectMediaAdapter();
+  try {
+    const resolved = await adapter.resolve(String(source.sourceReference));
+    const checked = await adapter.validate(resolved);
+    const health = await updateSourceHealth(sourceId, {
+      status: checked.status,
+      supportsRange: checked.source.supportsRange,
+      mimeType: checked.source.mimeType,
+      expiresAt: checked.source.expiresAt,
+    });
+    res.json({ status: checked.status, source: health });
+  } catch (error) {
+    const health = await updateSourceHealth(sourceId, { status: "unavailable" });
+    res.status(502).json({
+      error: error instanceof Error ? error.message : "Source check failed.",
+      source: health,
+    });
+  }
+});
+
+router.get("/sources/:sourceId/status", requireAuth, requireOwner, async (req, res) => {
+  const sourceId = typeof req.params.sourceId === "string" ? req.params.sourceId : "";
+  const source = await getMediaSourceById(sourceId);
+  if (!source) res.status(404).json({ error: "Source not found." });
+  else res.json({ status: source.status || "unknown", source: safeSource(source) });
 });
 
 router.get("/sources/:id/health", requireAuth, requireOwner, (_req, res) => {
