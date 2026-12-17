@@ -227,3 +227,21 @@ test("mobile layout has no document horizontal overflow", async ({ page }) => {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow).toBeLessThanOrEqual(1);
 });
+
+test("core responsive viewports have no document horizontal overflow", async ({ page }) => {
+  test.setTimeout(90000);
+  await page.route("**/api/indexed-media*", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ results: [], page: 1, totalPages: 1, totalResults: 0 }),
+  }));
+  await page.route("**/api/auth/me", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ user: null }),
+  }));
+  for (const viewport of [{ width: 375, height: 812 }, { width: 768, height: 1024 }, { width: 1366, height: 768 }]) {
+    await page.setViewportSize(viewport);
+    await page.goto("/", { waitUntil: "domcontentloaded", timeout: 30000 });
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow, `${viewport.width}x${viewport.height} should not overflow horizontally`).toBeLessThanOrEqual(1);
+  }
+});

@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 
-const SIGNATURE_LENGTH = 16;
+const SIGNATURE_LENGTH = 32;
 
 export function callbackSigningSecret(botToken) {
   return String(botToken || process.env.CALLBACK_SIGNING_SECRET || process.env.TELEGRAM_BOT_TOKEN || "");
