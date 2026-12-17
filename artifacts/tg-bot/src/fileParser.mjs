@@ -24,7 +24,8 @@ function cleanTitle(text) {
 export function parseFileName(fileName = "") {
   const text = String(fileName || "");
   const year = text.match(YEAR_RE)?.[1] || null;
-  const quality = text.match(QUALITY_RE)?.[1]?.toLowerCase() || null;
+  const rawQuality = text.match(QUALITY_RE)?.[1]?.toLowerCase() || null;
+  const quality = rawQuality === "4k" ? "2160p" : rawQuality;
   const codec = text.match(CODEC_RE)?.[1]?.toLowerCase() || null;
   const source = text.match(SOURCE_RE)?.[1]?.toLowerCase() || null;
   const language = text.match(LANGUAGE_RE)?.[1]?.toLowerCase() || null;
@@ -41,17 +42,34 @@ export function parseFileName(fileName = "") {
       : null;
   const part = text.match(PART_RE)?.[1] ? Number(text.match(PART_RE)[1]) : null;
   const title = cleanTitle(text);
+  const extensionMatch = text.match(/\.([a-z0-9]{2,5})$/i);
+  const normalizedTitle = title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const ambiguous = !title || (!year && season === null && !/[\w]/.test(title));
   return {
     title,
+    originalFilename: text,
+    normalizedTitle,
+    alternateTitles: [],
     year: year ? Number(year) : null,
+    releaseYear: year ? Number(year) : null,
+    mediaType: season || episode ? "tv" : "movie",
     quality,
+    videoQuality: quality,
     codec,
     source,
+    releaseType: source,
     language,
+    audioLanguage: language,
+    subtitleLanguages: [],
     season,
     episode,
     part,
     category: season || episode ? "series" : "movie",
+    fileExtension: extensionMatch ? `.${extensionMatch[1].toLowerCase()}` : null,
+    fileSize: null,
+    detectionConfidence: ambiguous ? "low" : (title && (year || season || episode || quality || language) ? "medium" : "high"),
+    metadataSource: "detected",
+    verified: false,
   };
 }
 

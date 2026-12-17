@@ -1681,20 +1681,30 @@ bot.on('callback_query:data', async (ctx) => {
   try { await ctx.answerCallbackQuery(); } catch (_) {}
 
   if (data.startsWith('browse_')) {
-    const filter = data.slice('browse_'.length);
+    const rawFilter = data.slice('browse_'.length);
+    const [filter, pagePart = '1'] = rawFilter.split(':');
+    const page = /^\d+$/.test(pagePart) ? Math.max(1, Number(pagePart)) : 1;
     let type = '';
     let query = '';
+    let quality = '';
+    let language = '';
     if (filter === 'movie' || filter === 'tv') type = filter;
+    else if (/^(360p|480p|720p|1080p|2160p)$/.test(filter)) quality = filter;
+    else if (/^(hindi|english|marathi|tamil|telugu|malayalam|kannada|bengali)$/i.test(filter)) language = filter;
     else if (filter !== 'all') query = filter;
     try {
-      const indexed = await getIndexedMedia({ type, query, page: 1, limit: 10 });
+      const indexed = await getIndexedMedia({ type, query, quality, language, page, limit: 10 });
       const keyboard = buildIndexedKeyboard(indexed.results);
       if (!keyboard) {
         await ctx.editMessageText('❌ No indexed media found for this filter.');
         return;
       }
+      const navigation = [];
+      if (page > 1) navigation.push({ text: '◀ Previous', callback_data: `browse_${filter}:${page - 1}` });
+      if (page < indexed.totalPages) navigation.push({ text: 'Next ▶', callback_data: `browse_${filter}:${page + 1}` });
+      if (navigation.length) keyboard.push(navigation);
       await ctx.editMessageText(
-        `📂 <b>Indexed media</b>\nFilter: <b>${h(filter)}</b>\n\nTap a title for details:`,
+        `📂 <b>Indexed media</b>\nFilter: <b>${h(filter)}</b> · Page ${page}/${indexed.totalPages}\n\nTap a title for details:`,
         {
           parse_mode: 'HTML',
           reply_markup: { inline_keyboard: keyboard },
