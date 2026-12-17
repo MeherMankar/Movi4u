@@ -242,6 +242,9 @@ export default function AuthBar({
               <ShieldCheck size={15} aria-hidden="true" />
               <span>Telegram Indexing</span>
             </div>
+              <button type="button" className="owner-dashboard-link" onClick={() => window.location.assign(`${import.meta.env.BASE_URL}owner`)}>
+                Full dashboard
+              </button>
             <button
               type="button"
               className="auth-popover-close"

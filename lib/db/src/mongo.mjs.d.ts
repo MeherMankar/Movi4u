@@ -77,6 +77,12 @@ export function upsertUser(input: Record<string, unknown>): Promise<Record<strin
 export function getUserByEmail(email: string): Promise<Record<string, unknown> | null>;
 export function getUserById(id: string): Promise<Record<string, unknown> | null>;
 export function getAllUsers(limit?: number): Promise<Record<string, unknown>[]>;
+export function getOwnerUsersPage(options?: { page?: number; limit?: number; query?: string }): Promise<{ users: Record<string, unknown>[]; page: number; pageSize: number; total: number; totalPages: number }>;
+export function setUserSuspended(id: string, suspended: boolean, metadata?: Record<string, unknown>): Promise<Record<string, unknown> | null>;
+export function revokeUserAuthSessions(userId: string): Promise<number>;
+export function createAdminAuditLog(input: Record<string, unknown>): Promise<Record<string, unknown> | null>;
+export function getAdminAuditLogs(limit?: number): Promise<Record<string, unknown>[]>;
+export function getOwnerDashboardOverview(): Promise<Record<string, number>>;
 export function updateUserRole(id: string, role: "owner" | "user"): Promise<Record<string, unknown> | null>;
 export function createAuthSession(input: Record<string, unknown>): Promise<Record<string, unknown> | null>;
 export function getAuthSession(tokenHash: string): Promise<Record<string, unknown> | null>;

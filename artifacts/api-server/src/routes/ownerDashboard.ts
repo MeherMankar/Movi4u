@@ -1,0 +1,107 @@
+import { Router, type IRouter } from "express";
+import { z } from "zod";
+import { requireAuth, requireOwner, type AuthenticatedRequest } from "../lib/auth";
+import {
+  createAdminAuditLog,
+  getAdminAuditLogs,
+  getAllChannels,
+  getIndexingJobs,
+  getOwnerDashboardOverview,
+  getOwnerUsersPage,
+  revokeUserAuthSessions,
+  setUserSuspended,
+} from "@workspace/db/mongo";
+import { logger } from "../lib/logger";
+
+const router: IRouter = Router();
+
+router.get("/owner/dashboard", requireAuth, requireOwner, async (_req, res) => {
+  try {
+    const [overview, channels, jobs] = await Promise.all([
+      getOwnerDashboardOverview(),
+      getAllChannels(),
+      getIndexingJobs(20),
+    ]);
+    res.json({ overview, channels, jobs });
+  } catch (error) {
+    logger.error({ err: error instanceof Error ? error.message : String(error) }, "owner dashboard overview failed");
+    res.status(502).json({ error: "Dashboard data is temporarily unavailable." });
+  }
+});
+
+router.get("/owner/audit", requireAuth, requireOwner, async (_req, res) => {
+  try {
+    res.json({ logs: await getAdminAuditLogs(100) });
+  } catch (error) {
+    logger.error({ err: error instanceof Error ? error.message : String(error) }, "owner audit log failed");
+    res.status(502).json({ error: "Audit log is temporarily unavailable." });
+  }
+});
+
+router.get("/owner/users", requireAuth, requireOwner, async (req, res) => {
+  const page = typeof req.query.page === "string" ? Number(req.query.page) : 1;
+  const limit = typeof req.query.limit === "string" ? Number(req.query.limit) : 20;
+  const query = typeof req.query.query === "string" ? req.query.query.slice(0, 120) : "";
+  if (!Number.isSafeInteger(page) || page < 1 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+    res.status(400).json({ error: "Invalid pagination." });
+    return;
+  }
+  try {
+    res.json(await getOwnerUsersPage({ page, limit, query }));
+  } catch (error) {
+    logger.error({ err: error instanceof Error ? error.message : String(error) }, "owner user listing failed");
+    res.status(502).json({ error: "User data is temporarily unavailable." });
+  }
+});
+
+const userActionSchema = z.object({
+  reason: z.string().trim().max(500).optional(),
+});
+
+router.post("/owner/users/:id/suspend", requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
+  const parsed = userActionSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid suspension request." });
+  const id = String(req.params.id || "");
+  if (!id || id === req.authUser?.id) return res.status(403).json({ error: "Cannot suspend the current owner." });
+  try {
+    const user = await setUserSuspended(id, true, parsed.data);
+    if (!user) return res.status(404).json({ error: "User not found." });
+    await revokeUserAuthSessions(id);
+    await createAdminAuditLog({ actorId: req.authUser?.id, action: "user.suspend", targetType: "user", targetId: id, outcome: "success", metadata: { reason: parsed.data.reason || null } });
+    return res.json({ user });
+  } catch (error) {
+    logger.error({ err: error instanceof Error ? error.message : String(error) }, "owner user suspension failed");
+    return res.status(502).json({ error: "Could not suspend user." });
+  }
+});
+
+router.post("/owner/users/:id/reactivate", requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
+  const parsed = userActionSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid reactivation request." });
+  const id = String(req.params.id || "");
+  if (!id) return res.status(400).json({ error: "Invalid user identifier." });
+  try {
+    const user = await setUserSuspended(id, false, parsed.data);
+    if (!user) return res.status(404).json({ error: "User not found." });
+    await createAdminAuditLog({ actorId: req.authUser?.id, action: "user.reactivate", targetType: "user", targetId: id, outcome: "success", metadata: {} });
+    return res.json({ user });
+  } catch (error) {
+    logger.error({ err: error instanceof Error ? error.message : String(error) }, "owner user reactivation failed");
+    return res.status(502).json({ error: "Could not reactivate user." });
+  }
+});
+
+router.post("/owner/users/:id/sessions/revoke", requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
+  const id = String(req.params.id || "");
+  if (!id) return res.status(400).json({ error: "Invalid user identifier." });
+  try {
+    const revoked = await revokeUserAuthSessions(id);
+    await createAdminAuditLog({ actorId: req.authUser?.id, action: "user.sessions.revoke", targetType: "user", targetId: id, outcome: "success", metadata: { revoked } });
+    return res.json({ revoked });
+  } catch (error) {
+    logger.error({ err: error instanceof Error ? error.message : String(error) }, "owner session revocation failed");
+    return res.status(502).json({ error: "Could not revoke sessions." });
+  }
+});
+
+export default router;

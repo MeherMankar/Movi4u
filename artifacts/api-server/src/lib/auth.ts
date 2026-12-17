@@ -53,6 +53,7 @@ export async function login(email: string, password: string) {
   const normalizedEmail = email.trim().toLowerCase();
   const user = await getUserByEmail(normalizedEmail);
   if (!user || typeof user.passwordHash !== "string") return null;
+  if (user.status === "suspended") return null;
   if (!await bcrypt.compare(password, user.passwordHash)) return null;
 
   const sessionTtl = Number(process.env.SESSION_TTL_SECONDS || 28800);
@@ -113,7 +114,7 @@ export async function requireAuth(req: AuthenticatedRequest, res: Response, next
   }
 
   const user = await getUserById(String(session.userId));
-  if (!user || typeof user.email !== "string") {
+  if (!user || typeof user.email !== "string" || user.status === "suspended") {
     await revokeAuthSession(tokenHash);
     res.status(401).json({ error: "User account unavailable." });
     return;
@@ -160,7 +161,7 @@ export async function optionalAuth(req: AuthenticatedRequest, res: Response, nex
   }
 
   const user = await getUserById(String(session.userId));
-  if (user && typeof user.email === "string") {
+  if (user && typeof user.email === "string" && user.status !== "suspended") {
     req.authUser = {
       id: String(user.id),
       email: user.email,

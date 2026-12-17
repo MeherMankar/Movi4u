@@ -8,6 +8,7 @@ import "./index.css";
 const MovieDetail = lazy(() => import("./components/MovieDetail"));
 const TvDetail = lazy(() => import("./components/TvDetail"));
 const SeasonEpisodes = lazy(() => import("./components/SeasonEpisodes"));
+const OwnerDashboard = lazy(() => import("./components/OwnerDashboard"));
 
 readTheme();
 
@@ -33,6 +34,11 @@ createRoot(document.getElementById("root")!).render(
       <Route path="/tv/:id">
         <Suspense fallback={RouteFallback}>
           <TvDetail />
+        </Suspense>
+      </Route>
+      <Route path="/owner">
+        <Suspense fallback={RouteFallback}>
+          <OwnerDashboard />
         </Suspense>
       </Route>
       <Route>
