@@ -181,6 +181,9 @@ importers:
       big-integer:
         specifier: ^1.6.52
         version: 1.6.52
+      bufferutil:
+        specifier: ^4.0.9
+        version: 4.1.0
       cookie-parser:
         specifier: ^1.4.7
         version: 1.4.7
@@ -202,6 +205,9 @@ importers:
       telegram:
         specifier: ^2.26.22
         version: 2.26.22
+      utf-8-validate:
+        specifier: ^6.0.5
+        version: 6.0.6
       zod:
         specifier: 'catalog:'
         version: 3.25.76
@@ -7369,7 +7375,6 @@ snapshots:
   utf-8-validate@6.0.6:
     dependencies:
       node-gyp-build: 4.8.4
-    optional: true
 
   util-deprecate@1.0.2: {}
 

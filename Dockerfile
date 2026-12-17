@@ -65,7 +65,7 @@ COPY --from=builder /app/artifacts/tg-bot/src      ./artifacts/tg-bot/src
 
 # Startup script
 COPY start.sh ./start.sh
-RUN chmod +x ./start.sh
+RUN mkdir -p /app/data/movies && chown -R node:node /app/data && chmod +x ./start.sh
 
 ENV NODE_ENV=production
 ENV PORT=8080

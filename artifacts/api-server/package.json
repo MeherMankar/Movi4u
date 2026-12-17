@@ -23,7 +23,9 @@
     "pino-http": "^10",
     "telegram": "^2.26.22",
     "bcryptjs": "^3.0.2",
-    "zod": "catalog:"
+    "zod": "catalog:",
+    "bufferutil": "^4.0.9",
+    "utf-8-validate": "^6.0.5"
   },
   "devDependencies": {
     "@types/cookie-parser": "^1.4.10",

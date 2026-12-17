@@ -27,8 +27,14 @@ if [ "${RUN_INDEXER:-${ENABLE_TELEGRAM_INDEXER:-false}}" = "true" ]; then
 fi
 
 if [ "${RUN_API:-true}" = "false" ]; then
-  wait
-  exit 0
+  status=0
+  if [ -n "$bot_pid" ]; then
+    wait "$bot_pid" || status=$?
+  fi
+  if [ -n "$indexer_pid" ]; then
+    wait "$indexer_pid" || status=$?
+  fi
+  exit "$status"
 fi
 
 # Start the API server in the foreground (main process — handles health checks)
