@@ -15,6 +15,7 @@ import {
   createTelegramMedia,
   findByTelegramMessage,
   findMediaSourceByReference,
+  getMediaItemByTmdbId,
   createIndexingJob,
   updateIndexingJob,
   completeIndexingJob,
@@ -61,7 +62,11 @@ if (!TOKEN) throw new Error('TELEGRAM_BOT_TOKEN is not set');
 if (!TMDB_KEY) console.warn('[Movi4u] TMDB_API_KEY not set — search/providers disabled');
 
 if (process.env.MONGO_URI) {
-  await initializeMongoDatabase();
+  try {
+    await initializeMongoDatabase();
+  } catch (error) {
+    console.warn('[Movi4u] MongoDB unavailable — bot will run, but persistence commands may fail:', error?.message || error);
+  }
 } else if (process.env.ENABLE_TELEGRAM_INDEXER === 'true') {
   throw new Error('MONGO_URI must be set when Telegram indexing is enabled.');
 }
@@ -1273,22 +1278,17 @@ bot.command('addmovie', async (ctx) => {
 // ── /save — bypass a URL and add it to the site library (owner only) ─────────
 const BYPASS_API_URL = process.env.BYPASS_API_URL || 'https://api.betafiles.qzz.io';
 const BYPASS_API_KEY = process.env.BYPASS_API_KEY || '';
-const BOT_INGEST_KEY = process.env.BOT_INGEST_KEY || '';
+const TMDB_IMG_BASE  = 'https://image.tmdb.org/t/p/w500';
 
 /**
  * Call the bypass API and return resolved links.
- * Returns { success, service, title, fileName, links, executionTime } on success
- * or { success: false, error, errorCode } on failure.
  */
 async function callBypassApi(url, force = false) {
   if (!BYPASS_API_KEY) throw new Error('BYPASS_API_KEY is not configured.');
   const body = JSON.stringify({ url, force });
   const res = await fetch(`${BYPASS_API_URL}/api/bypass`, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-API-Key': BYPASS_API_KEY,
-    },
+    headers: { 'Content-Type': 'application/json', 'X-API-Key': BYPASS_API_KEY },
     body,
     signal: AbortSignal.timeout(35000),
   });
@@ -1319,28 +1319,184 @@ async function callBypassApi(url, force = false) {
 }
 
 /**
- * POST to the api-server's /api/bot/ingest endpoint.
- * Falls back to calling the DB directly when API_BASE_URL is not set
- * (same-process deployment where both bot and API share the same Node.js process).
+ * Extract a clean TMDB search title from a raw filename or page title.
+ * Strips quality tags, year, dots, underscores, and common hosting page titles.
  */
-async function ingestToSite(url, { mediaType = 'movie', quality, language, force = false } = {}) {
-  const apiBase = (process.env.API_BASE_URL || '').replace(/\/$/, '');
-  if (!apiBase || !BOT_INGEST_KEY) {
-    throw new Error('Set API_BASE_URL and BOT_INGEST_KEY to use /save.');
+function extractSaveTitle(raw) {
+  if (!raw || raw.length < 2) return null;
+  const generics = ['google drive files sharing', 'gdrive', 'file sharing', 'download page', 'index of', 'untitled', 'unknown'];
+  if (generics.some(g => raw.toLowerCase().includes(g))) return null;
+  let title = raw
+    .replace(/\.(mkv|mp4|avi|mov|wmv|flv|webm|ts)$/i, '')
+    .replace(/[\[\(]\d{4}[\]\)].*$/i, '')
+    .replace(/\b(1080p|720p|480p|2160p|4k|hdr|bluray|webrip|web-dl|dvdrip|hdcam|hindi|english|dubbed|sub|season|complete|pack|s\d{1,2}e\d{1,2})\b.*/i, '')
+    .replace(/[._]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return title.length >= 2 ? title : null;
+}
+
+function extractSaveYear(raw) {
+  if (!raw) return undefined;
+  const m = raw.match(/\b(19\d{2}|20\d{2})\b/);
+  return m ? Number(m[1]) : undefined;
+}
+
+function extractSaveQuality(raw) {
+  if (!raw) return null;
+  const m = raw.match(/\b(2160p|4k|1080p|720p|480p|360p)\b/i);
+  return m ? m[1].toLowerCase() : null;
+}
+
+/**
+ * Search TMDB for a title. Tries the given type first, then the other.
+ */
+async function tmdbSaveSearch(title, type) {
+  if (!TMDB_KEY || !title) return null;
+  for (const t of [type, type === 'movie' ? 'tv' : 'movie']) {
+    try {
+      const url = new URL(`${TMDB_BASE}/search/${t}`);
+      url.searchParams.set('api_key', TMDB_KEY);
+      url.searchParams.set('query', title);
+      url.searchParams.set('language', 'en-US');
+      const res = await fetch(url.toString(), { signal: AbortSignal.timeout(10000) });
+      if (!res.ok) continue;
+      const data = await res.json();
+      const hit = data.results?.[0];
+      if (hit) return { hit, type: t };
+    } catch (_) { /* try next */ }
   }
-  const body = JSON.stringify({ url, mediaType, quality, language, force });
-  const res = await fetch(`${apiBase}/bot/ingest`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-Bot-Key': BOT_INGEST_KEY,
+  return null;
+}
+
+/**
+ * Save bypass results directly to MongoDB (same process as the API server).
+ * Does NOT require API_BASE_URL — calls DB functions directly.
+ */
+async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, force = false } = {}) {
+  // ── 1. Bypass ──────────────────────────────────────────────────────────────
+  const bypass = await callBypassApi(inputUrl, force);
+  if (!bypass.success) {
+    throw new Error(`Bypass failed (${bypass.service || 'unknown'}): ${bypass.error}`);
+  }
+  if (!bypass.links.length) {
+    throw new Error(`Bypass returned no links for this URL (service: ${bypass.service}).`);
+  }
+
+  // ── 2. Auto-detect TMDB ───────────────────────────────────────────────────
+  const rawTitle = bypass.fileName ?? bypass.title;
+  const searchTitle = extractSaveTitle(rawTitle);
+  let tmdbHit = null;
+  let resolvedType = mediaType;
+
+  if (searchTitle) {
+    const found = await tmdbSaveSearch(searchTitle, mediaType);
+    if (found) {
+      tmdbHit = found.hit;
+      resolvedType = found.type;
+    }
+  }
+
+  const title =
+    tmdbHit?.title ?? tmdbHit?.name ?? tmdbHit?.original_title ?? tmdbHit?.original_name ??
+    searchTitle ?? 'Unknown Title';
+  const releaseYear = tmdbHit
+    ? Number((tmdbHit.release_date ?? tmdbHit.first_air_date ?? '').slice(0, 4)) || undefined
+    : extractSaveYear(rawTitle);
+  const posterPath = tmdbHit?.poster_path ? `${TMDB_IMG_BASE}${tmdbHit.poster_path}` : null;
+
+  // ── 3. Upsert mediaItem ───────────────────────────────────────────────────
+  let mediaItem = tmdbHit?.id
+    ? await getMediaItemByTmdbId(tmdbHit.id, resolvedType)
+    : null;
+
+  if (!mediaItem) {
+    mediaItem = await upsertMediaItem({
+      tmdbId: tmdbHit?.id,
+      mediaType: resolvedType,
+      title,
+      releaseYear,
+      posterPath,
+      metadata: {
+        overview: tmdbHit?.overview ?? '',
+        voteAverage: tmdbHit?.vote_average ?? null,
+        genreIds: tmdbHit?.genre_ids ?? [],
+        bypassService: bypass.service,
+        ingestedAt: new Date().toISOString(),
+      },
+    });
+  }
+
+  if (!mediaItem?.id) throw new Error('Failed to save media item to database.');
+
+  const mediaId = String(mediaItem.id);
+
+  // ── 4. Save each link as a mediaSource ────────────────────────────────────
+  const saved = [];
+  const skipped = [];
+
+  for (const link of bypass.links) {
+    // Basic URL validation — must be http(s), no private IPs
+    let parsed;
+    try { parsed = new URL(link.url); } catch { skipped.push({ url: link.url, reason: 'invalid URL' }); continue; }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      skipped.push({ url: link.url, reason: 'not HTTP(S)' }); continue;
+    }
+
+    const existing = await findMediaSourceByReference('direct', link.url);
+    if (existing) { saved.push({ id: existing.id, url: link.url, duplicate: true }); continue; }
+
+    const qualityLabel = quality ?? link.quality ?? extractSaveQuality(link.name) ?? null;
+    try {
+      const source = await createMediaSource({
+        mediaId,
+        provider: 'direct',
+        sourceType: parsed.protocol === 'https:' ? 'direct_https' : 'direct_http',
+        sourceReference: link.url,
+        label: link.name ?? qualityLabel ?? null,
+        quality: qualityLabel,
+        language: language ?? null,
+        container: null,
+        mimeType: null,
+        fileSize: null,
+        duration: null,
+        isActive: true,
+        isAvailable: true,
+        status: 'available',
+        supportsRange: false,
+        expiresAt: null,
+        audioLanguages: [],
+        subtitleLanguages: [],
+        format: null,
+        resolution: null,
+      });
+      if (source) saved.push({ id: source.id, url: link.url, quality: qualityLabel, duplicate: false });
+    } catch (err) {
+      if (isDuplicateKeyError(err)) {
+        const dup = await findMediaSourceByReference('direct', link.url);
+        saved.push({ id: dup?.id, url: link.url, duplicate: true });
+      } else {
+        skipped.push({ url: link.url, reason: err?.message || 'db error' });
+      }
+    }
+  }
+
+  return {
+    media: {
+      id: mediaId,
+      tmdbId: mediaItem.tmdbId ?? null,
+      mediaType: mediaItem.mediaType,
+      title: mediaItem.title,
+      releaseYear: mediaItem.releaseYear ?? null,
+      posterPath,
     },
-    body,
-    signal: AbortSignal.timeout(60000),
-  });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || `Ingest failed (HTTP ${res.status})`);
-  return data;
+    bypass: {
+      service: bypass.service,
+      executionTime: bypass.executionTime,
+      resolvedLinks: bypass.links.length,
+    },
+    sources: { saved, skipped },
+  };
 }
 
 bot.command('save', async (ctx) => {
@@ -1395,7 +1551,9 @@ bot.command('save', async (ctx) => {
       const watchUrl = MINI_APP_BASE
         ? `${MINI_APP_BASE}?type=${media.mediaType}&title=${encodeURIComponent(media.title)}${media.tmdbId ? `&tmdb=${media.tmdbId}` : ''}`
         : null;
-      if (watchUrl) keyboard.push([{ text: '▶️ Watch on Movi4u', url: watchUrl }]);
+      // Telegram rejects localhost/private URLs in inline keyboard buttons
+      const isPublicUrl = watchUrl && /^https:\/\//i.test(watchUrl);
+      if (isPublicUrl) keyboard.push([{ text: '▶️ Watch on Movi4u', url: watchUrl }]);
     }
 
     await ctx.api.editMessageText(ctx.chat.id, status.message_id, msg, {

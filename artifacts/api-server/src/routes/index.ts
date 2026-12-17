@@ -15,6 +15,7 @@ import authRouter from "./auth";
 import indexingRouter from "./indexing";
 import directStreamRouter from "./directStream";
 import botIngestRouter from "./botIngest";
+import indexedMediaRouter from "./indexedMedia";
 
 const router: IRouter = Router();
 
@@ -34,5 +35,6 @@ router.use(importedMoviesRouter);
 router.use(sourcesRouter);
 router.use(telegramStreamRouter);
 router.use(botIngestRouter);
+router.use(indexedMediaRouter);
 
 export default router;
