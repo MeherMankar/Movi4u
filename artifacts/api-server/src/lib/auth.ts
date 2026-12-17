@@ -127,6 +127,50 @@ export async function requireAuth(req: AuthenticatedRequest, res: Response, next
   next();
 }
 
+export async function optionalAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  const token = typeof req.cookies?.[SESSION_COOKIE] === "string" ? req.cookies[SESSION_COOKIE] : "";
+  if (!token) {
+    next();
+    return;
+  }
+  const tokenHash = sha256(token);
+  const session = await getAuthSession(tokenHash);
+  if (!session) {
+    next();
+    return;
+  }
+
+  if (["POST", "PUT", "PATCH", "DELETE"].includes(req.method)) {
+    const csrfToken = typeof req.headers["x-csrf-token"] === "string"
+      ? req.headers["x-csrf-token"]
+      : typeof req.cookies?.[CSRF_COOKIE] === "string"
+        ? req.cookies[CSRF_COOKIE]
+        : "";
+    if (!csrfToken) {
+      res.status(403).json({ error: "CSRF token required." });
+      return;
+    }
+    const csrfHash = sha256(csrfToken);
+    const actual = Buffer.from(csrfHash);
+    const expected = Buffer.from(String(session.csrfHash));
+    if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
+      res.status(403).json({ error: "Invalid CSRF token." });
+      return;
+    }
+  }
+
+  const user = await getUserById(String(session.userId));
+  if (user && typeof user.email === "string") {
+    req.authUser = {
+      id: String(user.id),
+      email: user.email,
+      role: user.role === "owner" ? "owner" : "user",
+    };
+    req.sessionTokenHash = tokenHash;
+  }
+  next();
+}
+
 export function requireOwner(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   if (req.authUser?.role !== "owner") {
     res.status(403).json({ error: "Owner permission required." });

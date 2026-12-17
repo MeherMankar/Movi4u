@@ -1,6 +1,6 @@
 import { Router, type IRouter, type Request, type Response as ExpressResponse } from "express";
 import { createHash } from "node:crypto";
-import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
+import { optionalAuth, type AuthenticatedRequest } from "../lib/auth";
 import { verifyPlaybackToken } from "../lib/playbackToken";
 import { getPlaybackSession, getMediaSourceById } from "@workspace/db/mongo";
 import { assertPublicDestination } from "../lib/sourceAdapters";
@@ -37,12 +37,13 @@ async function authorize(req: AuthenticatedRequest, res: ExpressResponse, mediaI
     return null;
   }
   const claims = verifyPlaybackToken(token, mediaId, undefined);
-  if (!claims || claims.userId !== req.authUser?.id) {
+  const playbackUserId = req.authUser?.id || "anonymous";
+  if (!claims || claims.userId !== playbackUserId) {
     res.status(401).json({ error: "Invalid playback authorization." });
     return null;
   }
   const session = await getPlaybackSession(createHash("sha256").update(token).digest("hex"));
-  if (!session || session.mediaId !== mediaId || session.userId !== req.authUser?.id) {
+  if (!session || session.mediaId !== mediaId || session.userId !== playbackUserId) {
     res.status(401).json({ error: "Playback authorization expired or revoked." });
     return null;
   }
@@ -180,10 +181,10 @@ async function handle(req: AuthenticatedRequest, res: ExpressResponse, headOnly:
   }
 }
 
-router.get("/playback/:mediaId/stream/:sourceId", streamLimiter, requireAuth, (req: AuthenticatedRequest, res) => {
+router.get("/playback/:mediaId/stream/:sourceId", streamLimiter, optionalAuth, (req: AuthenticatedRequest, res) => {
   void handle(req, res, false);
 });
-router.head("/playback/:mediaId/stream/:sourceId", requireAuth, (req: AuthenticatedRequest, res) => {
+router.head("/playback/:mediaId/stream/:sourceId", optionalAuth, (req: AuthenticatedRequest, res) => {
   void handle(req, res, true);
 });
 

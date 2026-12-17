@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { logger } from "../lib/logger";
-import { requireAuth } from "../lib/auth";
+import { optionalAuth } from "../lib/auth";
 import { assertPublicDestination } from "../lib/sourceAdapters";
 
 const router = Router();
@@ -147,7 +147,7 @@ async function getSecondaryStream(
 // ── Route: resolve VidLink stream ──────────────────────────────────────────────
 // GET /api/vidlink-stream?tmdbId=550&type=movie
 // GET /api/vidlink-stream?tmdbId=1396&type=tv&season=1&episode=1
-router.get("/vidlink-stream", requireAuth, async (req, res) => {
+router.get("/vidlink-stream", optionalAuth, async (req, res) => {
   const { tmdbId, type, season, episode } = req.query as Record<string, string>;
 
   if (!tmdbId) {
@@ -186,7 +186,7 @@ router.get("/vidlink-stream", requireAuth, async (req, res) => {
 
 // ── Route: HLS proxy — rewrites m3u8 playlists, passes segments through ───────
 // GET /api/hls-proxy?url=https://cdn.example.com/master.m3u8
-router.get("/hls-proxy", requireAuth, async (req, res) => {
+router.get("/hls-proxy", optionalAuth, async (req, res) => {
   const raw = req.query.url;
   if (!raw || typeof raw !== "string") {
     res.status(400).json({ error: "Missing ?url=" });

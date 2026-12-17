@@ -119,6 +119,99 @@ test("library view renders cleanly", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Your library" })).toBeVisible();
 });
 
+test("unauthenticated player can use a signed anonymous playback session", async ({ page }) => {
+  await page.route("**/api/auth/me", (route) => route.fulfill({
+    status: 401,
+    contentType: "application/json",
+    body: JSON.stringify({ error: "Authentication required." }),
+  }));
+  await page.route("**/api/media/by-tmdb/453395/movie", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({
+      media: { id: "media-453395" },
+      sources: [{ id: "source-1", provider: "telegram", sourceType: "telegram" }],
+    }),
+  }));
+  await page.route("**/api/media/media-453395/playback", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({
+      playbackToken: "test-token",
+      playbackType: "telegram",
+      mimeType: "video/mp4",
+      metadata: { reference: "telegram:channel:-100123:42" },
+    }),
+  }));
+  await page.route("**/api/telegram/stream/**", (route) => route.fulfill({
+    status: 200,
+    contentType: "video/mp4",
+    body: Buffer.from([0, 1, 2, 3]),
+  }));
+
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto("/?type=movie&id=453395&title=Doctor%20Strange");
+  await expect(page.getByRole("heading", { name: "Sign in to play this title" })).toHaveCount(0);
+});
+
+test("unavailable registered source does not fall back to external providers", async ({ page }) => {
+  let providerFallbackRequests = 0;
+  await page.route("**/api/auth/me", (route) => route.fulfill({
+    status: 401,
+    contentType: "application/json",
+    body: JSON.stringify({ error: "Authentication required." }),
+  }));
+  await page.route("**/api/media/by-tmdb/453395/movie", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({
+      media: { id: "media-453395" },
+      sources: [{ id: "source-1", provider: "direct", sourceType: "direct_https" }],
+    }),
+  }));
+  await page.route("**/api/media/media-453395/playback", (route) => route.fulfill({
+    status: 502,
+    contentType: "application/json",
+    body: JSON.stringify({ error: "unavailable" }),
+  }));
+  await page.route("**/api/vidlink-stream*", (route) => {
+    providerFallbackRequests++;
+    return route.fulfill({ status: 502, contentType: "application/json", body: "{}" });
+  });
+  await page.route("**/api/resolve-stream*", (route) => {
+    providerFallbackRequests++;
+    return route.fulfill({ status: 503, contentType: "application/json", body: "{}" });
+  });
+
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto("/?type=movie&id=453395&title=Doctor%20Strange");
+  await expect(page.getByText("No playable source")).toBeVisible();
+  expect(providerFallbackRequests).toBe(0);
+});
+
+test("media with no registered sources does not fall back to external providers", async ({ page }) => {
+  let providerFallbackRequests = 0;
+  await page.route("**/api/auth/me", (route) => route.fulfill({
+    status: 401,
+    contentType: "application/json",
+    body: JSON.stringify({ error: "Authentication required." }),
+  }));
+  await page.route("**/api/media/by-tmdb/453395/movie", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ media: { id: "media-453395" }, sources: [] }),
+  }));
+  await page.route("**/api/vidlink-stream*", (route) => {
+    providerFallbackRequests++;
+    return route.fulfill({ status: 502, contentType: "application/json", body: "{}" });
+  });
+  await page.route("**/api/resolve-stream*", (route) => {
+    providerFallbackRequests++;
+    return route.fulfill({ status: 503, contentType: "application/json", body: "{}" });
+  });
+
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto("/?type=movie&id=453395&title=Doctor%20Strange");
+  await expect(page.getByText("No playable source")).toBeVisible();
+  expect(providerFallbackRequests).toBe(0);
+});
+
 test("mobile layout has no document horizontal overflow", async ({ page }) => {
   await page.route("**/api/indexed-media*", (route) => route.fulfill({
     contentType: "application/json",

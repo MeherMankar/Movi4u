@@ -427,6 +427,36 @@ button {
   position: relative;
   z-index: 40;
 }
+.auth-bar--player {
+  position: fixed;
+  top: 16px;
+  right: 16px;
+  z-index: 10000;
+}
+.cine-auth-required {
+  position: relative;
+  z-index: 2;
+  width: min(520px, calc(100vw - 32px));
+  padding: 32px;
+  border: 1px solid rgba(255,255,255,.12);
+  border-radius: 12px;
+  background: rgba(20,19,18,.94);
+  text-align: center;
+}
+.cine-auth-required span {
+  color: var(--mov-accent-ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+.cine-auth-required h1 {
+  margin: 8px 0;
+  font-size: clamp(28px, 4vw, 44px);
+  font-weight: 500;
+}
+.cine-auth-required p {
+  color: rgba(255,255,255,.68);
+  line-height: 1.5;
+}
 
 .auth-actions {
   display: flex;

@@ -3,7 +3,7 @@ import bigInt from "big-integer";
 import { Api } from "telegram";
 import { parseByteRange } from "../lib/httpRange";
 import { getTelegramMessage, parseTelegramReference } from "../lib/telegramStream";
-import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
+import { optionalAuth, type AuthenticatedRequest } from "../lib/auth";
 import { verifyPlaybackToken } from "../lib/playbackToken";
 import { getPlaybackSession } from "@workspace/db/mongo";
 import { createHash } from "node:crypto";
@@ -44,12 +44,13 @@ async function handleStream(req: AuthenticatedRequest, res: Response, headOnly: 
   const token = typeof req.query.token === "string" ? req.query.token : "";
   const mediaId = typeof req.query.mediaId === "string" ? req.query.mediaId : undefined;
   const claims = token ? verifyPlaybackToken(token, mediaId, sourceId) : null;
-  if (!claims || claims.userId !== req.authUser?.id) {
+  const playbackUserId = req.authUser?.id || "anonymous";
+  if (!claims || claims.userId !== playbackUserId) {
     res.status(401).json({ error: "Valid playback authorization is required." });
     return;
   }
   const session = await getPlaybackSession(createHash("sha256").update(token).digest("hex"));
-  if (!session || session.sourceId !== sourceId || session.userId !== req.authUser?.id ||
+  if (!session || session.sourceId !== sourceId || session.userId !== playbackUserId ||
       (mediaId && session.mediaId !== mediaId)) {
     res.status(401).json({ error: "Playback authorization expired or revoked." });
     return;
@@ -130,7 +131,7 @@ async function handleStream(req: AuthenticatedRequest, res: Response, headOnly: 
   }
 }
 
-router.get("/telegram/stream/:sourceId", streamInitLimiter, requireAuth, (req: AuthenticatedRequest, res) => handleStream(req, res, false));
-router.head("/telegram/stream/:sourceId", requireAuth, (req: AuthenticatedRequest, res) => handleStream(req, res, true));
+router.get("/telegram/stream/:sourceId", streamInitLimiter, optionalAuth, (req: AuthenticatedRequest, res) => handleStream(req, res, false));
+router.head("/telegram/stream/:sourceId", optionalAuth, (req: AuthenticatedRequest, res) => handleStream(req, res, true));
 
 export default router;

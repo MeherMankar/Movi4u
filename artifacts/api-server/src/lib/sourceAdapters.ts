@@ -112,12 +112,21 @@ export class DirectMediaAdapter implements MediaSourceAdapter {
 
     let current = await assertPublicDestination(source.resolvedUrl);
     for (let redirectCount = 0; redirectCount < 5; redirectCount++) {
-      const response = await fetch(current, {
-        method: "HEAD",
+      let response = await fetch(current, {
+        method: "GET",
         redirect: "manual",
         signal: AbortSignal.timeout(Number(process.env.SOURCE_CHECK_TIMEOUT_MS || 10000)),
         headers: { Range: "bytes=0-0" },
       });
+
+      if (response.status === 400 || response.status === 405) {
+        await response.body?.cancel();
+        response = await fetch(current, {
+          method: "GET",
+          redirect: "manual",
+          signal: AbortSignal.timeout(Number(process.env.SOURCE_CHECK_TIMEOUT_MS || 10000)),
+        });
+      }
 
       if (response.status >= 300 && response.status < 400) {
         const location = response.headers.get("location");
@@ -135,6 +144,8 @@ export class DirectMediaAdapter implements MediaSourceAdapter {
       if (!response.ok && response.status !== 206) {
         return { status: "unavailable", source };
       }
+
+      await response.body?.cancel();
 
       const contentType = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
       const browserCompatible =

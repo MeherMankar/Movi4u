@@ -28,6 +28,7 @@ import { createHash } from "node:crypto";
 import { createRateLimiter } from "../lib/rateLimit";
 import { z } from "zod";
 import { DirectMediaAdapter, TelegramMediaAdapter } from "../lib/sourceAdapters";
+import { logger } from "../lib/logger";
 
 const router: IRouter = Router();
 const playbackLimiter = createRateLimiter({
@@ -272,6 +273,13 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
     }
 
     if (result.status !== "available") {
+      await updateMediaSource(sourceId, {
+        status: result.status,
+        isAvailable: false,
+        lastCheckedAt: new Date(),
+      }).catch((error) => {
+        logger.warn({ err: error instanceof Error ? error.message : String(error), sourceId }, "source status update failed");
+      });
       res.status(result.status === "expired" ? 410 : result.status === "unauthorized" ? 403 : 502).json({
         error: result.status,
       });

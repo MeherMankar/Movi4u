@@ -22,7 +22,13 @@ async function authRequest(path: string, options: RequestInit = {}) {
   });
 }
 
-export default function AuthBar() {
+export default function AuthBar({
+  variant = "rail",
+  onAuthenticated,
+}: {
+  variant?: "rail" | "player";
+  onAuthenticated?: () => void;
+}) {
   const [user, setUser] = useState<AuthUser>(null);
   const [open, setOpen] = useState(false);
   const [email, setEmail] = useState("");
@@ -129,6 +135,7 @@ export default function AuthBar() {
       setUser(data.user);
       setPassword("");
       setOpen(false);
+      onAuthenticated?.();
     } finally {
       setSubmitting(false);
     }
@@ -141,7 +148,7 @@ export default function AuthBar() {
   }
 
   return (
-    <div className="auth-bar" ref={containerRef}>
+    <div className={`auth-bar auth-bar--${variant}`} ref={containerRef}>
       {user ? (
         <div className="auth-actions">
           {user.role === "owner" && (

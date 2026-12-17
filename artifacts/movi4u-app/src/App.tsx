@@ -312,7 +312,7 @@ function ErrorScreen({ poster, title, onRetry }: { poster: string; title: string
           </svg>
         </div>
         <div>
-          <div style={{ fontWeight: 700, fontSize: 17, color: '#fff', marginBottom: 6 }}>Stream unavailable</div>
+          <div style={{ fontWeight: 700, fontSize: 17, color: '#fff', marginBottom: 6 }}>No playable source</div>
           {title && (
             <div style={{ color: 'rgba(255,255,255,0.45)', fontSize: 13, lineHeight: 1.4, overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }}>
               {title}
@@ -1465,6 +1465,20 @@ export default function App() {
       setPlayerMode('vidstack');
       setAppMode('playing');
       return;
+    }
+
+    const registeredLookup = await fetch(
+      mediaId
+        ? `${API_BASE}/media/${encodeURIComponent(mediaId)}/sources`
+        : `${API_BASE}/media/by-tmdb/${encodeURIComponent(tmdbId)}/${encodeURIComponent(type === 'tv' ? 'tv' : 'movie')}`,
+      { credentials: 'include', signal: AbortSignal.timeout(10000) },
+    ).catch(() => null);
+    if (registeredLookup?.ok) {
+      const registeredData = await registeredLookup.json().catch(() => null);
+      if (registeredData?.media && Array.isArray(registeredData.sources)) {
+        setAppMode('error');
+        return;
+      }
     }
 
     const iSrc = buildIframeSrc(season, episode);
