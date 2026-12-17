@@ -21,7 +21,9 @@
     "libsodium-wrappers": "^0.8.2",
     "pino": "^9",
     "pino-http": "^10",
-    "telegram": "^2.26.22"
+    "telegram": "^2.26.22",
+    "bcryptjs": "^3.0.2",
+    "zod": "catalog:"
   },
   "devDependencies": {
     "@types/cookie-parser": "^1.4.10",

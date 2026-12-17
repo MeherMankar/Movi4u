@@ -6,8 +6,15 @@ import { fileURLToPath } from "node:url";
 import { existsSync } from "node:fs";
 import router from "./routes";
 import { logger } from "./lib/logger";
+import cookieParser from "cookie-parser";
+import { createRateLimiter } from "./lib/rateLimit";
 
 const app: Express = express();
+const apiLimiter = createRateLimiter({
+  windowMs: Number(process.env.API_RATE_WINDOW_MS || 15 * 60 * 1000),
+  limit: Number(process.env.API_RATE_LIMIT || 300),
+  name: "api",
+});
 
 app.use(
   pinoHttp({
@@ -28,11 +35,15 @@ app.use(
     },
   }),
 );
-app.use(cors());
+app.use(cors({
+  origin: process.env.PUBLIC_APP_URL || false,
+  credentials: true,
+}));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+app.use(cookieParser());
 
-app.use("/api", router);
+app.use("/api", apiLimiter, router);
 
 // Serve the compiled frontend in production (for Render / Koyeb / Docker deployments)
 if (process.env.NODE_ENV === "production") {

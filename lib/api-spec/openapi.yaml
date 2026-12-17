@@ -13,6 +13,51 @@ tags:
   - name: catalog
     description: TMDB-backed metadata catalog
 paths:
+  /auth/login:
+    post:
+      operationId: login
+      summary: Create an authenticated cookie session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                  minLength: 8
+      responses:
+        "200":
+          description: Login succeeded
+        "400":
+          description: Invalid login input
+        "401":
+          description: Invalid credentials
+        "429":
+          description: Login rate limit exceeded
+  /auth/me:
+    get:
+      operationId: getCurrentUser
+      summary: Get the current authenticated user
+      responses:
+        "200":
+          description: Authenticated user
+        "401":
+          description: Session missing or expired
+  /auth/logout:
+    post:
+      operationId: logout
+      summary: Revoke the current session
+      responses:
+        "200":
+          description: Session revoked
+        "401":
+          description: Session missing or expired
   /media/{id}/playback:
     post:
       operationId: requestMediaPlayback

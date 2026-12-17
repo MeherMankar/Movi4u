@@ -166,3 +166,32 @@ To run isolated MongoDB repository tests against a dedicated test database:
 ```bash
 MONGO_TEST_URI=mongodb://127.0.0.1:27017 MONGO_TEST_DB_NAME=movi4u_test pnpm --filter @workspace/db test
 ```
+
+## Authentication and security
+
+The API uses HttpOnly session cookies, a browser-readable CSRF cookie, bcrypt password hashes, MongoDB-backed session revocation, and HMAC-signed short-lived playback sessions.
+
+Production requires:
+
+```env
+AUTH_SESSION_SECRET=<32+ random characters>
+AUTH_OWNER_EMAIL=<owner email>
+AUTH_OWNER_PASSWORD_HASH=<bcrypt hash>
+MEDIA_STREAM_SECRET=<32+ random characters>
+SESSION_TTL_SECONDS=28800
+MONGO_URI=<MongoDB URI>
+```
+
+Generate the owner password hash with a Node.js command that uses bcrypt:
+
+```bash
+node -e "console.log(require('bcryptjs').hashSync(process.env.PASSWORD, 12))"
+```
+
+Generate secrets with:
+
+```bash
+node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
+```
+
+Public endpoints remain catalogue-only. Administrative and playback-history operations require authentication; owner operations require the `owner` role. Arbitrary URL proxy routes and legacy local media playback return `410 Gone`.

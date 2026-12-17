@@ -3,9 +3,19 @@ import bigInt from "big-integer";
 import { Api } from "telegram";
 import { parseByteRange } from "../lib/httpRange";
 import { getTelegramMessage, parseTelegramReference } from "../lib/telegramStream";
+import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
+import { verifyPlaybackToken } from "../lib/playbackToken";
+import { getPlaybackSession } from "@workspace/db/mongo";
+import { createHash } from "node:crypto";
+import { createRateLimiter } from "../lib/rateLimit";
 
 const router: IRouter = Router();
 const activeStreams = new Set<string>();
+const streamInitLimiter = createRateLimiter({
+  windowMs: Number(process.env.STREAM_RATE_WINDOW_MS || 10 * 60 * 1000),
+  limit: Number(process.env.STREAM_RATE_LIMIT || 120),
+  name: "stream",
+});
 
 function parseMime(document: InstanceType<typeof Api.Document>): string {
   const mime = String(document.mimeType || "").toLowerCase();
@@ -29,8 +39,19 @@ function telegramLocation(document: InstanceType<typeof Api.Document>) {
   });
 }
 
-async function handleStream(req: Request, res: Response, headOnly: boolean) {
+async function handleStream(req: AuthenticatedRequest, res: Response, headOnly: boolean) {
   const sourceId = typeof req.params.sourceId === "string" ? req.params.sourceId : "";
+  const token = typeof req.query.token === "string" ? req.query.token : "";
+  const claims = token ? verifyPlaybackToken(token, undefined, sourceId) : null;
+  if (!claims || claims.userId !== req.authUser?.id) {
+    res.status(401).json({ error: "Valid playback authorization is required." });
+    return;
+  }
+  const session = await getPlaybackSession(createHash("sha256").update(token).digest("hex"));
+  if (!session || session.sourceId !== sourceId || session.userId !== req.authUser?.id) {
+    res.status(401).json({ error: "Playback authorization expired or revoked." });
+    return;
+  }
   const reference = parseTelegramReference(sourceId);
   if (!reference) {
     res.status(404).json({ error: "Invalid Telegram source reference." });
@@ -107,7 +128,7 @@ async function handleStream(req: Request, res: Response, headOnly: boolean) {
   }
 }
 
-router.get("/telegram/stream/:sourceId", (req, res) => handleStream(req, res, false));
-router.head("/telegram/stream/:sourceId", (req, res) => handleStream(req, res, true));
+router.get("/telegram/stream/:sourceId", streamInitLimiter, requireAuth, (req: AuthenticatedRequest, res) => handleStream(req, res, false));
+router.head("/telegram/stream/:sourceId", requireAuth, (req: AuthenticatedRequest, res) => handleStream(req, res, true));
 
 export default router;

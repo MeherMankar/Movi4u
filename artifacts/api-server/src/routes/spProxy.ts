@@ -29,6 +29,8 @@ const DETECT_SCRIPT = `<script>
 // A 404 from SP means the title is not in its library (true from any IP).
 // A 200 means the page exists (the video may or may not stream from that IP).
 router.get("/sp-check", async (req, res) => {
+  res.status(410).json({ error: "This external provider proxy is disabled." });
+  return;
   const raw = req.query.url as string;
   if (!raw) return res.status(400).json({ error: "url required" });
 
@@ -63,6 +65,8 @@ router.get("/sp-check", async (req, res) => {
 // Fetches the SP player page, injects error-detection script, serves it.
 // This makes it same-origin so we can postMessage errors back to our app.
 router.get("/sp-proxy", async (req, res) => {
+  res.status(410).json({ error: "This external provider proxy is disabled." });
+  return;
   const raw = req.query.url as string;
   if (!raw) return res.status(400).send("url required");
 

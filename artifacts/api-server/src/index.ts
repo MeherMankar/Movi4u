@@ -1,6 +1,7 @@
 import app from "./app";
 import { logger } from "./lib/logger";
 import { initializeMongoDatabase, disconnectMongo, getMongoHealth } from "@workspace/db/mongo";
+import { bootstrapOwner } from "./lib/auth";
 
 const rawPort = process.env["PORT"];
 if (!process.env["MONGO_URI"]) {
@@ -13,6 +14,17 @@ if (!Number.isSafeInteger(sourceTimeout) || sourceTimeout < 100 || sourceTimeout
 }
 if (process.env["ENABLE_TELEGRAM_STREAMING"] === "true" && !process.env["MEDIA_STREAM_SECRET"]) {
   throw new Error("MEDIA_STREAM_SECRET is required when ENABLE_TELEGRAM_STREAMING=true.");
+}
+if (process.env.NODE_ENV === "production") {
+  if (!process.env.AUTH_SESSION_SECRET || process.env.AUTH_SESSION_SECRET.length < 32) {
+    throw new Error("AUTH_SESSION_SECRET must contain at least 32 characters in production.");
+  }
+  if (!process.env.AUTH_OWNER_EMAIL || !process.env.AUTH_OWNER_PASSWORD_HASH) {
+    throw new Error("AUTH_OWNER_EMAIL and AUTH_OWNER_PASSWORD_HASH are required in production.");
+  }
+  if (!process.env.MEDIA_STREAM_SECRET || process.env.MEDIA_STREAM_SECRET.length < 32) {
+    throw new Error("MEDIA_STREAM_SECRET must contain at least 32 characters in production.");
+  }
 }
 
 if (!rawPort) {
@@ -30,6 +42,7 @@ if (Number.isNaN(port) || port <= 0) {
 async function start() {
   try {
     await initializeMongoDatabase();
+    await bootstrapOwner();
     logger.info("MongoDB initialized");
   } catch (error) {
     logger.fatal({ err: error instanceof Error ? error.message : String(error) }, "MongoDB initialization failed");

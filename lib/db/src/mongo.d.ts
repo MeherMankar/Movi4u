@@ -44,3 +44,15 @@ export function savePlaybackProgress(input: Record<string, unknown>): Promise<Re
 export function getPlaybackHistory(userId: string, mediaId: string, episodeId?: string): Promise<Record<string, unknown> | null>;
 export function getUserPlaybackHistory(userId: string, limit?: number): Promise<Record<string, unknown>[]>;
 export function deletePlaybackHistory(userId: string, mediaId: string, episodeId?: string): Promise<boolean>;
+export function upsertUser(input: Record<string, unknown>): Promise<Record<string, unknown> | null>;
+export function getUserByEmail(email: string): Promise<Record<string, unknown> | null>;
+export function getUserById(id: string): Promise<Record<string, unknown> | null>;
+export function getAllUsers(limit?: number): Promise<Record<string, unknown>[]>;
+export function updateUserRole(id: string, role: "owner" | "user"): Promise<Record<string, unknown> | null>;
+export function createAuthSession(input: Record<string, unknown>): Promise<Record<string, unknown> | null>;
+export function getAuthSession(tokenHash: string): Promise<Record<string, unknown> | null>;
+export function revokeAuthSession(tokenHash: string): Promise<boolean>;
+export function revokeUserSessions(userId: string): Promise<number>;
+export function createPlaybackSession(input: Record<string, unknown>): Promise<Record<string, unknown> | null>;
+export function getPlaybackSession(tokenHash: string): Promise<Record<string, unknown> | null>;
+export function revokePlaybackSession(tokenHash: string): Promise<boolean>;

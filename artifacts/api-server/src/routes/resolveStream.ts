@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { logger } from "../lib/logger";
+import { requireAuth } from "../lib/auth";
 
 const router = Router();
 
@@ -164,7 +165,7 @@ async function unrestrict(
   return unrestricted.download ?? null;
 }
 
-router.get("/resolve-stream", async (req, res) => {
+router.get("/resolve-stream", requireAuth, async (req, res) => {
   const { imdbId, tmdbId, type, season, episode } = req.query as Record<
     string,
     string

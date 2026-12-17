@@ -80,7 +80,13 @@ export class DirectMediaAdapter implements MediaSourceAdapter {
 
   canResolve(reference: string): boolean {
     try {
-      validatePlaybackUrl(reference);
+      const url = validatePlaybackUrl(reference);
+      if (/^(?:localhost|.*\.localhost)$/i.test(url.hostname)) return false;
+      if (/^(?:10|127)\./.test(url.hostname)) return false;
+      if (/^169\.254\./.test(url.hostname)) return false;
+      if (/^172\.(?:1[6-9]|2\d|3[01])\./.test(url.hostname)) return false;
+      if (/^192\.168\./.test(url.hostname)) return false;
+      if (/^\[?::|^0:/.test(url.hostname)) return false;
       return true;
     } catch {
       return false;

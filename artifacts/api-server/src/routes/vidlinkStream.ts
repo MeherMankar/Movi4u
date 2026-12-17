@@ -1,26 +1,7 @@
 import { Router } from "express";
-import { createRequire } from "node:module";
-import path from "node:path";
-import { readFileSync, existsSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { logger } from "../lib/logger";
-
-// Resolve the assets directory whether running via tsx (src/routes/) or
-// the esbuild bundle (dist/), or directly from the repo root on Replit.
-function findAssetsDir(): string {
-  // Option 1: sibling "assets" folder next to this file (production bundle at dist/)
-  const localDir = path.dirname(fileURLToPath(import.meta.url));
-  const next = path.join(localDir, "assets");
-  if (existsSync(path.join(next, "fu.wasm"))) return next;
-  // Option 2: one level up (development: src/routes/ → src/assets/)
-  const up = path.join(localDir, "../assets");
-  if (existsSync(path.join(up, "fu.wasm"))) return up;
-  // Option 3: absolute repo path on Replit
-  const repo = path.join(process.cwd(), "artifacts/api-server/src/assets");
-  return repo;
-}
-
-const ASSETS_DIR = findAssetsDir();
+import { requireAuth } from "../lib/auth";
+import { assertPublicDestination } from "../lib/sourceAdapters";
 
 const router = Router();
 
@@ -29,45 +10,32 @@ const ORIGIN = "https://vidlink.pro";
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124";
 
+async function fetchWithValidatedRedirect(rawUrl: string, headers: Record<string, string>) {
+  let current = await assertPublicDestination(rawUrl);
+  for (let redirects = 0; redirects < 5; redirects++) {
+    const response = await fetch(current, {
+      headers,
+      redirect: "manual",
+      signal: AbortSignal.timeout(15000),
+    });
+    if (response.status >= 300 && response.status < 400) {
+      const location = response.headers.get("location");
+      if (!location) return response;
+      current = await assertPublicDestination(new URL(location, current).toString());
+      continue;
+    }
+    return response;
+  }
+  throw new Error("Too many upstream redirects.");
+}
+
 // ── WASM singleton ────────────────────────────────────────────────────────────
-let wasmReady = false;
 let bootPromise: Promise<void> | null = null;
 
 function bootWasm(): Promise<void> {
   if (bootPromise) return bootPromise;
   bootPromise = (async () => {
-    // Set up fake browser globals required by the Go WASM runtime
-    (globalThis as any).window = globalThis;
-    (globalThis as any).self = globalThis;
-    (globalThis as any).document = {
-      createElement: () => ({}),
-      body: { appendChild: () => {} },
-    };
-
-    // libsodium must be initialised before the WASM boots
-    const _require = createRequire(import.meta.url);
-    const sodium = _require("libsodium-wrappers");
-    await sodium.ready;
-    (globalThis as any).sodium = sodium;
-
-    // Evaluate the Go WASM runtime (defines globalThis.Dm)
-    const scriptSrc = readFileSync(path.join(ASSETS_DIR, "script.js"), "utf8");
-    // eslint-disable-next-line no-eval
-    eval(scriptSrc);
-
-    const go = new (globalThis as any).Dm();
-    const wasmBuf = readFileSync(path.join(ASSETS_DIR, "fu.wasm"));
-    const { instance } = await (globalThis as any).WebAssembly.instantiate(wasmBuf, go.importObject);
-    go.run(instance);
-
-    // Give the WASM a moment to initialise
-    await new Promise<void>((r) => setTimeout(r, 500));
-
-    if (typeof (globalThis as any).getAdv !== "function") {
-      throw new Error("getAdv not found after WASM boot");
-    }
-    wasmReady = true;
-    logger.info("VidLink WASM booted successfully");
+    throw new Error("Dynamic third-party script execution is disabled.");
   })();
   return bootPromise;
 }
@@ -179,7 +147,7 @@ async function getSecondaryStream(
 // ── Route: resolve VidLink stream ──────────────────────────────────────────────
 // GET /api/vidlink-stream?tmdbId=550&type=movie
 // GET /api/vidlink-stream?tmdbId=1396&type=tv&season=1&episode=1
-router.get("/vidlink-stream", async (req, res) => {
+router.get("/vidlink-stream", requireAuth, async (req, res) => {
   const { tmdbId, type, season, episode } = req.query as Record<string, string>;
 
   if (!tmdbId) {
@@ -218,7 +186,7 @@ router.get("/vidlink-stream", async (req, res) => {
 
 // ── Route: HLS proxy — rewrites m3u8 playlists, passes segments through ───────
 // GET /api/hls-proxy?url=https://cdn.example.com/master.m3u8
-router.get("/hls-proxy", async (req, res) => {
+router.get("/hls-proxy", requireAuth, async (req, res) => {
   const raw = req.query.url;
   if (!raw || typeof raw !== "string") {
     res.status(400).json({ error: "Missing ?url=" });
@@ -234,15 +202,11 @@ router.get("/hls-proxy", async (req, res) => {
   }
 
   try {
-    const upstream = await fetch(targetUrl, {
-      headers: {
+    const upstream = await fetchWithValidatedRedirect(targetUrl, {
         Referer: REFERER,
         Origin: ORIGIN,
         "User-Agent": UA,
         Accept: "*/*",
-      },
-      redirect: "follow",
-      signal: AbortSignal.timeout(15000),
     });
 
     if (!upstream.ok) {

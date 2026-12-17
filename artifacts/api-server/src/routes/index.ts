@@ -11,10 +11,12 @@ import catalogRouter from "./catalog";
 import importedMoviesRouter from "./importedMovies";
 import sourcesRouter from "./sources";
 import telegramStreamRouter from "./telegramStream";
+import authRouter from "./auth";
 
 const router: IRouter = Router();
 
 router.use(healthRouter);
+router.use(authRouter);
 router.use(streamProxyRouter);
 router.use(resolveStreamRouter);
 router.use(videoProxyRouter);

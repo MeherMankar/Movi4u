@@ -25,6 +25,8 @@ function similarity(a: string, b: string): number {
 
 // GET /api/sflix-url?title=&type=movie|tv&season=&episode=
 router.get("/sflix-url", async (req, res) => {
+  res.status(410).json({ error: "This external provider lookup is disabled." });
+  return;
   const { title, type, season, episode } = req.query as Record<string, string>;
   if (!title) return res.status(400).json({ error: "title required" });
 

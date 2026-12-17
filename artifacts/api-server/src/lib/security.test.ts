@@ -1,0 +1,29 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createPlaybackToken, verifyPlaybackToken } from "./playbackToken";
+import { DirectMediaAdapter, validatePlaybackUrl } from "./sourceAdapters";
+import { parseByteRange } from "./httpRange";
+
+test("creates and verifies scoped playback tokens", () => {
+  process.env.MEDIA_STREAM_SECRET = "test-secret-long-enough-for-hmac-signing-123456";
+  const token = createPlaybackToken("media-1", "source-1", "user-1", 300);
+  assert.deepEqual(
+    verifyPlaybackToken(token, "media-1", "source-1"),
+    verifyPlaybackToken(token, "media-1", "source-1"),
+  );
+  assert.equal(verifyPlaybackToken(token, "other-media", "source-1"), null);
+  assert.equal(verifyPlaybackToken(`${token}x`, "media-1", "source-1"), null);
+});
+
+test("rejects malformed and private playback URLs", () => {
+  assert.throws(() => validatePlaybackUrl("file:///tmp/movie.mp4"));
+  assert.throws(() => validatePlaybackUrl("javascript:alert(1)"));
+  assert.throws(() => validatePlaybackUrl("https://user:pass@example.com/movie.mp4"));
+  const adapter = new DirectMediaAdapter();
+  assert.equal(adapter.canResolve("http://127.0.0.1/movie.mp4"), false);
+});
+
+test("keeps valid ranges usable with playback authorization", () => {
+  assert.deepEqual(parseByteRange("bytes=0-2047", 10000), { start: 0, end: 2047 });
+  assert.equal(parseByteRange("bytes=10000-", 10000), null);
+});
