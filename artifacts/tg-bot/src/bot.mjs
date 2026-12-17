@@ -1505,24 +1505,96 @@ function extractSaveQuality(raw) {
 }
 
 /**
- * Search TMDB for a title. Tries preferredType first, then the other.
+ * Score how well a TMDB result matches the query title (0–1).
+ * Higher = better match.
  */
-async function tmdbSaveSearch(title, preferredType) {
-  if (!TMDB_KEY || !title) return null;
-  const order = preferredType === 'tv' ? ['tv', 'movie'] : ['movie', 'tv'];
-  for (const t of order) {
-    try {
-      const url = new URL(`${TMDB_BASE}/search/${t}`);
-      url.searchParams.set('api_key', TMDB_KEY);
-      url.searchParams.set('query', title);
-      url.searchParams.set('language', 'en-US');
-      const res = await fetch(url.toString(), { signal: AbortSignal.timeout(10000) });
-      if (!res.ok) continue;
-      const data = await res.json();
-      const hit = data.results?.[0];
-      if (hit) return { hit, type: t };
-    } catch (_) { /* try next */ }
+function tmdbMatchScore(hit, query) {
+  const q = query.toLowerCase().trim();
+  const candidates = [
+    hit.title, hit.name, hit.original_title, hit.original_name,
+  ].filter(Boolean).map(s => s.toLowerCase().trim());
+
+  // Exact match = 1.0
+  if (candidates.some(c => c === q)) return 1.0;
+
+  // Check if query words are all present in the title
+  const qWords = q.split(/\s+/).filter(w => w.length > 1);
+  for (const c of candidates) {
+    const cWords = c.split(/\s+/);
+    const overlap = qWords.filter(w => cWords.some(cw => cw.startsWith(w))).length;
+    if (overlap === qWords.length) return 0.9;
+    if (overlap / qWords.length >= 0.8) return 0.7;
   }
+
+  // Starts-with match
+  if (candidates.some(c => c.startsWith(q) || q.startsWith(c))) return 0.6;
+
+  return 0;
+}
+
+/**
+ * Search TMDB robustly:
+ * 1. Try preferredType first, then the other
+ * 2. For each type, try up to 3 progressively simpler query variants
+ * 3. Score results and pick the best confident match
+ * 4. Use year to prefer the right version when multiple results exist
+ */
+async function tmdbSaveSearch(title, preferredType, year) {
+  if (!TMDB_KEY || !title) return null;
+
+  // Build query variants from most specific to least
+  // e.g. "Avengers Endgame 2019" → ["Avengers Endgame 2019", "Avengers Endgame", "Avengers"]
+  const cleanTitle = title.trim();
+  const words = cleanTitle.split(/\s+/);
+  const variants = [cleanTitle];
+  // Drop year from end if present
+  const noYear = cleanTitle.replace(/\s+(19|20)\d{2}$/, '').trim();
+  if (noYear !== cleanTitle && noYear.length >= 2) variants.push(noYear);
+  // Try first 3 words if title is long (catches "The Dark Knight Rises" → "The Dark Knight")
+  if (words.length > 3) variants.push(words.slice(0, 3).join(' '));
+  // Try first 2 words as last resort
+  if (words.length > 2) variants.push(words.slice(0, 2).join(' '));
+
+  const order = preferredType === 'tv' ? ['tv', 'movie'] : ['movie', 'tv'];
+
+  for (const t of order) {
+    for (const q of variants) {
+      try {
+        const url = new URL(`${TMDB_BASE}/search/${t}`);
+        url.searchParams.set('api_key', TMDB_KEY);
+        url.searchParams.set('query', q);
+        url.searchParams.set('language', 'en-US');
+        if (year) url.searchParams.set('year', String(year));
+        const res = await fetch(url.toString(), { signal: AbortSignal.timeout(10000) });
+        if (!res.ok) continue;
+        const data = await res.json();
+        const results = data.results ?? [];
+        if (!results.length) continue;
+
+        // Score all results and pick the best one above threshold
+        const scored = results
+          .slice(0, 5)
+          .map(hit => ({ hit, score: tmdbMatchScore(hit, noYear || cleanTitle) }))
+          .sort((a, b) => b.score - a.score);
+
+        const best = scored[0];
+        // Accept if score is good enough, or if it's the only result
+        if (best && (best.score >= 0.6 || results.length === 1)) {
+          return { hit: best.hit, type: t };
+        }
+        // If year matches, accept even a weaker title match
+        if (year && best) {
+          const hitYear = Number(
+            (best.hit.release_date ?? best.hit.first_air_date ?? '').slice(0, 4)
+          );
+          if (hitYear === year && best.score >= 0.4) {
+            return { hit: best.hit, type: t };
+          }
+        }
+      } catch (_) { /* try next variant */ }
+    }
+  }
+
   return null;
 }
 
@@ -1549,7 +1621,8 @@ async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, 
   if (extracted) {
     // If filename contains S01/Season markers, search tv first regardless of hint
     const preferredType = extracted.isSeries ? 'tv' : mediaType;
-    const found = await tmdbSaveSearch(extracted.title, preferredType);
+    const year = extractSaveYear(rawTitle);
+    const found = await tmdbSaveSearch(extracted.title, preferredType, year);
     if (found) {
       tmdbHit = found.hit;
       resolvedType = found.type;
