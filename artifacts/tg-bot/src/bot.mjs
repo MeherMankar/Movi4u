@@ -9,6 +9,7 @@ import { TelegramClient } from 'telegram';
 import { StringSession } from 'telegram/sessions/index.js';
 import { parsePrivateMessageLink, videoExtensionFor } from './importSupport.mjs';
 import { parseFileName } from './fileParser.mjs';
+import { makeSignedCallback, parseSignedCallback, verifyCallbackPayload } from './callbackSecurity.mjs';
 import {
   registerChannel,
   upsertMediaItem,
@@ -47,6 +48,7 @@ import {
   createTelegramSearchSession,
   getTelegramSearchSession,
   deleteTelegramSearchSession,
+  updateTelegramSearchSession,
   getIndexingJobs,
   retryIndexingJob,
 } from '@workspace/db/mongo';
@@ -133,6 +135,20 @@ function cacheSet(key, val) { _cache.set(key, { val, ts: Date.now() }); }
 const _groupSearch = new Map(); // key → { query }
 const _titleRequests = new Map();
 const searchSessions = new Map();
+
+function callbackContext(ctx) {
+  return { botToken: TOKEN, chatId: String(ctx.chat?.id || ''), userId: String(ctx.from?.id || '') };
+}
+
+function signed(prefix, payload, ctx) {
+  return makeSignedCallback(prefix, payload, callbackContext(ctx));
+}
+
+function validSigned(data, prefix, ctx) {
+  const parsed = parseSignedCallback(data, prefix);
+  if (!parsed) return null;
+  return verifyCallbackPayload(parsed.token, parsed.payload, callbackContext(ctx)) ? parsed.payload : null;
+}
 
 async function createSearchSession(ctx, query, filters = {}) {
   const id = randomUUID().replace(/-/g, '').slice(0, 10);
@@ -221,6 +237,20 @@ function buildImdbKeyboard(results, filterType = 'all') {
       rows.push([{
         text: `🎬 ${String(item.title || 'Untitled').slice(0, 52)}${year}`,
         callback_data: `indexed_${id}`,
+      }]);
+    }
+    return rows.length ? rows : null;
+  }
+
+  function buildSignedIndexedKeyboard(items, ctx) {
+    const rows = [];
+    for (const item of items) {
+      const id = String(item.id || '');
+      if (!id) continue;
+      const year = item.releaseYear ? ` (${item.releaseYear})` : '';
+      rows.push([{
+        text: `🎬 ${String(item.title || 'Untitled').slice(0, 52)}${year}`,
+        callback_data: signed('idx', id, ctx),
       }]);
     }
     return rows.length ? rows : null;
@@ -1299,7 +1329,7 @@ bot.command('jobs', async (ctx) => {
     reply_markup: {
       inline_keyboard: jobs.slice(0, 5).filter((job) => ['failed', 'stopped', 'completed'].includes(job.status)).map((job) => [{
         text: `Retry ${String(job.id).slice(-8)}`,
-        callback_data: `jr_${String(job.id).slice(-12)}`,
+        callback_data: signed('jr', String(job.id).slice(-12), ctx),
       }]),
     },
   });
@@ -1801,7 +1831,7 @@ bot.command('parts', async (ctx) => {
   if (!matches.length) return ctx.reply('No confident multipart groups were found.');
   const keyboard = matches.slice(0, 10).map((group) => [{
     text: `${group.mediaTitleKey} (${group.partNumbers.join(', ')})${group.releaseYear ? ` ${group.releaseYear}` : ''}`.slice(0, 60),
-    callback_data: `pg_${String(group.id || '').slice(-12)}`,
+    callback_data: signed('pg', String(group.id || '').slice(-12), ctx),
   }]);
   await ctx.reply('Multipart media:', { reply_markup: { inline_keyboard: keyboard } });
 });
@@ -1816,7 +1846,7 @@ bot.command('search', async (ctx) => {
   if (!session) return ctx.reply('Could not start that search.');
   try {
     const result = await getIndexedMedia({ query, page: 1, limit: 10 });
-    const keyboard = buildIndexedKeyboard(result.results);
+    const keyboard = buildSignedIndexedKeyboard(result.results, ctx);
     if (!keyboard) {
       const suggestions = await suggestIndexedMedia(query, 5).catch(() => []);
       const suggestionText = suggestions.length
@@ -1826,8 +1856,8 @@ bot.command('search', async (ctx) => {
       return;
     }
     const navigation = [];
-    if (result.totalPages > 1) navigation.push({ text: `Page 1/${result.totalPages}`, callback_data: `s_${sessionId}_1` });
-    if (result.totalPages > 1) navigation.push({ text: 'Next ▶', callback_data: `s_${sessionId}_2` });
+    if (result.totalPages > 1) navigation.push({ text: `Page 1/${result.totalPages}`, callback_data: signed('s', `${sessionId}:1`, ctx) });
+    if (result.totalPages > 1) navigation.push({ text: 'Next ▶', callback_data: signed('s', `${sessionId}:2`, ctx) });
     keyboard.push(navigation);
     await ctx.reply(`🔎 <b>Search: ${h(query)}</b>\nPage 1/${result.totalPages}`, {
       parse_mode: 'HTML',
@@ -1851,19 +1881,19 @@ bot.command('browse', async (ctx) => {
       reply_markup: {
         inline_keyboard: [
           [
-            { text: 'All', callback_data: 'browse_all' },
-            { text: 'Movies', callback_data: 'browse_movie' },
-            { text: 'Series', callback_data: 'browse_tv' },
+            { text: 'All', callback_data: signed('browse', 'all:1', ctx) },
+            { text: 'Movies', callback_data: signed('browse', 'movie:1', ctx) },
+            { text: 'Series', callback_data: signed('browse', 'tv:1', ctx) },
           ],
           [
-            { text: '1080p', callback_data: 'browse_1080p' },
-            { text: '720p', callback_data: 'browse_720p' },
-            { text: '2160p', callback_data: 'browse_2160p' },
+            { text: '1080p', callback_data: signed('browse', '1080p:1', ctx) },
+            { text: '720p', callback_data: signed('browse', '720p:1', ctx) },
+            { text: '2160p', callback_data: signed('browse', '2160p:1', ctx) },
           ],
           [
-            { text: 'Hindi', callback_data: 'browse_hindi' },
-            { text: 'English', callback_data: 'browse_english' },
-            { text: 'Unknown', callback_data: 'browse_unknown' },
+            { text: 'Hindi', callback_data: signed('browse', 'hindi:1', ctx) },
+            { text: 'English', callback_data: signed('browse', 'english:1', ctx) },
+            { text: 'Unknown', callback_data: signed('browse', 'unknown:1', ctx) },
           ],
         ],
       },
@@ -1872,49 +1902,56 @@ bot.command('browse', async (ctx) => {
 });
 
 bot.command('filters', async (ctx) => {
+  const sessionId = await createSearchSession(ctx, '');
+  const filterCallback = (kind, value) => signed('ft', `${sessionId}:${kind}:${value}`, ctx);
   await ctx.reply('Choose filters. Filters can be combined in the browse callback menus:', {
     reply_markup: {
       inline_keyboard: [
         [
-          { text: 'Movies', callback_data: 'ft_type_movie' },
-          { text: 'TV Series', callback_data: 'ft_type_tv' },
+          { text: 'Movies', callback_data: filterCallback('type', 'movie') },
+          { text: 'TV Series', callback_data: filterCallback('type', 'tv') },
         ],
         [
-          { text: '360p', callback_data: 'ft_quality_360p' },
-          { text: '480p', callback_data: 'ft_quality_480p' },
-          { text: '720p', callback_data: 'ft_quality_720p' },
+          { text: '360p', callback_data: filterCallback('quality', '360p') },
+          { text: '480p', callback_data: filterCallback('quality', '480p') },
+          { text: '720p', callback_data: filterCallback('quality', '720p') },
         ],
         [
-          { text: '1080p', callback_data: 'ft_quality_1080p' },
-          { text: '2160p', callback_data: 'ft_quality_2160p' },
-          { text: 'Unknown', callback_data: 'ft_quality_unknown' },
+          { text: '1080p', callback_data: filterCallback('quality', '1080p') },
+          { text: '2160p', callback_data: filterCallback('quality', '2160p') },
+          { text: 'Unknown', callback_data: filterCallback('quality', 'unknown') },
         ],
         [
-          { text: 'Hindi', callback_data: 'ft_language_hindi' },
-          { text: 'English', callback_data: 'ft_language_english' },
-          { text: 'Marathi', callback_data: 'ft_language_marathi' },
+          { text: 'Hindi', callback_data: filterCallback('language', 'hindi') },
+          { text: 'English', callback_data: filterCallback('language', 'english') },
+          { text: 'Marathi', callback_data: filterCallback('language', 'marathi') },
         ],
         [
-          { text: 'Tamil', callback_data: 'ft_language_tamil' },
-          { text: 'Telugu', callback_data: 'ft_language_telugu' },
-          { text: 'Other', callback_data: 'ft_language_other' },
+          { text: 'Tamil', callback_data: filterCallback('language', 'tamil') },
+          { text: 'Telugu', callback_data: filterCallback('language', 'telugu') },
+          { text: 'Other', callback_data: filterCallback('language', 'other') },
         ],
         [
-          { text: '2024', callback_data: 'ft_year_2024' },
-          { text: '2023', callback_data: 'ft_year_2023' },
-          { text: '2022', callback_data: 'ft_year_2022' },
+          { text: '2024', callback_data: filterCallback('year', '2024') },
+          { text: '2023', callback_data: filterCallback('year', '2023') },
+          { text: '2022', callback_data: filterCallback('year', '2022') },
         ],
         [
-          { text: 'Season 1', callback_data: 'ft_season_1' },
-          { text: 'Episode 1', callback_data: 'ft_episode_1' },
+          { text: 'Season 1', callback_data: filterCallback('season', '1') },
+          { text: 'Episode 1', callback_data: filterCallback('episode', '1') },
         ],
         [
-          { text: 'WEB-DL', callback_data: 'ft_release_webdl' },
-          { text: 'BluRay', callback_data: 'ft_release_bluray' },
+          { text: 'WEB-DL', callback_data: filterCallback('release', 'webdl') },
+          { text: 'BluRay', callback_data: filterCallback('release', 'bluray') },
         ],
         [
-          { text: 'Telegram', callback_data: 'ft_source_telegram' },
-          { text: 'Direct', callback_data: 'ft_source_direct' },
+          { text: 'Telegram', callback_data: filterCallback('source', 'telegram') },
+          { text: 'Direct', callback_data: filterCallback('source', 'direct') },
+        ],
+        [
+          { text: 'Clear all', callback_data: filterCallback('clear', 'all') },
+          { text: 'Remove type', callback_data: filterCallback('remove', 'type') },
+          { text: 'Remove quality', callback_data: filterCallback('remove', 'quality') },
         ],
       ],
     },
@@ -1934,12 +1971,65 @@ bot.on('callback_query:data', async (ctx) => {
   try { await ctx.answerCallbackQuery(); } catch (_) {}
 
   if (data.startsWith('ft_')) {
-    const [, kind, value] = data.split('_');
-    if (!['type', 'quality', 'language', 'year', 'season', 'episode', 'release', 'source'].includes(kind)) {
+    const payload = validSigned(data, 'ft', ctx);
+    if (!payload) {
+      await ctx.editMessageText('Invalid or unauthorized callback.');
+      return;
+    }
+    const parts = payload.split(':');
+    const [sessionId, kind, value] = parts.length === 3 ? parts : [null, parts[0], parts[1]];
+    if (!['type', 'quality', 'language', 'year', 'season', 'episode', 'release', 'source', 'clear', 'remove'].includes(kind)) {
       await ctx.editMessageText('Invalid filter.');
       return;
     }
-    const options = { page: 1, limit: 10 };
+    if (kind === 'clear') {
+      if (sessionId) await updateTelegramSearchSession(sessionId, { filters: {} }).catch(() => null);
+      await ctx.editMessageText('All filters cleared.');
+      return;
+    }
+    if (kind === 'remove') {
+      if (!['type', 'quality', 'language', 'year', 'season', 'episode', 'release', 'source'].includes(value)) {
+        await ctx.editMessageText('Invalid filter to remove.');
+        return;
+      }
+      if (sessionId) {
+        const session = await getSearchSession(sessionId, ctx);
+        if (!session) {
+          await ctx.editMessageText('Filter session expired.');
+          return;
+        }
+        const filters = { ...(session.filters || {}) };
+        delete filters[value === 'release' ? 'releaseType' : value === 'source' ? 'sourceType' : value];
+        await updateTelegramSearchSession(sessionId, { filters }).catch(() => null);
+        searchSessions.set(sessionId, { ...session, filters });
+      }
+      await ctx.editMessageText(`Removed ${value} filter.`);
+      return;
+    }
+    const allowed = {
+      type: ['movie', 'tv'],
+      quality: ['360p', '480p', '720p', '1080p', '2160p', 'unknown'],
+      language: ['hindi', 'english', 'marathi', 'tamil', 'telugu', 'malayalam', 'kannada', 'bengali', 'other'],
+      year: /^\d{4}$/,
+      season: /^\d{1,2}$/,
+      episode: /^\d{1,3}$/,
+      release: ['webdl', 'bluray'],
+      source: ['telegram', 'direct'],
+    };
+    const validValue = allowed[kind] instanceof RegExp ? allowed[kind].test(value) : allowed[kind].includes(value);
+    if (!validValue) {
+      await ctx.editMessageText('Invalid filter value.');
+      return;
+    }
+    let options = { page: 1, limit: 10 };
+    if (sessionId) {
+      const session = await getSearchSession(sessionId, ctx);
+      if (!session) {
+        await ctx.editMessageText('Filter session expired.');
+        return;
+      }
+      options = { page: 1, limit: 10, ...(session.filters || {}) };
+    }
     if (kind === 'type') options.type = value;
     if (kind === 'quality') options.quality = value;
     if (kind === 'language') options.language = value;
@@ -1948,14 +2038,26 @@ bot.on('callback_query:data', async (ctx) => {
     if (kind === 'episode') options.episode = value;
     if (kind === 'release') options.releaseType = value === 'webdl' ? 'web-dl' : value;
     if (kind === 'source') options.sourceType = value;
+    if (sessionId) {
+      const storedFilters = Object.fromEntries(Object.entries(options).filter(([key]) => !['page', 'limit'].includes(key)));
+      await updateTelegramSearchSession(sessionId, { filters: storedFilters }).catch(() => null);
+      searchSessions.set(sessionId, { ...(await getSearchSession(sessionId, ctx)), filters: storedFilters });
+    }
     try {
       const result = await getIndexedMedia(options);
-      const keyboard = buildIndexedKeyboard(result.results);
+      const keyboard = buildSignedIndexedKeyboard(result.results, ctx);
       if (!keyboard) {
         await ctx.editMessageText(`No indexed media found for ${kind}: ${value}.`);
         return;
       }
-      await ctx.editMessageText(`Indexed media · ${kind}: ${value} · Page 1/${result.totalPages}`, {
+      const active = Object.entries(options)
+        .filter(([key]) => !['page', 'limit'].includes(key))
+        .map(([key, activeValue]) => `${key}=${activeValue}`)
+        .join(', ') || 'none';
+      if (sessionId && result.totalPages > 1) {
+        keyboard.push([{ text: 'Next ▶', callback_data: signed('s', `${sessionId}:2`, ctx) }]);
+      }
+      await ctx.editMessageText(`Indexed media · Active filters: ${active} · Page 1/${result.totalPages}`, {
         reply_markup: { inline_keyboard: keyboard },
       });
     } catch {
@@ -1965,7 +2067,12 @@ bot.on('callback_query:data', async (ctx) => {
   }
 
   if (data.startsWith('pg_')) {
-    const suffix = data.slice(3);
+    const payload = validSigned(data, 'pg', ctx);
+    if (!payload) {
+      await ctx.reply('Invalid or unauthorized callback.');
+      return;
+    }
+    const suffix = payload;
     const groups = await getMediaPartGroups(500).catch(() => []);
     const group = groups.find((item) => String(item.id || '').endsWith(suffix));
     if (!group) {
@@ -1994,11 +2101,16 @@ bot.on('callback_query:data', async (ctx) => {
   }
 
   if (data.startsWith('jr_')) {
+    const payload = validSigned(data, 'jr', ctx);
+    if (!payload) {
+      await ctx.reply('Invalid or unauthorized callback.');
+      return;
+    }
     if (String(ctx.from?.id) !== OWNER_ID) {
       await ctx.reply('Only the application owner can retry indexing jobs.');
       return;
     }
-    const suffix = data.slice(3);
+    const suffix = payload;
     const jobs = await getIndexingJobs(500).catch(() => []);
     const job = jobs.find((item) => String(item.id || '').endsWith(suffix));
     if (!job) {
@@ -2011,7 +2123,12 @@ bot.on('callback_query:data', async (ctx) => {
   }
 
   if (data.startsWith('s_')) {
-    const [, sessionId, pageText] = data.split('_');
+    const payload = validSigned(data, 's', ctx);
+    if (!payload) {
+      await ctx.editMessageText('Invalid or unauthorized callback.');
+      return;
+    }
+    const [sessionId, pageText] = payload.split(':');
     const page = /^\d+$/.test(pageText || '') ? Math.max(1, Number(pageText)) : 1;
     const session = await getSearchSession(sessionId, ctx);
     if (!session) {
@@ -2020,14 +2137,14 @@ bot.on('callback_query:data', async (ctx) => {
     }
     try {
       const result = await getIndexedMedia({ query: session.query, page, limit: 10, ...session.filters });
-      const keyboard = buildIndexedKeyboard(result.results);
+      const keyboard = buildSignedIndexedKeyboard(result.results, ctx);
       if (!keyboard) {
         await ctx.editMessageText('No indexed media found on this page.');
         return;
       }
       const navigation = [];
-      if (page > 1) navigation.push({ text: '◀ Previous', callback_data: `s_${sessionId}_${page - 1}` });
-      if (page < result.totalPages) navigation.push({ text: 'Next ▶', callback_data: `s_${sessionId}_${page + 1}` });
+      if (page > 1) navigation.push({ text: '◀ Previous', callback_data: signed('s', `${sessionId}:${page - 1}`, ctx) });
+      if (page < result.totalPages) navigation.push({ text: 'Next ▶', callback_data: signed('s', `${sessionId}:${page + 1}`, ctx) });
       if (navigation.length) keyboard.push(navigation);
       await ctx.editMessageText(`🔎 <b>Search: ${h(session.query)}</b>\nPage ${page}/${result.totalPages}`, {
         parse_mode: 'HTML',
@@ -2040,8 +2157,12 @@ bot.on('callback_query:data', async (ctx) => {
   }
 
   if (data.startsWith('browse_')) {
-    const rawFilter = data.slice('browse_'.length);
-    const [filter, pagePart = '1'] = rawFilter.split(':');
+    const payload = validSigned(data, 'browse', ctx);
+    if (!payload) {
+      await ctx.editMessageText('Invalid or unauthorized callback.');
+      return;
+    }
+    const [filter, pagePart = '1'] = payload.split(':');
     const page = /^\d+$/.test(pagePart) ? Math.max(1, Number(pagePart)) : 1;
     let type = '';
     let query = '';
@@ -2053,14 +2174,14 @@ bot.on('callback_query:data', async (ctx) => {
     else if (filter !== 'all') query = filter;
     try {
       const indexed = await getIndexedMedia({ type, query, quality, language, page, limit: 10 });
-      const keyboard = buildIndexedKeyboard(indexed.results);
+      const keyboard = buildSignedIndexedKeyboard(indexed.results, ctx);
       if (!keyboard) {
         await ctx.editMessageText('❌ No indexed media found for this filter.');
         return;
       }
       const navigation = [];
-      if (page > 1) navigation.push({ text: '◀ Previous', callback_data: `browse_${filter}:${page - 1}` });
-      if (page < indexed.totalPages) navigation.push({ text: 'Next ▶', callback_data: `browse_${filter}:${page + 1}` });
+      if (page > 1) navigation.push({ text: '◀ Previous', callback_data: signed('browse', `${filter}:${page - 1}`, ctx) });
+      if (page < indexed.totalPages) navigation.push({ text: 'Next ▶', callback_data: signed('browse', `${filter}:${page + 1}`, ctx) });
       if (navigation.length) keyboard.push(navigation);
       await ctx.editMessageText(
         `📂 <b>Indexed media</b>\nFilter: <b>${h(filter)}</b> · Page ${page}/${indexed.totalPages}\n\nTap a title for details:`,
@@ -2073,6 +2194,16 @@ bot.on('callback_query:data', async (ctx) => {
       console.error('browse error:', error?.message || error);
       await ctx.editMessageText('⚠️ Could not load indexed media.');
     }
+    return;
+  }
+
+  if (data.startsWith('idx_')) {
+    const mediaId = validSigned(data, 'idx', ctx);
+    if (!mediaId || !/^[a-zA-Z0-9]+$/.test(mediaId)) {
+      await ctx.reply('Invalid or unauthorized callback.');
+      return;
+    }
+    await sendIndexedMediaDetail(chatId, mediaId);
     return;
   }
 
