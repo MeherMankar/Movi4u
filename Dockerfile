@@ -55,7 +55,8 @@ COPY --from=builder /app/lib/db/src                         ./lib/db/src
 # Production deps only — skips devDependencies and movi4u-app (already compiled)
 RUN pnpm install --no-frozen-lockfile --ignore-scripts --prod \
     --filter @workspace/api-server \
-    --filter @workspace/tg-bot
+    --filter @workspace/tg-bot \
+    --filter @workspace/db
 
 # Compiled API server bundle (includes frontend static files at dist/public)
 COPY --from=builder /app/artifacts/api-server/dist ./artifacts/api-server/dist
