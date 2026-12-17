@@ -1560,20 +1560,29 @@ async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, 
   if (!mediaItem) {
     if (tmdbHit?.id) {
       // Known TMDB title — safe to upsert on the unique (tmdbId, mediaType) index
-      mediaItem = await upsertMediaItem({
-        tmdbId: tmdbHit.id,
-        mediaType: resolvedType,
-        title,
-        releaseYear,
-        posterPath,
-        metadata: {
-          overview: tmdbHit?.overview ?? '',
-          voteAverage: tmdbHit?.vote_average ?? null,
-          genreIds: tmdbHit?.genre_ids ?? [],
-          bypassService: bypass.service,
-          ingestedAt: new Date().toISOString(),
-        },
-      });
+      try {
+        mediaItem = await upsertMediaItem({
+          tmdbId: tmdbHit.id,
+          mediaType: resolvedType,
+          title,
+          releaseYear,
+          posterPath,
+          metadata: {
+            overview: tmdbHit?.overview ?? '',
+            voteAverage: tmdbHit?.vote_average ?? null,
+            genreIds: tmdbHit?.genre_ids ?? [],
+            bypassService: bypass.service,
+            ingestedAt: new Date().toISOString(),
+          },
+        });
+      } catch (err) {
+        if (isDuplicateKeyError(err)) {
+          // Race condition — another request upserted it first; just fetch it
+          mediaItem = await getMediaItemByTmdbId(tmdbHit.id, resolvedType);
+        } else {
+          throw err;
+        }
+      }
     } else {
       // No TMDB match — check by title+type first to avoid creating duplicates,
       // then insert fresh (no tmdbId → never touches the unique index)

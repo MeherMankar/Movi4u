@@ -31,6 +31,7 @@ import {
   findMediaSourceByReference,
   getMediaItemByTmdbId,
   getMongoDb,
+  isDuplicateKeyError,
 } from "@workspace/db/mongo";
 import { DirectMediaAdapter } from "../lib/sourceAdapters";
 
@@ -255,20 +256,28 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
   if (!mediaItem) {
     if (tmdb?.id) {
       // Known TMDB title — safe to upsert on the unique (tmdbId, mediaType) index
-      mediaItem = await upsertMediaItem({
-        tmdbId: tmdb.id,
-        mediaType: resolvedType,
-        title,
-        releaseYear,
-        posterPath,
-        metadata: {
-          overview: tmdb?.overview ?? "",
-          voteAverage: tmdb?.vote_average ?? null,
-          genreIds: tmdb?.genre_ids ?? [],
-          bypassService: bypassResult.service,
-          ingestedAt: new Date().toISOString(),
-        },
-      });
+      try {
+        mediaItem = await upsertMediaItem({
+          tmdbId: tmdb.id,
+          mediaType: resolvedType,
+          title,
+          releaseYear,
+          posterPath,
+          metadata: {
+            overview: tmdb?.overview ?? "",
+            voteAverage: tmdb?.vote_average ?? null,
+            genreIds: tmdb?.genre_ids ?? [],
+            bypassService: bypassResult.service,
+            ingestedAt: new Date().toISOString(),
+          },
+        });
+      } catch (err) {
+        if (isDuplicateKeyError(err)) {
+          mediaItem = await getMediaItemByTmdbId(tmdb.id, resolvedType);
+        } else {
+          throw err;
+        }
+      }
     } else {
       // No TMDB match — query by title+type first, then insert fresh
       // (never pass tmdbId: null to upsertMediaItem — hits the unique index)
