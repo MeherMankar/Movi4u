@@ -20,6 +20,7 @@ import {
   findByTelegramMessage,
   findMediaSourceByReference,
   getMediaItemByTmdbId,
+  getMongoDb,
   getMediaItemById,
   getMediaSourcesByMediaId,
   searchIndexedMedia,
@@ -1576,7 +1577,6 @@ async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, 
     } else {
       // No TMDB match — check by title+type first to avoid creating duplicates,
       // then insert fresh (no tmdbId → never touches the unique index)
-      const { getMongoDb } = await import('@workspace/db/mongo');
       const db = await getMongoDb();
       const existing = await db.collection('mediaItems').findOne({
         title: String(title),
@@ -1584,15 +1584,13 @@ async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, 
         tmdbId: { $exists: false },
       });
       if (existing) {
-        const { default: normalizeDoc } = { default: (d) => d ? { ...d, id: String(d._id), _id: undefined } : null };
-        mediaItem = normalizeDoc(existing);
+        mediaItem = { ...existing, id: String(existing._id), _id: undefined };
       } else {
         mediaItem = await createMediaItem({
-          tmdbId: undefined,
           mediaType: resolvedType,
           title,
           releaseYear,
-          posterPath,
+          posterPath: posterPath ?? null,
           metadata: {
             overview: '',
             bypassService: bypass.service,
