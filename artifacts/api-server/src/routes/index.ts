@@ -14,6 +14,7 @@ import telegramStreamRouter from "./telegramStream";
 import authRouter from "./auth";
 import indexingRouter from "./indexing";
 import directStreamRouter from "./directStream";
+import botIngestRouter from "./botIngest";
 
 const router: IRouter = Router();
 
@@ -32,5 +33,6 @@ router.use(catalogRouter);
 router.use(importedMoviesRouter);
 router.use(sourcesRouter);
 router.use(telegramStreamRouter);
+router.use(botIngestRouter);
 
 export default router;

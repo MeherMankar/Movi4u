@@ -1,0 +1,350 @@
+/**
+ * POST /api/bot/ingest
+ *
+ * Owner-only endpoint (Bot-API-Key auth) that:
+ *  1. Sends the supplied URL to the bypass API → gets DDL/stream links
+ *  2. Auto-detects the movie/series via TMDB using the filename/title returned
+ *  3. Upserts a mediaItem + creates a mediaSource for each resolved link
+ *  4. Returns the saved media + sources
+ *
+ * Auth: X-Bot-Key: <BOT_INGEST_KEY> header (set BOT_INGEST_KEY in env)
+ *
+ * Request body:
+ *  {
+ *    url:         string,            // the link to bypass (required)
+ *    tmdbId?:     number,            // skip auto-detect if you already know it
+ *    mediaType?:  "movie"|"tv",      // hint for TMDB search (default: "movie")
+ *    quality?:    string,            // e.g. "1080p" – applied to all saved sources
+ *    language?:   string,            // e.g. "en"
+ *    force?:      boolean            // bypass cache (default false)
+ *  }
+ */
+
+import { Router, type IRouter, type Request, type Response } from "express";
+import { z } from "zod";
+import { bypassUrl } from "../lib/bypassClient";
+import {
+  upsertMediaItem,
+  createMediaSource,
+  findMediaSourceByReference,
+  getMediaItemByTmdbId,
+} from "@workspace/db/mongo";
+import { DirectMediaAdapter } from "../lib/sourceAdapters";
+
+const router: IRouter = Router();
+
+// ── Bot key auth ──────────────────────────────────────────────────────────────
+function requireBotKey(req: Request, res: Response, next: () => void): void {
+  const key = process.env.BOT_INGEST_KEY;
+  if (!key) {
+    res.status(503).json({ error: "BOT_INGEST_KEY is not configured on the server." });
+    return;
+  }
+  const supplied =
+    (typeof req.headers["x-bot-key"] === "string" ? req.headers["x-bot-key"] : "") ||
+    (typeof req.headers.authorization === "string"
+      ? req.headers.authorization.replace(/^Bearer\s+/i, "")
+      : "");
+  if (!supplied || supplied !== key) {
+    res.status(401).json({ error: "Invalid or missing bot API key." });
+    return;
+  }
+  next();
+}
+
+// ── TMDB helpers ──────────────────────────────────────────────────────────────
+const TMDB_BASE = "https://api.themoviedb.org/3";
+const TMDB_KEY = process.env.TMDB_API_KEY ?? "";
+const TMDB_IMG = "https://image.tmdb.org/t/p/w500";
+
+async function tmdbSearch(query: string, type: "movie" | "tv"): Promise<TmdbResult | null> {
+  if (!TMDB_KEY || !query) return null;
+  const url = new URL(`${TMDB_BASE}/search/${type}`);
+  url.searchParams.set("api_key", TMDB_KEY);
+  url.searchParams.set("query", query);
+  url.searchParams.set("language", "en-US");
+  url.searchParams.set("page", "1");
+  try {
+    const res = await fetch(url.toString(), { signal: AbortSignal.timeout(10_000) });
+    if (!res.ok) return null;
+    const data = await res.json() as { results?: TmdbResult[] };
+    return data.results?.[0] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function tmdbById(tmdbId: number, type: "movie" | "tv"): Promise<TmdbResult | null> {
+  if (!TMDB_KEY) return null;
+  const url = `${TMDB_BASE}/${type}/${tmdbId}?api_key=${TMDB_KEY}&language=en-US`;
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+    if (!res.ok) return null;
+    return await res.json() as TmdbResult;
+  } catch {
+    return null;
+  }
+}
+
+interface TmdbResult {
+  id: number;
+  title?: string;
+  name?: string;
+  original_title?: string;
+  original_name?: string;
+  release_date?: string;
+  first_air_date?: string;
+  overview?: string;
+  poster_path?: string | null;
+  vote_average?: number;
+  genre_ids?: number[];
+}
+
+/**
+ * Extract a clean search title from a raw filename or page title.
+ *
+ * Examples handled:
+ *   "Inception (2010) 1080p BluRay"         → "Inception"
+ *   "The.Dark.Knight.2008.1080p"             → "The Dark Knight"
+ *   "Avengers Endgame 2019 Hindi Dubbed"     → "Avengers Endgame"
+ *   "Breaking.Bad.S01E01.1080p"              → "Breaking Bad"  (TV)
+ *   "Google Drive Files Sharing Platform"    → null (generic hosting title)
+ */
+function extractSearchTitle(raw: string | undefined): string | null {
+  if (!raw || raw.length < 2) return null;
+
+  // Strip common generic hosting page titles
+  const generics = [
+    "google drive files sharing platform",
+    "gdrive",
+    "file sharing",
+    "download page",
+    "index of",
+    "untitled",
+    "unknown",
+  ];
+  const lower = raw.toLowerCase();
+  if (generics.some((g) => lower.includes(g))) return null;
+
+  let title = raw
+    .replace(/\.(mkv|mp4|avi|mov|wmv|flv|webm|ts)$/i, "")  // remove extension
+    .replace(/[\[\(]\d{4}[\]\)].*$/i, "")                   // strip year and everything after
+    .replace(/\b(1080p|720p|480p|2160p|4k|hdr|bluray|webrip|web-dl|dvdrip|hdcam|hindi|english|dubbed|sub|season|complete|pack|s\d{1,2}e\d{1,2})\b.*/i, "")
+    .replace(/[._]/g, " ")                                   // dots/underscores → spaces
+    .replace(/\s+/g, " ")
+    .trim();
+
+  // Extract year if present to help with disambiguation
+  const yearMatch = raw.match(/\b(19\d{2}|20\d{2})\b/);
+  if (yearMatch) {
+    // Keep year for TMDB search accuracy but strip it from the title
+    title = title.replace(yearMatch[1], "").trim();
+  }
+
+  return title.length >= 2 ? title : null;
+}
+
+function extractYear(raw: string | undefined): number | undefined {
+  if (!raw) return undefined;
+  const m = raw.match(/\b(19\d{2}|20\d{2})\b/);
+  return m ? Number(m[1]) : undefined;
+}
+
+function extractQuality(raw: string | undefined): string | null {
+  if (!raw) return null;
+  const m = raw.match(/\b(2160p|4k|1080p|720p|480p|360p)\b/i);
+  return m ? m[1].toLowerCase() : null;
+}
+
+// ── Ingest schema ─────────────────────────────────────────────────────────────
+const ingestSchema = z.object({
+  url: z.string().url("url must be a valid HTTP(S) URL"),
+  tmdbId: z.number().int().positive().optional(),
+  mediaType: z.enum(["movie", "tv"]).default("movie"),
+  quality: z.string().trim().max(50).optional(),
+  language: z.string().trim().max(20).optional(),
+  force: z.boolean().default(false),
+});
+
+// ── Route ─────────────────────────────────────────────────────────────────────
+router.post("/bot/ingest", requireBotKey, async (req, res) => {
+  const parsed = ingestSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid request.", details: parsed.error.flatten() });
+    return;
+  }
+
+  const { url, tmdbId: hintTmdbId, mediaType, quality: hintQuality, language, force } = parsed.data;
+
+  // ── 1. Call bypass API ────────────────────────────────────────────────────
+  let bypassResult;
+  try {
+    bypassResult = await bypassUrl(url, { force });
+  } catch (err) {
+    res.status(502).json({ error: `Bypass API unreachable: ${err instanceof Error ? err.message : String(err)}` });
+    return;
+  }
+
+  if (!bypassResult.success) {
+    res.status(422).json({
+      error: `Bypass failed: ${bypassResult.error}`,
+      errorCode: bypassResult.errorCode,
+      service: bypassResult.service,
+    });
+    return;
+  }
+
+  if (!bypassResult.links.length) {
+    res.status(422).json({
+      error: "Bypass API returned no downloadable links for this URL.",
+      service: bypassResult.service,
+      title: bypassResult.title,
+    });
+    return;
+  }
+
+  // ── 2. Auto-detect TMDB ───────────────────────────────────────────────────
+  let tmdb: TmdbResult | null = null;
+
+  if (hintTmdbId) {
+    tmdb = await tmdbById(hintTmdbId, mediaType);
+  }
+
+  if (!tmdb) {
+    // Try title from bypass result
+    const rawTitle = bypassResult.fileName ?? bypassResult.title;
+    const searchTitle = extractSearchTitle(rawTitle);
+
+    if (searchTitle) {
+      // Try the stated mediaType first, then the other
+      tmdb = await tmdbSearch(searchTitle, mediaType);
+      if (!tmdb && mediaType === "movie") {
+        tmdb = await tmdbSearch(searchTitle, "tv");
+      } else if (!tmdb && mediaType === "tv") {
+        tmdb = await tmdbSearch(searchTitle, "movie");
+      }
+    }
+  }
+
+  // ── 3. Build mediaItem fields ──────────────────────────────────────────────
+  const resolvedType: "movie" | "tv" =
+    tmdb && !tmdb.title && tmdb.name ? "tv" :
+    tmdb && tmdb.title ? "movie" :
+    mediaType;
+
+  const title =
+    tmdb?.title ?? tmdb?.name ?? tmdb?.original_title ?? tmdb?.original_name ??
+    extractSearchTitle(bypassResult.fileName ?? bypassResult.title) ??
+    "Unknown Title";
+
+  const releaseYear = tmdb
+    ? Number((tmdb.release_date ?? tmdb.first_air_date ?? "").slice(0, 4)) || undefined
+    : extractYear(bypassResult.fileName ?? bypassResult.title);
+
+  const posterPath = tmdb?.poster_path ? `${TMDB_IMG}${tmdb.poster_path}` : null;
+
+  // ── 4. Upsert mediaItem ───────────────────────────────────────────────────
+  let mediaItem;
+  if (tmdb?.id) {
+    // Try to find existing first (avoids duplicate key error)
+    mediaItem = await getMediaItemByTmdbId(tmdb.id, resolvedType);
+  }
+
+  if (!mediaItem) {
+    mediaItem = await upsertMediaItem({
+      tmdbId: tmdb?.id,
+      mediaType: resolvedType,
+      title,
+      releaseYear,
+      posterPath,
+      metadata: {
+        overview: tmdb?.overview ?? "",
+        voteAverage: tmdb?.vote_average ?? null,
+        genreIds: tmdb?.genre_ids ?? [],
+        bypassService: bypassResult.service,
+        ingestedAt: new Date().toISOString(),
+      },
+    });
+  }
+
+  if (!mediaItem?.id) {
+    res.status(500).json({ error: "Failed to save media item." });
+    return;
+  }
+
+  const mediaId = String(mediaItem.id);
+  const adapter = new DirectMediaAdapter();
+
+  // ── 5. Save each resolved link as a mediaSource ───────────────────────────
+  const savedSources: Record<string, unknown>[] = [];
+  const skippedSources: { url: string; reason: string }[] = [];
+
+  for (const link of bypassResult.links) {
+    // Validate the URL is a real public HTTP(S) link
+    if (!adapter.canResolve(link.url)) {
+      skippedSources.push({ url: link.url, reason: "not a valid public HTTP(S) URL" });
+      continue;
+    }
+
+    // Avoid duplicate sources
+    const existing = await findMediaSourceByReference("direct", link.url);
+    if (existing) {
+      skippedSources.push({ url: link.url, reason: "already saved" });
+      savedSources.push({ id: existing.id, url: link.url, duplicate: true });
+      continue;
+    }
+
+    const qualityLabel = hintQuality ?? link.quality ?? extractQuality(link.name) ?? null;
+
+    try {
+      const source = await createMediaSource({
+        mediaId,
+        provider: "direct",
+        sourceType: "direct_https",
+        sourceReference: link.url,
+        label: link.name ?? qualityLabel ?? null,
+        quality: qualityLabel,
+        language: language ?? null,
+        container: null,
+        mimeType: null,
+        fileSize: null,
+        duration: null,
+        isActive: true,
+        isAvailable: true,
+        status: "available",
+        supportsRange: false,
+        expiresAt: null,
+        audioLanguages: [],
+        subtitleLanguages: [],
+        format: null,
+        resolution: null,
+      });
+      if (source) savedSources.push({ id: source.id, url: link.url, quality: qualityLabel });
+    } catch (err) {
+      skippedSources.push({ url: link.url, reason: err instanceof Error ? err.message : "db error" });
+    }
+  }
+
+  // ── 6. Respond ────────────────────────────────────────────────────────────
+  res.status(201).json({
+    media: {
+      id: mediaId,
+      tmdbId: mediaItem.tmdbId ?? null,
+      mediaType: mediaItem.mediaType,
+      title: mediaItem.title,
+      releaseYear: mediaItem.releaseYear ?? null,
+      posterPath,
+    },
+    bypass: {
+      service: bypassResult.service,
+      executionTime: bypassResult.executionTime,
+      resolvedLinks: bypassResult.links.length,
+    },
+    sources: {
+      saved: savedSources,
+      skipped: skippedSources,
+    },
+  });
+});
+
+export default router;

@@ -931,7 +931,7 @@ bot.command('help', async (ctx) => {
     `/library — Open your personal library\n` +
     `/web — Open Movi4u in a browser\n` +
     `/request &lt;title&gt; — Ask the owner to add a title\n\n` +
-    `${OWNER_ID ? '/login [qr|sms] — Connect your Telegram account (owner only)\n/logout — Disconnect the userbot account\n/addmovie &lt;private post link&gt; | &lt;title&gt; — Add an authorized video reference\n/import &lt;private post link&gt; | &lt;title&gt; — Legacy import alias\n    /channels — List accessible and registered chats\n/addchannel -1001234567890 — Register a channel\n/removechannel -1001234567890 — Remove a registered channel\n/scan, /sync — Start an incremental background scan\n/scanstatus — Show scan progress\n/stopscan — Stop the active scan\n\n' : ''}` +
+    `${OWNER_ID ? '/login [qr|sms] — Connect your Telegram account (owner only)\n/logout — Disconnect the userbot account\n/save &lt;url&gt; [movie|tv] [quality] [lang] — Bypass a link &amp; add it to the library\n/addmovie &lt;private post link&gt; | &lt;title&gt; — Add an authorized video reference\n/import &lt;private post link&gt; | &lt;title&gt; — Legacy import alias\n/channels — List accessible and registered chats\n/addchannel -1001234567890 — Register a channel\n/removechannel -1001234567890 — Remove a registered channel\n/scan, /sync — Start an incremental background scan\n/scanstatus — Show scan progress\n/stopscan — Stop the active scan\n\n' : ''}` +
     `<b>Each result shows:</b>\n` +
     `• IMDB rating &amp; runtime\n` +
     `• Full plot overview &amp; cast\n` +
@@ -1266,6 +1266,149 @@ bot.command('addmovie', async (ctx) => {
       ctx.chat.id,
       status.message_id,
       `❌ Add movie failed: ${error?.message || 'Unknown error'}`,
+    );
+  }
+});
+
+// ── /save — bypass a URL and add it to the site library (owner only) ─────────
+const BYPASS_API_URL = process.env.BYPASS_API_URL || 'https://api.betafiles.qzz.io';
+const BYPASS_API_KEY = process.env.BYPASS_API_KEY || '';
+const BOT_INGEST_KEY = process.env.BOT_INGEST_KEY || '';
+
+/**
+ * Call the bypass API and return resolved links.
+ * Returns { success, service, title, fileName, links, executionTime } on success
+ * or { success: false, error, errorCode } on failure.
+ */
+async function callBypassApi(url, force = false) {
+  if (!BYPASS_API_KEY) throw new Error('BYPASS_API_KEY is not configured.');
+  const body = JSON.stringify({ url, force });
+  const res = await fetch(`${BYPASS_API_URL}/api/bypass`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-API-Key': BYPASS_API_KEY,
+    },
+    body,
+    signal: AbortSignal.timeout(35000),
+  });
+  const raw = await res.json();
+  if (!res.ok || raw.success === false) {
+    return { success: false, error: raw.error || `HTTP ${res.status}`, errorCode: raw.error_code || 'upstream_error', service: raw.service };
+  }
+  const data = raw.data || {};
+  const links = [];
+  const rawLinks = data.links ?? raw.links ?? [];
+  if (Array.isArray(rawLinks)) {
+    for (const item of rawLinks) {
+      if (typeof item === 'string') links.push({ url: item });
+      else if (item?.url) links.push({ url: item.url, name: item.name, size: item.size, quality: item.quality });
+    }
+  } else if (typeof rawLinks === 'string') {
+    links.push({ url: rawLinks });
+  }
+  return {
+    success: true,
+    service: raw.service || 'unknown',
+    title: typeof raw.title === 'string' ? raw.title : undefined,
+    fileName: data.file_name || raw.title || undefined,
+    fileSize: data.file_size || undefined,
+    links,
+    executionTime: raw.execution_time || '',
+  };
+}
+
+/**
+ * POST to the api-server's /api/bot/ingest endpoint.
+ * Falls back to calling the DB directly when API_BASE_URL is not set
+ * (same-process deployment where both bot and API share the same Node.js process).
+ */
+async function ingestToSite(url, { mediaType = 'movie', quality, language, force = false } = {}) {
+  const apiBase = (process.env.API_BASE_URL || '').replace(/\/$/, '');
+  if (!apiBase || !BOT_INGEST_KEY) {
+    throw new Error('Set API_BASE_URL and BOT_INGEST_KEY to use /save.');
+  }
+  const body = JSON.stringify({ url, mediaType, quality, language, force });
+  const res = await fetch(`${apiBase}/bot/ingest`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Bot-Key': BOT_INGEST_KEY,
+    },
+    body,
+    signal: AbortSignal.timeout(60000),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `Ingest failed (HTTP ${res.status})`);
+  return data;
+}
+
+bot.command('save', async (ctx) => {
+  if (!OWNER_ID || String(ctx.from?.id) !== OWNER_ID || ctx.chat.type !== 'private') {
+    return ctx.reply('This command is only available to the configured bot owner in a private chat.');
+  }
+
+  // Usage: /save <url> [movie|tv] [quality] [language]
+  // e.g.:  /save https://gdflix.dad/file/abc123 movie 1080p en
+  const parts = (ctx.match || '').trim().split(/\s+/);
+  const url = parts[0];
+  if (!url || !url.startsWith('http')) {
+    return ctx.reply(
+      '📎 <b>Usage:</b> <code>/save &lt;url&gt; [movie|tv] [quality] [language]</code>\n\n' +
+      '<b>Examples:</b>\n' +
+      '<code>/save https://gdflix.dad/file/abc123</code>\n' +
+      '<code>/save https://hblinks.lol/xyz movie 1080p en</code>\n\n' +
+      'The bot will:\n' +
+      '1. Extract the direct download/stream link\n' +
+      '2. Auto-detect the movie/series from TMDB\n' +
+      '3. Add it to the site library',
+      { parse_mode: 'HTML' },
+    );
+  }
+
+  const mediaType = ['movie', 'tv'].includes(parts[1]?.toLowerCase()) ? parts[1].toLowerCase() : 'movie';
+  const quality   = parts[2] || null;
+  const language  = parts[3] || null;
+
+  const status = await ctx.reply('⏳ Sending to bypass API...');
+
+  try {
+    const result = await ingestToSite(url, { mediaType, quality, language });
+
+    const { media, bypass, sources } = result;
+    const savedCount  = sources.saved.filter(s => !s.duplicate).length;
+    const dupCount    = sources.saved.filter(s => s.duplicate).length;
+    const skippedCount = sources.skipped.length;
+
+    let msg = `✅ <b>${h(media.title)}</b>`;
+    if (media.releaseYear) msg += ` (${media.releaseYear})`;
+    msg += `\n`;
+    if (media.tmdbId) msg += `📌 TMDB #${media.tmdbId} · <i>${media.mediaType}</i>\n`;
+    msg += `\n`;
+    msg += `🔗 <b>Bypass:</b> ${bypass.service} · ${bypass.resolvedLinks} link(s) · ${bypass.executionTime}\n`;
+    msg += `💾 <b>Saved:</b> ${savedCount} new source(s)`;
+    if (dupCount) msg += ` · ${dupCount} already existed`;
+    if (skippedCount) msg += ` · ${skippedCount} skipped`;
+
+    const keyboard = [];
+    if (media.tmdbId) {
+      const watchUrl = MINI_APP_BASE
+        ? `${MINI_APP_BASE}?type=${media.mediaType}&title=${encodeURIComponent(media.title)}${media.tmdbId ? `&tmdb=${media.tmdbId}` : ''}`
+        : null;
+      if (watchUrl) keyboard.push([{ text: '▶️ Watch on Movi4u', url: watchUrl }]);
+    }
+
+    await ctx.api.editMessageText(ctx.chat.id, status.message_id, msg, {
+      parse_mode: 'HTML',
+      reply_markup: keyboard.length ? { inline_keyboard: keyboard } : undefined,
+    });
+  } catch (err) {
+    console.error('[/save]', err?.message || err);
+    await ctx.api.editMessageText(
+      ctx.chat.id,
+      status.message_id,
+      `❌ <b>Save failed:</b> ${h(err?.message || 'Unknown error')}`,
+      { parse_mode: 'HTML' },
     );
   }
 });

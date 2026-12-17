@@ -1,0 +1,153 @@
+/**
+ * Client for the N2-Bot Bypass API (api.betafiles.qzz.io).
+ *
+ * Endpoint: POST /api/bypass
+ * Auth:     X-API-Key: bp_live_... (or Authorization: Bearer bp_live_...)
+ *
+ * Response shape:
+ *   {
+ *     success: true,
+ *     service: "gdflix",
+ *     title?: "Movie Name (2024)",       // page title — used for TMDB lookup
+ *     data: {
+ *       file_name?: string,
+ *       file_size?: string,
+ *       links: Array<{ url: string, name?: string, size?: string }>
+ *     },
+ *     execution_time: "1.23s"
+ *   }
+ */
+
+export interface BypassLink {
+  url: string;
+  name?: string;
+  size?: string;
+  quality?: string;
+}
+
+export interface BypassResult {
+  success: true;
+  service: string;
+  title?: string;
+  fileName?: string;
+  fileSize?: string;
+  links: BypassLink[];
+  executionTime: string;
+}
+
+export interface BypassError {
+  success: false;
+  error: string;
+  errorCode: string;
+  service?: string;
+}
+
+export type BypassResponse = BypassResult | BypassError;
+
+const BYPASS_API_BASE = process.env.BYPASS_API_URL?.replace(/\/$/, "") ?? "https://api.betafiles.qzz.io";
+const BYPASS_API_KEY = process.env.BYPASS_API_KEY ?? "";
+const BYPASS_TIMEOUT_MS = Number(process.env.BYPASS_TIMEOUT_MS ?? 30_000);
+
+/**
+ * Normalises the raw `data.links` field, which varies by service:
+ *   - Array of { url, name, size } objects  (most services)
+ *   - Array of plain URL strings            (some shorteners)
+ *   - A single URL string                   (rare)
+ *   - Absent / null                         (shortener → further resolved)
+ *
+ * Also handles top-level `link` / `links` fields that some services emit
+ * directly on the response root (extralink-style).
+ */
+function normaliseLinks(data: Record<string, unknown> | null | undefined, root: Record<string, unknown>): BypassLink[] {
+  // Some services put the final URL(s) at the root level
+  const rootLink =
+    typeof root.link === "string" ? root.link :
+    typeof root.url === "string" && root.url !== (root as Record<string, unknown>).input_url ? root.url as string :
+    null;
+
+  const rawLinks: unknown = data?.links ?? root.links ?? (rootLink ? [rootLink] : null);
+
+  if (!rawLinks) return [];
+
+  if (typeof rawLinks === "string") {
+    return [{ url: rawLinks }];
+  }
+
+  if (Array.isArray(rawLinks)) {
+    return rawLinks
+      .map((item): BypassLink | null => {
+        if (typeof item === "string") return { url: item };
+        if (item && typeof item === "object") {
+          const o = item as Record<string, unknown>;
+          const url = typeof o.url === "string" ? o.url :
+                      typeof o.link === "string" ? o.link : null;
+          if (!url) return null;
+          return {
+            url,
+            name: typeof o.name === "string" ? o.name : typeof o.label === "string" ? o.label : undefined,
+            size: typeof o.size === "string" ? o.size : undefined,
+            quality: typeof o.quality === "string" ? o.quality : undefined,
+          };
+        }
+        return null;
+      })
+      .filter((l): l is BypassLink => l !== null && Boolean(l.url));
+  }
+
+  return [];
+}
+
+/**
+ * Sends a URL to the bypass API and returns structured results.
+ * Throws on network errors; returns a BypassError on API-level failures.
+ */
+export async function bypassUrl(url: string, opts: { force?: boolean } = {}): Promise<BypassResponse> {
+  if (!BYPASS_API_KEY) {
+    throw new Error("BYPASS_API_KEY is not configured.");
+  }
+
+  const body = JSON.stringify({ url, force: opts.force ?? false });
+
+  const response = await fetch(`${BYPASS_API_BASE}/api/bypass`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-API-Key": BYPASS_API_KEY,
+    },
+    body,
+    signal: AbortSignal.timeout(BYPASS_TIMEOUT_MS),
+  });
+
+  let raw: Record<string, unknown>;
+  try {
+    raw = await response.json() as Record<string, unknown>;
+  } catch {
+    throw new Error(`Bypass API returned non-JSON response (HTTP ${response.status}).`);
+  }
+
+  if (!response.ok || raw.success === false) {
+    return {
+      success: false,
+      error: typeof raw.error === "string" ? raw.error : `HTTP ${response.status}`,
+      errorCode: typeof raw.error_code === "string" ? raw.error_code : "upstream_error",
+      service: typeof raw.service === "string" ? raw.service : undefined,
+    };
+  }
+
+  const data = (raw.data && typeof raw.data === "object" ? raw.data : null) as Record<string, unknown> | null;
+
+  const fileName: string | undefined =
+    typeof data?.file_name === "string" && data.file_name ? data.file_name :
+    typeof raw.title === "string" && raw.title ? raw.title as string :
+    undefined;
+
+  return {
+    success: true,
+    service: typeof raw.service === "string" ? raw.service : "unknown",
+    title: typeof raw.title === "string" ? raw.title : undefined,
+    fileName,
+    fileSize: typeof data?.file_size === "string" ? data.file_size as string : undefined,
+    links: normaliseLinks(data, raw),
+    executionTime: typeof raw.execution_time === "string" ? raw.execution_time : "",
+  };
+}
