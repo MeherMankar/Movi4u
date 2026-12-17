@@ -237,6 +237,25 @@ HEAD   /api/playback/:mediaId/stream/:sourceId
 
 Direct source URLs and Telegram references are stored in MongoDB. Public source listings expose display metadata only. Direct streams validate redirects and private-network destinations before fetching.
 
+## Frontend detail routes and browser tests
+
+The frontend exposes:
+
+```text
+/movie/:id
+/tv/:id
+/tv/:id/season/:seasonNumber
+```
+
+Movie, TV and season detail components are lazy-loaded. Playwright smoke tests can run with:
+
+```bash
+pnpm --filter @workspace/movi4u-app exec playwright install chromium
+pnpm --filter @workspace/movi4u-app test:e2e
+```
+
+E2E tests use mocked API routes and do not represent live MongoDB, Telegram or media-provider integration.
+
 ## Production operations
 
 See `DEPLOYMENT.md`, `OPERATIONS.md`, `TROUBLESHOOTING.md`, `render.yaml`, and `KOYEB.md` for production deployment.

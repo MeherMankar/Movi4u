@@ -56,6 +56,11 @@ export function savePlaybackProgress(input: Record<string, unknown>): Promise<Re
 export function getPlaybackHistory(userId: string, mediaId: string, episodeId?: string): Promise<Record<string, unknown> | null>;
 export function getUserPlaybackHistory(userId: string, limit?: number): Promise<Record<string, unknown>[]>;
 export function deletePlaybackHistory(userId: string, mediaId: string, episodeId?: string): Promise<boolean>;
+export function addToWatchlist(input: Record<string, unknown>): Promise<Record<string, unknown> | null>;
+export function removeFromWatchlist(userId: string, mediaId: string): Promise<boolean>;
+export function getWatchlistItem(userId: string, mediaId: string): Promise<Record<string, unknown> | null>;
+export function getUserWatchlist(userId: string, limit?: number): Promise<Record<string, unknown>[]>;
+export function getContinueWatching(userId: string, limit?: number): Promise<Record<string, unknown>[]>;
 export function upsertUser(input: Record<string, unknown>): Promise<Record<string, unknown> | null>;
 export function getUserByEmail(email: string): Promise<Record<string, unknown> | null>;
 export function getUserById(id: string): Promise<Record<string, unknown> | null>;

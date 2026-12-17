@@ -13,6 +13,30 @@ tags:
   - name: catalog
     description: TMDB-backed metadata catalog
 paths:
+  /watchlist:
+    get:
+      operationId: getWatchlist
+      summary: Get the authenticated user's watchlist
+      security: [{cookieAuth: []}]
+      responses:
+        "200": {description: Watchlist items}
+        "401": {description: Authentication required}
+    post:
+      operationId: addWatchlistItem
+      summary: Add a media item to the authenticated user's watchlist
+      security: [{cookieAuth: []}]
+      responses:
+        "201": {description: Watchlist item saved}
+        "400": {description: Invalid watchlist input}
+        "401": {description: Authentication required}
+  /playback/continue:
+    get:
+      operationId: getContinueWatching
+      summary: Get authenticated incomplete playback history
+      security: [{cookieAuth: []}]
+      responses:
+        "200": {description: Continue Watching items}
+        "401": {description: Authentication required}
   /media/{mediaId}/sources:
     get:
       operationId: listPublicMediaSources

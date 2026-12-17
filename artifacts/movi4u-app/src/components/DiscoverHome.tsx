@@ -36,16 +36,7 @@ function releaseYear(date: string): string {
 }
 
 function playerUrl(item: { id: number; title: string; posterPath: string | null; releaseDate: string; overview: string }, type: CatalogType) {
-  const params = new URLSearchParams({
-    type,
-    id: String(item.id),
-    title: item.title,
-  });
-  if (item.posterPath) params.set("poster", item.posterPath);
-  if (item.overview) params.set("overview", item.overview);
-  const year = releaseYear(item.releaseDate);
-  if (year) params.set("year", year);
-  return `${import.meta.env.BASE_URL}?${params.toString()}`;
+  return `${import.meta.env.BASE_URL}${type === "movie" ? "movie" : "tv"}/${item.id}`;
 }
 
 export default function DiscoverHome() {

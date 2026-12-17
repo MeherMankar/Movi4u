@@ -16,6 +16,11 @@ import {
   updateSourceHealth,
   findMediaSourceByReference,
   getMediaItemByTmdbId,
+  addToWatchlist,
+  removeFromWatchlist,
+  getWatchlistItem,
+  getUserWatchlist,
+  getContinueWatching,
 } from "@workspace/db/mongo";
 import { requireAuth, requireOwner, type AuthenticatedRequest } from "../lib/auth";
 import { createPlaybackToken } from "../lib/playbackToken";
@@ -29,6 +34,43 @@ const playbackLimiter = createRateLimiter({
   windowMs: Number(process.env.PLAYBACK_RATE_WINDOW_MS || 10 * 60 * 1000),
   limit: Number(process.env.PLAYBACK_RATE_LIMIT || 60),
   name: "playback",
+});
+
+router.get("/watchlist", requireAuth, async (req: AuthenticatedRequest, res) => {
+  const limit = typeof req.query.limit === "string" ? Number(req.query.limit) : 100;
+  res.json({ items: await getUserWatchlist(String(req.authUser?.id), limit) });
+});
+
+router.post("/watchlist", requireAuth, async (req: AuthenticatedRequest, res) => {
+  const parsed = z.object({
+    mediaId: z.string().min(1).max(100),
+    mediaType: z.enum(["movie", "tv", "anime"]),
+  }).safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid watchlist data." });
+    return;
+  }
+  const item = await addToWatchlist({
+    userId: String(req.authUser?.id),
+    mediaId: parsed.data.mediaId,
+    mediaType: parsed.data.mediaType,
+  });
+  res.status(201).json({ item });
+});
+
+router.delete("/watchlist/:mediaId", requireAuth, async (req: AuthenticatedRequest, res) => {
+  const mediaId = typeof req.params.mediaId === "string" ? req.params.mediaId : "";
+  res.json({ deleted: await removeFromWatchlist(String(req.authUser?.id), mediaId) });
+});
+
+router.get("/watchlist/:mediaId", requireAuth, async (req: AuthenticatedRequest, res) => {
+  const mediaId = typeof req.params.mediaId === "string" ? req.params.mediaId : "";
+  res.json({ item: await getWatchlistItem(String(req.authUser?.id), mediaId) });
+});
+
+router.get("/playback/continue", requireAuth, async (req: AuthenticatedRequest, res) => {
+  const limit = typeof req.query.limit === "string" ? Number(req.query.limit) : 100;
+  res.json({ items: await getContinueWatching(String(req.authUser?.id), limit) });
 });
 
 const sourceCreateSchema = z.object({
@@ -112,6 +154,9 @@ router.post("/playback/history", requireAuth, async (req: AuthenticatedRequest, 
       duration: Number(req.body?.duration || 0),
       sourceId: typeof req.body?.sourceId === "string" ? req.body.sourceId : undefined,
       completed: req.body?.completed === true,
+      seriesId: typeof req.body?.seriesId === "string" ? req.body.seriesId : undefined,
+      seasonNumber: Number.isInteger(req.body?.seasonNumber) ? Number(req.body.seasonNumber) : undefined,
+      episodeNumber: Number.isInteger(req.body?.episodeNumber) ? Number(req.body.episodeNumber) : undefined,
     });
     res.json(record);
   } catch (error) {

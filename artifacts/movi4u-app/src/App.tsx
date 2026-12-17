@@ -1258,11 +1258,26 @@ export default function App() {
       });
       setLibraryItem(updated);
       setLibraryError("");
+      if (field === "watchlisted") {
+        const mediaId = tmdbId || imdbId || libraryItem.key;
+        const csrf = document.cookie.split('; ').find((entry) => entry.startsWith('movi4u_csrf='))?.split('=')[1] || '';
+        void fetch(`${API_BASE}/watchlist${updated.watchlisted ? '' : `/${encodeURIComponent(mediaId)}`}`, {
+          method: updated.watchlisted ? 'POST' : 'DELETE',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
+          },
+          body: updated.watchlisted ? JSON.stringify({ mediaId, mediaType: type === 'tv' || type === 'anime' ? 'tv' : 'movie' }) : undefined,
+        }).then((response) => {
+          if (!response.ok) setLibraryError("Watchlist could not be saved to your account.");
+        }).catch(() => setLibraryError("Watchlist could not be saved to your account."));
+      }
     } catch (error) {
       console.error("Could not update the Movi4u library.", error);
       setLibraryError("Could not save your library on this device.");
     }
-  }, [libraryItem]);
+  }, [libraryItem, tmdbId, imdbId, type]);
 
   const updatePlayback = useCallback((position: number, duration: number) => {
     try {
@@ -1273,10 +1288,30 @@ export default function App() {
         duration: position / duration >= 0.95 ? 0 : duration,
         lastPlayedAt: Date.now(),
       }));
+      const mediaId = tmdbId || libraryItem.key;
+      const csrf = document.cookie.split('; ').find((entry) => entry.startsWith('movi4u_csrf='))?.split('=')[1] || '';
+      void fetch(`${API_BASE}/playback/history`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
+        },
+        body: JSON.stringify({
+          mediaId,
+          episodeId: type === 'tv' || type === 'anime' ? `${initSeason}:${initEpisode}` : '',
+          playbackPosition: position,
+          duration,
+          completed: position / duration >= 0.95,
+          seriesId: type === 'tv' || type === 'anime' ? tmdbId : undefined,
+          seasonNumber: type === 'tv' || type === 'anime' ? initSeason : undefined,
+          episodeNumber: type === 'tv' || type === 'anime' ? initEpisode : undefined,
+        }),
+      }).catch(() => {});
     } catch (error) {
       console.warn("Could not save playback position.", error);
     }
-  }, [libraryItem.key]);
+  }, [libraryItem.key, tmdbId, type, initSeason, initEpisode]);
 
   const openLibrary = useCallback(() => window.location.assign(`${import.meta.env.BASE_URL}?library=1`), []);
 
