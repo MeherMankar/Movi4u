@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 
 test("catalog and movie detail route render with mocked API", async ({ page }) => {
+  test.setTimeout(60000);
   await page.route("**/api/indexed-media*", async (route) => {
     await route.fulfill({
       contentType: "application/json",

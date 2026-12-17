@@ -77,7 +77,6 @@
     "zod": "catalog:"
   },
   "dependencies": {
-    "@vidstack/react": "^1.12.13",
-    "webtorrent": "^2.8.5"
+    "@vidstack/react": "^1.12.13"
   }
 }

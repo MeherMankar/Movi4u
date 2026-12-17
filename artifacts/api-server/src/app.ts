@@ -8,8 +8,15 @@ import router from "./routes";
 import { logger } from "./lib/logger";
 import cookieParser from "cookie-parser";
 import { createRateLimiter } from "./lib/rateLimit";
+import helmet from "helmet";
 
 const app: Express = express();
+const trustedProxyHops = Number(process.env.TRUST_PROXY_HOPS || 0);
+app.set("trust proxy", Number.isSafeInteger(trustedProxyHops) && trustedProxyHops > 0 && trustedProxyHops <= 3 ? trustedProxyHops : false);
+const corsOrigins = (process.env.PUBLIC_APP_URL || "")
+  .split(",")
+  .map((origin) => origin.trim())
+  .filter(Boolean);
 const apiLimiter = createRateLimiter({
   windowMs: Number(process.env.API_RATE_WINDOW_MS || 15 * 60 * 1000),
   limit: Number(process.env.API_RATE_LIMIT || 300),
@@ -36,6 +43,20 @@ app.use(
   }),
 );
 app.disable("x-powered-by");
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'", "https://cdn.jsdelivr.net"],
+      styleSrc: ["'self'", "'unsafe-inline'", "https:"],
+      imgSrc: ["'self'", "data:", "blob:", "https:"],
+      mediaSrc: ["'self'", "blob:", "https:"],
+      connectSrc: ["'self'", "https:", "ws:", "wss:"],
+      frameSrc: ["'self'", "https:"],
+      workerSrc: ["'self'", "blob:"],
+    },
+  },
+}));
 app.use((_req, res, next) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("X-Frame-Options", "SAMEORIGIN");
@@ -44,7 +65,10 @@ app.use((_req, res, next) => {
   next();
 });
 app.use(cors({
-  origin: process.env.PUBLIC_APP_URL || false,
+  origin(origin, callback) {
+    if (!origin || corsOrigins.length === 0) return callback(null, true);
+    callback(null, corsOrigins.includes(origin));
+  },
   credentials: true,
 }));
 app.use(express.json({ limit: "100kb" }));

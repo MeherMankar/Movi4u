@@ -17,6 +17,7 @@
     "cookie-parser": "^1.4.7",
     "cors": "^2",
     "express": "^5",
+    "helmet": "^9.0.0",
     "big-integer": "^1.6.52",
     "libsodium-wrappers": "^0.8.2",
     "pino": "^9",

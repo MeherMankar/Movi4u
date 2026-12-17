@@ -12,6 +12,7 @@ test("API responses include baseline security headers", async () => {
     assert.equal(response.headers.get("x-content-type-options"), "nosniff");
     assert.equal(response.headers.get("x-frame-options"), "SAMEORIGIN");
     assert.equal(response.headers.get("referrer-policy"), "strict-origin-when-cross-origin");
+    assert.ok(response.headers.get("content-security-policy"));
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
