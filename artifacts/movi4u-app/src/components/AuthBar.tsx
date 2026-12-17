@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { UserRound } from "lucide-react";
 
 type AuthUser = { id: string; email: string; role: "owner" | "user" } | null;
 
@@ -109,21 +110,21 @@ export default function AuthBar() {
   }
 
   return (
-    <div style={{ position: "fixed", right: 12, top: 12, zIndex: 10000, color: "white", fontFamily: "system-ui" }}>
+    <div className="auth-bar">
       {user ? (
-        <div style={{ display: "flex", gap: 6 }}>
+        <div className="auth-actions">
           {user.role === "owner" && (
-            <button type="button" onClick={() => setPanelOpen((value) => !value)} style={{ border: 0, borderRadius: 8, padding: "8px 10px", background: "rgba(0,0,0,.75)" }}>
-              Indexing
+            <button type="button" className="auth-button" title="Owner panel" aria-label="Open owner panel" onClick={() => setPanelOpen((value) => !value)}>
+              <UserRound size={16} /><span>Owner</span>
             </button>
           )}
-          <button type="button" onClick={logout} style={{ border: 0, borderRadius: 8, padding: "8px 10px", background: "rgba(0,0,0,.75)" }}>
-            {user.role === "owner" ? "Owner" : "Account"} · Logout
+          <button type="button" className="auth-button" title="Log out" aria-label="Log out" onClick={logout}>
+            <UserRound size={16} /><span>Logout</span>
           </button>
         </div>
       ) : (
-        <button type="button" onClick={() => setOpen((value) => !value)} style={{ border: 0, borderRadius: 8, padding: "8px 10px", background: "rgba(0,0,0,.75)" }}>
-          Login
+        <button type="button" className="auth-button" title="Login" aria-label="Login" onClick={() => setOpen((value) => !value)}>
+          <UserRound size={16} /><span>Login</span>
         </button>
       )}
       {open && !user && (

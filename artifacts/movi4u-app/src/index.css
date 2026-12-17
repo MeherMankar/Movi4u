@@ -1,5 +1,149 @@
 @import "tailwindcss";
 
+.auth-bar {
+  position: relative;
+  z-index: 20;
+  justify-self: end;
+  color: #f3efe9;
+  font-family: inherit;
+}
+.auth-actions { display: flex; gap: 8px; }
+.auth-button,
+.auth-form button,
+.owner-channel-form button {
+  min-height: 36px;
+  border: 1px solid rgba(243,239,233,.12);
+  border-radius: 8px;
+  padding: 0 12px;
+  background: #1c1a18;
+  color: #f3efe9;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+}
+.auth-button {
+  min-width: 64px;
+  border-color: transparent;
+  background: transparent;
+  color: #aaa398;
+  text-align: right;
+  padding: 0 4px;
+}
+.auth-button:hover {
+  border-color: transparent;
+  background: transparent;
+  color: #f3efe9;
+}
+.auth-form {
+  position: absolute;
+  right: 0;
+  top: 44px;
+  width: 260px;
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid rgba(243,239,233,.10);
+  border-radius: 12px;
+  background: #141312;
+  box-shadow: 0 8px 24px rgba(0,0,0,.22);
+}
+.auth-form input,
+.owner-channel-form input {
+  min-height: 36px;
+  border: 1px solid rgba(243,239,233,.12);
+  border-radius: 8px;
+  padding: 0 10px;
+  background: #1c1a18;
+  color: #f3efe9;
+  font: inherit;
+  font-size: 13px;
+}
+.auth-error { color: #e5484d; font-size: 12px; }
+.owner-panel {
+  position: absolute;
+  right: 0;
+  top: 44px;
+  width: 320px;
+  max-height: 70vh;
+  overflow: auto;
+  display: grid;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid rgba(243,239,233,.10);
+  border-radius: 12px;
+  background: #141312;
+}
+.owner-channel-form { display: flex; gap: 8px; }
+.owner-channel-form input { min-width: 0; flex: 1; }
+.owner-panel-label { color: #aaa398; font-size: 12px; }
+.owner-panel-row,
+.owner-job-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  border-top: 1px solid rgba(243,239,233,.10);
+  padding-top: 8px;
+  margin-top: 8px;
+  font-size: 13px;
+}
+.owner-job-row { grid-template-columns: 1fr; }
+.owner-panel-row-actions { display: flex; gap: 6px; }
+.owner-panel-row-actions button {
+  min-height: 32px;
+  border: 1px solid rgba(243,239,233,.10);
+  border-radius: 6px;
+  padding: 0 8px;
+  background: #1c1a18;
+  color: #f3efe9;
+  font: inherit;
+  font-size: 12px;
+}
+.discover-account-control {
+  margin-top: 4px;
+  padding-bottom: 0;
+}
+.discover-account-control .auth-bar {
+  justify-self: start;
+}
+.discover-account-control .auth-actions {
+  flex-direction: column;
+  gap: 4px;
+}
+.discover-account-control .auth-button {
+  width: 52px;
+  height: 52px;
+  min-width: 52px;
+  min-height: 52px;
+  max-height: 52px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #aaa398;
+  padding: 0;
+  text-align: center;
+  font-size: 10px;
+}
+.discover-account-control .auth-button span {
+  display: block;
+  font-size: 10px;
+  line-height: 12px;
+}
+.discover-account-control .auth-button:hover {
+  background: #262421;
+  color: #f3efe9;
+}
+.discover-account-control .auth-form,
+.discover-account-control .owner-panel {
+  left: 48px;
+  right: auto;
+  top: 0;
+}
+
 .discover-poster-link {
   display: block;
   height: 100%;
@@ -14,9 +158,7 @@
   color: #fff;
   text-align: center;
   font-weight: 800;
-  background:
-    radial-gradient(circle at 50% 20%, rgba(229,9,20,.22), transparent 38%),
-    linear-gradient(145deg, #252525, #111);
+  background: #1c1a18;
 }
 
 .detail-shell {
@@ -25,7 +167,7 @@
   overflow-y: auto;
   background: #080808;
   color: #fff;
-  padding: 96px 24px 48px;
+  padding: 64px 24px 48px;
 }
 .detail-backdrop {
   position: absolute;
@@ -73,6 +215,8 @@
 .episode-card p { color:#bbb;margin:6px 0;line-height:1.4; }
 .episode-card small { color:#888; }
 @media (max-width:700px) {
+  .auth-bar { flex: 0 0 auto; }
+  .discover-library-link { display: none; }
   .detail-shell { padding:72px 16px 32px; }
   .detail-content { grid-template-columns:120px minmax(0,1fr); gap:16px; }
   .detail-poster { width:120px; }
@@ -1034,7 +1178,9 @@ button { -webkit-tap-highlight-color: transparent; outline: none; }
   position: sticky;
   top: 0;
   z-index: 5;
-  display: flex;
+  display: grid;
+  grid-template-columns: 120px minmax(220px, 620px) 64px;
+  justify-content: space-between;
   align-items: center;
   gap: 20px;
   width: min(100%, 1600px);
@@ -1057,7 +1203,7 @@ button { -webkit-tap-highlight-color: transparent; outline: none; }
   gap: 10px;
   flex: 1;
   min-width: 0;
-  max-width: 900px;
+  max-width: 620px;
   height: 48px;
   padding: 4px 12px;
   border: 1px solid var(--catalog-line);
@@ -1153,11 +1299,14 @@ button { -webkit-tap-highlight-color: transparent; outline: none; }
   flex: 0 0 52px;
   align-items: center;
   justify-content: center;
+  flex-direction: column;
+  gap: 2px;
   width: 52px;
+  height: 52px;
   min-height: 52px;
-  padding: 0;
+  padding: 4px 0;
   border: 0;
-  border-radius: 14px;
+  border-radius: 8px;
   background: transparent;
   color: var(--catalog-secondary);
   cursor: pointer;
@@ -1174,7 +1323,7 @@ button { -webkit-tap-highlight-color: transparent; outline: none; }
   background: var(--mov-accent);
   color: var(--mov-accent-contrast);
 }
-.discover-side-text { display: none; }
+.discover-side-text { display: block; font-size: 10px; line-height: 12px; }
 .discover-content { min-width: 0; padding: 22px 0 40px; }
 .discover-intro { padding: 0 0 20px; }
 .discover-intro h1 {
@@ -1567,8 +1716,42 @@ button { -webkit-tap-highlight-color: transparent; outline: none; }
   .discover-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); gap: 20px 14px; }
 }
 @media (max-width: 680px) {
+  .discover-account-control {
+    margin: 0 0 0 auto;
+    padding: 0;
+  }
+  .discover-account-control .auth-actions {
+    flex-direction: row;
+  }
+  .discover-account-control .auth-button {
+    width: 48px;
+    height: 48px;
+    min-width: 48px;
+    min-height: 48px;
+    max-height: 48px;
+    flex-direction: row;
+    justify-content: center;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    padding: 0;
+    text-align: center;
+  }
+  .discover-account-control .auth-button span {
+    display: none;
+  }
+  .discover-account-control .auth-form,
+  .discover-account-control .owner-panel {
+    left: auto;
+    right: 0;
+    top: 44px;
+  }
   .discover-shell { padding-right: 16px; padding-left: 16px; }
-  .discover-header { min-height: 64px; gap: 8px; }
+  .discover-header {
+    grid-template-columns: 72px minmax(0, 1fr) 56px;
+    min-height: 64px;
+    gap: 8px;
+  }
   .discover-shell::-webkit-scrollbar-thumb { background: var(--catalog-scrollbar-thumb); }
   .discover-shell::-webkit-scrollbar-thumb:hover { background: var(--catalog-scrollbar-thumb-hover); }
   .discover-brand { flex: 0 0 auto; font-size: 14px; }

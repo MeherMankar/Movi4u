@@ -1,6 +1,5 @@
 import { createRoot } from "react-dom/client";
 import App from "./App";
-import AuthBar from "./components/AuthBar";
 import { Route, Switch, Router } from "wouter";
 import { lazy, Suspense } from "react";
 const MovieDetail = lazy(() => import("./components/MovieDetail"));
@@ -10,7 +9,6 @@ import "./index.css";
 
 createRoot(document.getElementById("root")!).render(
   <>
-    <AuthBar />
     <Router>
       <Switch>
         <Route path="/movie/:id"><Suspense fallback={<div className="detail-loading">Loading…</div>}><MovieDetail /></Suspense></Route>

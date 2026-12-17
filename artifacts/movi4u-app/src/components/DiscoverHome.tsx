@@ -1,7 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Clapperboard, Search, Tv } from "lucide-react";
-import LocalVideoPlayer from "./LocalVideoPlayer";
-import ThemeToggle from "./ThemeToggle";
+import AuthBar from "./AuthBar";
 
 type CatalogType = "" | "movie" | "tv";
 
@@ -87,9 +86,6 @@ export default function DiscoverHome() {
           {term && <button type="button" className="discover-search-clear" onClick={() => { setTerm(""); setQuery(""); setPage(1); }}>Clear</button>}
           <button type="submit" className="discover-search-submit">Search</button>
         </form>
-        <LocalVideoPlayer />
-        <ThemeToggle />
-        <a className="discover-library-link" href={`${import.meta.env.BASE_URL}?library=1`}>My library</a>
       </header>
 
       <div className="discover-layout">
@@ -103,6 +99,7 @@ export default function DiscoverHome() {
           <button className={`discover-side-link${type === "tv" ? " is-active" : ""}`} type="button" onClick={() => { setType("tv"); setPage(1); }} aria-pressed={type === "tv"}>
             <Tv size={19} aria-hidden="true" /><span className="discover-side-text">Series</span>
           </button>
+          <div className="discover-account-control"><AuthBar /></div>
         </aside>
 
         <section className="discover-content" aria-labelledby="discover-title">
