@@ -2,11 +2,10 @@ import app from "./app";
 import { logger } from "./lib/logger";
 import { initializeMongoDatabase, disconnectMongo, getMongoHealth } from "@workspace/db/mongo";
 import { bootstrapOwner } from "./lib/auth";
+import { validateProductionConfig } from "./lib/config";
 
 const rawPort = process.env["PORT"];
-if (!process.env["MONGO_URI"]) {
-  throw new Error("MONGO_URI environment variable is required.");
-}
+validateProductionConfig();
 
 const sourceTimeout = Number(process.env["SOURCE_CHECK_TIMEOUT_MS"] || 10000);
 if (!Number.isSafeInteger(sourceTimeout) || sourceTimeout < 100 || sourceTimeout > 120000) {

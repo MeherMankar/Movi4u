@@ -2,7 +2,7 @@ import type { Db, MongoClient } from "mongodb";
 export interface MongoConnection { client: MongoClient; db: Db }
 export interface MongoHealth { connected: boolean }
 export function isDuplicateKeyError(error: unknown): boolean;
-export function connectMongo(options?: { uri?: string; dbName?: string; serverSelectionTimeoutMS?: number; connectTimeoutMS?: number }): Promise<MongoConnection>;
+export function connectMongo(options?: { uri?: string; dbName?: string; serverSelectionTimeoutMS?: number; connectTimeoutMS?: number; maxPoolSize?: number; minPoolSize?: number; retryWrites?: boolean }): Promise<MongoConnection>;
 export function getMongoDb(): Promise<Db>;
 export function initializeMongoDatabase(options?: { uri?: string; dbName?: string; serverSelectionTimeoutMS?: number; connectTimeoutMS?: number }): Promise<Db>;
 export function getMongoHealth(): Promise<MongoHealth>;

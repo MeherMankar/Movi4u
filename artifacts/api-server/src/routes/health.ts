@@ -5,15 +5,23 @@ import { getMongoHealth } from "@workspace/db/mongo";
 const router: IRouter = Router();
 
 router.get("/healthz", async (_req, res) => {
-  const health = await getMongoHealth();
-  const data = HealthCheckResponse.parse({ status: health.connected ? "ok" : "degraded" });
+  const data = HealthCheckResponse.parse({ status: "ok" });
   res.json(data);
 });
 
 router.get("/health", async (_req, res) => {
-  const health = await getMongoHealth();
-  const data = HealthCheckResponse.parse({ status: health.connected ? "ok" : "degraded" });
+  const data = HealthCheckResponse.parse({ status: "ok" });
   res.json(data);
 });
+
+router.get("/ready", async (_req, res) => {
+  const health = await getMongoHealth();
+  if (!health.connected) {
+    res.status(503).json({ status: "not_ready", ready: false });
+    return;
+  }
+  res.json({ status: "ok", ready: true });
+});
+
 
 export default router;

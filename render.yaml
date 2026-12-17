@@ -53,3 +53,59 @@ services:
         value: "false"
     healthCheckPath: /api/health
     autoDeploy: false
+  - type: worker
+    name: movi4u-telegram-bot
+    runtime: docker
+    dockerfilePath: Dockerfile
+    dockerContext: .
+    plan: free
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "10000"
+      - key: MONGO_URI
+        sync: false
+      - key: MONGO_DB_NAME
+        value: movi4u
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TMDB_API_KEY
+        sync: false
+      - key: OWNER_ID
+        sync: false
+      - key: PLAYER_URL
+        sync: false
+      - key: RUN_API
+        value: "false"
+      - key: RUN_BOT
+        value: "true"
+      - key: RUN_INDEXER
+        value: "false"
+  - type: worker
+    name: movi4u-telegram-indexer
+    runtime: docker
+    dockerfilePath: Dockerfile
+    dockerContext: .
+    plan: free
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "10000"
+      - key: MONGO_URI
+        sync: false
+      - key: MONGO_DB_NAME
+        value: movi4u
+      - key: TELEGRAM_API_ID
+        sync: false
+      - key: TELEGRAM_API_HASH
+        sync: false
+      - key: TELEGRAM_USERBOT_SESSION
+        sync: false
+      - key: RUN_API
+        value: "false"
+      - key: RUN_BOT
+        value: "false"
+      - key: RUN_INDEXER
+        value: "true"

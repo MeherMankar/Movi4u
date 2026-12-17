@@ -236,3 +236,7 @@ HEAD   /api/playback/:mediaId/stream/:sourceId
 ```
 
 Direct source URLs and Telegram references are stored in MongoDB. Public source listings expose display metadata only. Direct streams validate redirects and private-network destinations before fetching.
+
+## Production operations
+
+See `DEPLOYMENT.md`, `OPERATIONS.md`, `TROUBLESHOOTING.md`, `render.yaml`, and `KOYEB.md` for production deployment.
