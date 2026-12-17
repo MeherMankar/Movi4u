@@ -17,6 +17,9 @@ import {
   findByTelegramMessage,
   setChannelIndexingStatus,
   updateChannelCheckpoint,
+  upsertMediaItem,
+  createMediaSource,
+  findMediaSourceByReference,
 } from "@workspace/db/mongo";
 
 const apiId = Number(process.env.TELEGRAM_API_ID);
@@ -100,6 +103,54 @@ async function scanJob(job) {
           sourceType: "telegram_document",
           container: extension,
         });
+        const rawTitle = String(filenameAttribute?.fileName || message.message || "").trim();
+        const title = rawTitle
+          ? rawTitle.replace(/\.[^.]+$/, "").replace(/[._]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 300)
+          : `Telegram media ${messageId}`;
+        const mediaItem = await upsertMediaItem({
+          mediaType: "movie",
+          title,
+          releaseYear: undefined,
+          posterPath: null,
+          metadata: {
+            telegramChatId: chatId,
+            telegramMessageId: messageId,
+            sourceType: "telegram_document",
+          },
+        });
+        const sourceReference = `telegram:channel:${chatId}:${messageId}`;
+        let mediaSource = await findMediaSourceByReference("telegram", sourceReference);
+        if (!mediaSource && mediaItem?.id) {
+          mediaSource = await createMediaSource({
+            mediaId: String(mediaItem.id),
+            provider: "telegram",
+            sourceType: "telegram",
+            sourceReference,
+            label: title,
+            quality: null,
+            resolution: null,
+            language: null,
+            container: extension,
+            mimeType: String(document.mimeType || "").toLowerCase() || null,
+            fileSize: Number(document.size) || null,
+            isActive: true,
+            isAvailable: true,
+            status: "available",
+            supportsRange: true,
+            expiresAt: null,
+          });
+        }
+        if (mediaSource?.id) {
+          await upsertTelegramMedia({
+            sourceId: String(mediaSource.id),
+            telegramChatId: chatId,
+            telegramMessageId: messageId,
+            fileReference: sourceReference,
+            fileUniqueId: document.id ? String(document.id) : null,
+            fileSize: Number(document.size) || null,
+            mimeType: String(document.mimeType || "").toLowerCase() || null,
+          });
+        }
         discovered++;
       } catch {
         failed++;

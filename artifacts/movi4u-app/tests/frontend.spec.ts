@@ -1,11 +1,11 @@
 import { test, expect } from "@playwright/test";
 
 test("catalog and movie detail route render with mocked API", async ({ page }) => {
-  await page.route("**/api/catalog*", async (route) => {
+  await page.route("**/api/indexed-media*", async (route) => {
     await route.fulfill({
       contentType: "application/json",
       body: JSON.stringify({
-        results: [{ id: 550, title: "Fight Club", overview: "Test overview", posterPath: null, releaseDate: "1999-10-15", voteAverage: 8.4, originalLanguage: "en", genreIds: [18] }],
+        results: [{ id: "media-550", tmdbId: 550, mediaType: "movie", title: "Fight Club", releaseYear: 1999, overview: "Test overview", sourceCount: 1 }],
         page: 1,
         totalPages: 1,
         totalResults: 1,

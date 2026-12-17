@@ -90,9 +90,7 @@ export default function MovieDetail() {
 
   return (
     <main className="detail-shell">
-      {movie.backdropPath && <div className="detail-backdrop" style={{ backgroundImage: `url(${imageUrl(movie.backdropPath, "w780")})` }} />}
       <section className="detail-content">
-        {movie.posterPath && <img className="detail-poster" src={imageUrl(movie.posterPath, "w342")} alt={movie.title} />}
         <div className="detail-copy">
           <p className="detail-eyebrow">Movie</p>
           <h1>{movie.title}</h1>

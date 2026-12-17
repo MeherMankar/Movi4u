@@ -16,6 +16,7 @@ export function deleteMediaItem(id: string): Promise<boolean>;
 export function createMediaSource(input: Record<string, unknown>): Promise<Record<string, unknown> | null>;
 export function getMediaSourceById(id: string): Promise<Record<string, unknown> | null>;
 export function getMediaSourcesByMediaId(mediaId: string): Promise<Record<string, unknown>[]>;
+export function getIndexedMedia(options?: { type?: string; query?: string; page?: number; limit?: number }): Promise<{ results: Record<string, unknown>[]; page: number; totalPages: number; totalResults: number }>;
 export function findMediaSourceByReference(provider: string, sourceReference: string): Promise<Record<string, unknown> | null>;
 export function updateMediaSource(id: string, changes: Record<string, unknown>): Promise<Record<string, unknown> | null>;
 export function deleteMediaSource(id: string): Promise<boolean>;

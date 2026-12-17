@@ -44,9 +44,7 @@ export default function TvDetail() {
 
   return (
     <main className="detail-shell">
-      {detail.backdropPath && <div className="detail-backdrop" style={{ backgroundImage: `url(https://image.tmdb.org/t/p/w780${detail.backdropPath})` }} />}
       <section className="detail-content">
-        {detail.posterPath && <img className="detail-poster" src={`https://image.tmdb.org/t/p/w342${detail.posterPath}`} alt={detail.title} />}
         <div className="detail-copy">
           <p className="detail-eyebrow">TV Series</p>
           <h1>{detail.title}</h1>

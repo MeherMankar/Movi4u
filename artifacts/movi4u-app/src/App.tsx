@@ -133,22 +133,23 @@ interface RegisteredSourceOption {
   format?: string | null;
 }
 
-async function resolveRegisteredSources(tmdbId: string, type: string, sourceId?: string) {
-  if (!tmdbId) return null;
+async function resolveRegisteredSources(tmdbId: string, type: string, sourceId?: string, mediaId?: string) {
   try {
-    const lookup = await fetch(`${API_BASE}/media/by-tmdb/${encodeURIComponent(tmdbId)}/${encodeURIComponent(type === 'tv' ? 'tv' : 'movie')}`, {
+    const lookup = await fetch(mediaId
+      ? `${API_BASE}/media/${encodeURIComponent(mediaId)}/sources`
+      : `${API_BASE}/media/by-tmdb/${encodeURIComponent(tmdbId)}/${encodeURIComponent(type === 'tv' ? 'tv' : 'movie')}`, {
       credentials: 'include',
       signal: AbortSignal.timeout(10000),
     });
     if (!lookup.ok) return null;
     const data = await lookup.json();
-    const mediaId = data?.media?.id as string | undefined;
+    const resolvedMediaId = (data?.media?.id as string | undefined) || mediaId;
     const sources = (data?.sources as RegisteredSourceOption[] | undefined) || [];
     const source = sourceId ? sources.find((item) => item.id === sourceId) : sources[0];
-    if (!mediaId || !source?.id) return null;
+    if (!resolvedMediaId || !source?.id) return null;
 
     const csrf = document.cookie.split('; ').find((entry) => entry.startsWith('movi4u_csrf='))?.split('=')[1] || '';
-    const response = await fetch(`${API_BASE}/media/${encodeURIComponent(mediaId)}/playback`, {
+    const response = await fetch(`${API_BASE}/media/${encodeURIComponent(resolvedMediaId)}/playback`, {
       method: 'POST',
       credentials: 'include',
       headers: {
@@ -164,7 +165,7 @@ async function resolveRegisteredSources(tmdbId: string, type: string, sourceId?:
       const reference = playback.metadata?.reference as string | undefined;
       if (!reference) return null;
       return {
-        src: `${API_BASE}/telegram/stream/${encodeURIComponent(reference)}?token=${encodeURIComponent(playback.playbackToken)}&mediaId=${encodeURIComponent(mediaId)}`,
+        src: `${API_BASE}/telegram/stream/${encodeURIComponent(reference)}?token=${encodeURIComponent(playback.playbackToken)}&mediaId=${encodeURIComponent(resolvedMediaId)}`,
         mimeType: playback.mimeType || 'video/mp4',
         sources,
         activeSource: source,
@@ -1168,6 +1169,7 @@ export default function App() {
   const sourceId = p.get('source') || '';
   const type    = p.get('type')    || 'movie';
   const tmdbId  = p.get('id')      || '';
+  const mediaId = p.get('mediaId') || '';
   const title    = p.get('title')    || '';
   const poster   = p.get('poster')   || '';
   const overview = p.get('overview') || '';
@@ -1454,7 +1456,7 @@ export default function App() {
       return;
     }
 
-    const registered = await resolveRegisteredSources(tmdbId, type);
+    const registered = await resolveRegisteredSources(tmdbId, type, undefined, mediaId);
     if (registered) {
       setDirectMimeType(registered.mimeType);
       setDirectSrc(registered.src);
@@ -1526,7 +1528,7 @@ export default function App() {
   }, [sourceId, tmdbId, type, imdbId, isTV, buildIframeSrc]);
 
   const selectRegisteredSource = useCallback(async (source: RegisteredSourceOption) => {
-    const registered = await resolveRegisteredSources(tmdbId, type, source.id);
+    const registered = await resolveRegisteredSources(tmdbId, type, source.id, mediaId);
     if (!registered) return;
     setDirectMimeType(registered.mimeType);
     setDirectSrc(registered.src);
