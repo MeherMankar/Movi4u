@@ -11,5 +11,6 @@ Build and deploy this repository with the existing Dockerfile.
 7. Use one dedicated instance only for Telegram bot/indexer polling. Never enable bot or indexer polling on multiple Koyeb services.
 8. Configure a health check for `/api/health`.
 9. Configure a low-memory limit and `MAX_CONCURRENT_STREAMS=4`.
+10. For Telegram indexing, deploy one dedicated indexer service with `RUN_API=false`, `RUN_BOT=false`, `RUN_INDEXER=true`, and the authorized MTProto session. Do not run multiple competing indexers for the same session.
 
 Koyeb does not provide a persistent media volume requirement for the target architecture. The application stores no complete movie files. Telegram MTProto credentials must use secrets; do not place session strings in source control.

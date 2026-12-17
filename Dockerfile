@@ -50,6 +50,7 @@ COPY --from=builder /app/lib/api-client-react/package.json  ./lib/api-client-rea
 COPY --from=builder /app/lib/api-spec/package.json          ./lib/api-spec/
 COPY --from=builder /app/lib/api-zod/package.json           ./lib/api-zod/
 COPY --from=builder /app/lib/db/package.json                ./lib/db/
+COPY --from=builder /app/lib/db/src                         ./lib/db/src
 
 # Production deps only — skips devDependencies and movi4u-app (already compiled)
 RUN pnpm install --no-frozen-lockfile --ignore-scripts --prod \

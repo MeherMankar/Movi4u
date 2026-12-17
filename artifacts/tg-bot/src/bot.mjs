@@ -25,6 +25,9 @@ import {
   findExpiredSources,
   getMongoHealth,
   initializeMongoDatabase,
+  getAllChannels,
+  deleteChannel,
+  setChannelEnabled,
 } from '@workspace/db/mongo';
 
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN;
@@ -928,7 +931,7 @@ bot.command('help', async (ctx) => {
     `/library — Open your personal library\n` +
     `/web — Open Movi4u in a browser\n` +
     `/request &lt;title&gt; — Ask the owner to add a title\n\n` +
-    `${OWNER_ID ? '/login [qr|sms] — Connect your Telegram account (owner only)\n/logout — Disconnect the userbot account\n/addmovie &lt;private post link&gt; | &lt;title&gt; — Add an authorized video reference\n/import &lt;private post link&gt; | &lt;title&gt; — Legacy import alias\n/channels — List accessible chats\n/scan, /sync — Start an incremental background scan\n/scanstatus — Show scan progress\n/stopscan — Stop the active scan\n\n' : ''}` +
+    `${OWNER_ID ? '/login [qr|sms] — Connect your Telegram account (owner only)\n/logout — Disconnect the userbot account\n/addmovie &lt;private post link&gt; | &lt;title&gt; — Add an authorized video reference\n/import &lt;private post link&gt; | &lt;title&gt; — Legacy import alias\n    /channels — List accessible and registered chats\n/addchannel -1001234567890 — Register a channel\n/removechannel -1001234567890 — Remove a registered channel\n/scan, /sync — Start an incremental background scan\n/scanstatus — Show scan progress\n/stopscan — Stop the active scan\n\n' : ''}` +
     `<b>Each result shows:</b>\n` +
     `• IMDB rating &amp; runtime\n` +
     `• Full plot overview &amp; cast\n` +
@@ -1017,6 +1020,44 @@ bot.command('channels', async (ctx) => {
         title: dialog.title || 'Untitled',
         channelType: dialog.isChannel ? 'channel' : 'group',
         indexingEnabled: true,
+      });
+
+      bot.command('addchannel', async (ctx) => {
+        if (!OWNER_ID || String(ctx.from?.id) !== OWNER_ID || ctx.chat.type !== 'private') {
+          return ctx.reply('This command is only available to the configured bot owner in a private chat.');
+        }
+        const chatId = (ctx.match || '').trim();
+        if (!/^[-]?\d{5,30}$/.test(chatId)) {
+          return ctx.reply('Usage: /addchannel -1001234567890');
+        }
+        try {
+          const channel = await registerChannel({
+            telegramChatId: chatId,
+            telegramChannelId: chatId,
+            title: `Telegram ${chatId}`,
+            channelType: chatId.startsWith('-100') ? 'channel' : 'group',
+            enabled: true,
+            indexingEnabled: true,
+          });
+          await ctx.reply(`✅ Channel registered: ${channel?.telegramChannelId || chatId}`);
+        } catch (error) {
+          await ctx.reply(`❌ Could not register channel: ${error?.message || 'Unknown error'}`);
+        }
+      });
+
+      bot.command('removechannel', async (ctx) => {
+        if (!OWNER_ID || String(ctx.from?.id) !== OWNER_ID || ctx.chat.type !== 'private') {
+          return ctx.reply('This command is only available to the configured bot owner in a private chat.');
+        }
+        const chatId = (ctx.match || '').trim();
+        if (!/^[-]?\d{5,30}$/.test(chatId)) {
+          return ctx.reply('Usage: /removechannel -1001234567890');
+        }
+        const channels = await getAllChannels();
+        const channel = channels.find((item) => String(item.telegramChannelId || item.telegramChatId) === chatId);
+        if (!channel?.id) return ctx.reply('That channel is not registered.');
+        const deleted = await deleteChannel(String(channel.id));
+        await ctx.reply(deleted ? '✅ Channel removed from indexing.' : '❌ Channel could not be removed.');
       });
     }
     await ctx.reply(channels.length

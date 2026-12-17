@@ -13,6 +13,46 @@ tags:
   - name: catalog
     description: TMDB-backed metadata catalog
 paths:
+  /channels:
+    get:
+      operationId: listTelegramChannels
+      summary: List registered Telegram channels
+      security: [{cookieAuth: []}]
+      responses:
+        "200": {description: Registered channels}
+        "403": {description: Owner permission required}
+    post:
+      operationId: registerTelegramChannel
+      summary: Register a Telegram channel
+      security: [{cookieAuth: []}]
+      responses:
+        "201": {description: Channel registered}
+        "400": {description: Invalid channel identifier}
+        "403": {description: Owner permission required}
+  /scan:
+    post:
+      operationId: createTelegramScan
+      summary: Queue a full Telegram indexing job
+      security: [{cookieAuth: []}]
+      responses:
+        "202": {description: Job queued}
+        "403": {description: Owner permission required}
+  /sync:
+    post:
+      operationId: createTelegramSync
+      summary: Queue an incremental Telegram synchronization job
+      security: [{cookieAuth: []}]
+      responses:
+        "202": {description: Job queued}
+        "403": {description: Owner permission required}
+  /indexing/jobs:
+    get:
+      operationId: listIndexingJobs
+      summary: List Telegram indexing jobs
+      security: [{cookieAuth: []}]
+      responses:
+        "200": {description: Indexing job list}
+        "403": {description: Owner permission required}
   /auth/login:
     post:
       operationId: login
@@ -239,6 +279,11 @@ paths:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
 components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: movi4u_session
   schemas:
     CatalogResponse:
       type: object

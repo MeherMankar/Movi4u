@@ -45,5 +45,11 @@ services:
         value: "false"
       - key: ENABLE_TELEGRAM_STREAMING
         value: "false"
+      - key: RUN_API
+        value: "true"
+      - key: RUN_BOT
+        value: "false"
+      - key: RUN_INDEXER
+        value: "false"
     healthCheckPath: /api/health
     autoDeploy: false

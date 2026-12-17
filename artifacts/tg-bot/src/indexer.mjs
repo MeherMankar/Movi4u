@@ -1,0 +1,179 @@
+import { randomUUID } from "node:crypto";
+import { TelegramClient } from "telegram";
+import { StringSession } from "telegram/sessions/index.js";
+import { videoExtensionFor } from "./importSupport.mjs";
+import {
+  initializeMongoDatabase,
+  disconnectMongo,
+  recoverStaleIndexingJobs,
+  claimNextIndexingJob,
+  heartbeatIndexingJob,
+  updateIndexingProgress,
+  completeIndexingJob,
+  failIndexingJob,
+  releaseIndexingJob,
+  getChannelById,
+  upsertTelegramMedia,
+  findByTelegramMessage,
+  setChannelIndexingStatus,
+  updateChannelCheckpoint,
+} from "@workspace/db/mongo";
+
+const apiId = Number(process.env.TELEGRAM_API_ID);
+const apiHash = process.env.TELEGRAM_API_HASH || "";
+const session = process.env.TELEGRAM_USERBOT_SESSION || "";
+const pollInterval = Number(process.env.INDEXER_POLL_INTERVAL_MS || 5000);
+const leaseTtlMs = Number(process.env.INDEXER_LEASE_TTL_MS || 60000);
+const heartbeatMs = Number(process.env.INDEXER_HEARTBEAT_INTERVAL_MS || 15000);
+const workerId = process.env.INDEXER_WORKER_ID || `indexer-${randomUUID()}`;
+
+if (!session) throw new Error("TELEGRAM_USERBOT_SESSION is required for the indexer.");
+if (!Number.isSafeInteger(apiId) || apiId <= 0 || !apiHash) {
+  throw new Error("TELEGRAM_API_ID and TELEGRAM_API_HASH are required for the indexer.");
+}
+if (!process.env.MONGO_URI) throw new Error("MONGO_URI is required for the indexer.");
+
+const client = new TelegramClient(new StringSession(session), apiId, apiHash, {
+  connectionRetries: 5,
+  retryDelay: 1000,
+});
+let stopping = false;
+
+async function scanJob(job) {
+  const leaseToken = String(job.leaseToken);
+  const channel = await getChannelById(String(job.channelId));
+  if (!channel) throw new Error("Indexing channel no longer exists.");
+  const chatId = String(channel.telegramChannelId || channel.telegramChatId);
+  if (!/^[-]?\d+$/.test(chatId)) throw new Error("Invalid Telegram channel identifier.");
+
+  await setChannelIndexingStatus(String(channel.id), "running");
+  const entity = await client.getEntity(chatId);
+  let checkpoint = Number(job.lastProcessedMessageId || job.currentMessageId || 0);
+  let processed = 0;
+  let discovered = 0;
+  let duplicates = 0;
+  let failed = 0;
+  const isSync = job.jobType === "sync";
+  const limit = Math.max(1, Math.min(100, Number(process.env.INDEXER_BATCH_SIZE || 100)));
+  const messages = await client.getMessages(entity, {
+    limit,
+    ...(isSync && checkpoint > 0 ? { minId: checkpoint } : {}),
+  });
+
+  const heartbeatTimer = setInterval(() => {
+    heartbeatIndexingJob(String(job.id), leaseToken, {}).catch(() => {});
+  }, heartbeatMs);
+
+  try {
+    for (const message of messages) {
+      if (stopping) break;
+      processed++;
+      const messageId = Number(message.id);
+      if (messageId > checkpoint) checkpoint = messageId;
+
+      const document = message?.media?.document;
+      const extension = videoExtensionFor(document);
+      if (!document || !extension) continue;
+
+      try {
+        if (await findByTelegramMessage(chatId, messageId)) duplicates++;
+        const filenameAttribute = document.attributes?.find(
+          (attribute) => attribute.className === "DocumentAttributeFilename",
+        );
+        const videoAttribute = document.attributes?.find(
+          (attribute) => attribute.className === "DocumentAttributeVideo",
+        );
+        await upsertTelegramMedia({
+          sourceId: null,
+          telegramChatId: chatId,
+          telegramMessageId: messageId,
+          fileReference: `telegram:channel:${chatId}:${messageId}`,
+          fileUniqueId: document.id ? String(document.id) : null,
+          fileSize: Number(document.size) || null,
+          mimeType: String(document.mimeType || "").toLowerCase() || null,
+          originalFilename: filenameAttribute?.fileName || null,
+          duration: videoAttribute?.duration ?? null,
+          width: videoAttribute?.w ?? null,
+          height: videoAttribute?.h ?? null,
+          caption: typeof message.message === "string" ? message.message.slice(0, 5000) : null,
+          messageDate: message.date ? new Date(message.date * 1000) : null,
+          sourceType: "telegram_document",
+          container: extension,
+        });
+        discovered++;
+      } catch {
+        failed++;
+      }
+
+      if (processed % 10 === 0) {
+        await updateIndexingProgress(String(job.id), leaseToken, {
+          currentMessageId: messageId,
+          lastProcessedMessageId: checkpoint,
+          totalProcessedMessages: processed,
+          discoveredMediaCount: discovered,
+          duplicateCount: duplicates,
+          failedCount: failed,
+        });
+      }
+    }
+
+    await updateIndexingProgress(String(job.id), leaseToken, {
+      currentMessageId: checkpoint,
+      lastProcessedMessageId: checkpoint,
+      totalProcessedMessages: processed,
+      discoveredMediaCount: discovered,
+      duplicateCount: duplicates,
+      failedCount: failed,
+    });
+    await updateChannelCheckpoint(String(channel.id), checkpoint);
+    await setChannelIndexingStatus(String(channel.id), "completed");
+    await completeIndexingJob(String(job.id), checkpoint);
+    await releaseIndexingJob(String(job.id), leaseToken, "completed");
+  } finally {
+    clearInterval(heartbeatTimer);
+  }
+}
+
+async function main() {
+  await initializeMongoDatabase();
+  await recoverStaleIndexingJobs();
+  await client.connect();
+  await client.getMe();
+  console.log(`[indexer] ${workerId} connected`);
+
+  while (!stopping) {
+    await recoverStaleIndexingJobs();
+    const job = await claimNextIndexingJob(workerId, randomUUID(), leaseTtlMs);
+    if (!job) {
+      await new Promise((resolve) => setTimeout(resolve, pollInterval));
+      continue;
+    }
+    try {
+      await scanJob(job);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Unknown indexing error";
+      await failIndexingJob(String(job.id), message).catch(() => {});
+      await releaseIndexingJob(String(job.id), String(job.leaseToken), "failed").catch(() => {});
+      const channel = await getChannelById(String(job.channelId)).catch(() => null);
+      if (channel) await setChannelIndexingStatus(String(channel.id), "failed", message).catch(() => {});
+      await new Promise((resolve) => setTimeout(resolve, pollInterval));
+    }
+  }
+}
+
+async function shutdown(signal) {
+  stopping = true;
+  await client.disconnect().catch(() => {});
+  await disconnectMongo();
+  console.log(`[indexer] ${signal} shutdown`);
+  process.exit(0);
+}
+
+process.once("SIGINT", () => void shutdown("SIGINT"));
+process.once("SIGTERM", () => void shutdown("SIGTERM"));
+
+main().catch(async (error) => {
+  console.error("[indexer] fatal:", error instanceof Error ? error.message : String(error));
+  await disconnectMongo();
+  process.exit(1);
+});

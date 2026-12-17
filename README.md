@@ -167,6 +167,27 @@ To run isolated MongoDB repository tests against a dedicated test database:
 MONGO_TEST_URI=mongodb://127.0.0.1:27017 MONGO_TEST_DB_NAME=movi4u_test pnpm --filter @workspace/db test
 ```
 
+## Telegram indexing worker
+
+The API, grammY bot, and MTProto indexer are separate process roles:
+
+```env
+RUN_API=true
+RUN_BOT=false
+RUN_INDEXER=false
+INDEXER_CONCURRENCY=1
+INDEXER_POLL_INTERVAL_MS=5000
+INDEXER_HEARTBEAT_INTERVAL_MS=15000
+INDEXER_LEASE_TTL_MS=60000
+INDEXER_BATCH_SIZE=100
+```
+
+Run only one bot worker for the same Telegram bot token. Run only one or a bounded set of indexers sharing the same authorized MTProto session. Start the indexer with:
+
+```bash
+pnpm --filter @workspace/tg-bot indexer
+```
+
 ## Authentication and security
 
 The API uses HttpOnly session cookies, a browser-readable CSRF cookie, bcrypt password hashes, MongoDB-backed session revocation, and HMAC-signed short-lived playback sessions.
