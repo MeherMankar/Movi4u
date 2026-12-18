@@ -1045,20 +1045,25 @@ function CinePlayer(props: PlayerProps) {
           </select>
         )}
         {registeredSources.length > 1 && (
-          <select
-            aria-label="Select video source"
-            value={activeRegisteredSource?.id || registeredSources[0]?.id}
-            onChange={(event) => {
-              const source = registeredSources.find((item) => item.id === event.target.value);
-              if (source) onRegisteredSourceSelect(source);
-            }}
-            className="cine-top-btn cine-source-select"
-          >
-            {registeredSources.map((source) => {
-              const label = [source.label, source.quality, source.resolution, source.language, source.container].filter(Boolean).join(" · ");
-              return <option key={source.id} value={source.id}>{label || "Available source"}</option>;
-            })}
-          </select>
+          <>
+            <span className="cine-source-languages">
+              Languages: {[...new Set(registeredSources.map((source) => source.language).filter((language): language is string => Boolean(language)))].join(", ") || "Unknown"}
+            </span>
+            <select
+              aria-label="Select video source"
+              value={activeRegisteredSource?.id || registeredSources[0]?.id}
+              onChange={(event) => {
+                const source = registeredSources.find((item) => item.id === event.target.value);
+                if (source) onRegisteredSourceSelect(source);
+              }}
+              className="cine-top-btn cine-source-select"
+            >
+              {registeredSources.map((source) => {
+                const label = [source.quality, source.resolution, source.language, source.container].filter(Boolean).join(" · ");
+                return <option key={source.id} value={source.id}>{label || source.label || "Available source"}</option>;
+              })}
+            </select>
+          </>
         )}
         {libraryError && (
           <div className="library-player-error" role="alert">{libraryError}</div>

@@ -316,8 +316,8 @@ test("source selector exposes multiple indexed quality variants", async ({ page 
     body: JSON.stringify({
       media: { id: "media-453395" },
       sources: [
-        { id: "source-1080", provider: "telegram", sourceType: "telegram", quality: "1080p", label: "Ramayan" },
-        { id: "source-720", provider: "telegram", sourceType: "telegram", quality: "720p", label: "Ramayan" },
+        { id: "source-1080", provider: "telegram", sourceType: "telegram", quality: "1080p", language: "Hindi", label: "Ramayan" },
+        { id: "source-720", provider: "telegram", sourceType: "telegram", quality: "720p", language: "English", label: "Ramayan" },
       ],
     }),
   }));
@@ -345,6 +345,7 @@ test("source selector exposes multiple indexed quality variants", async ({ page 
   await expect(sourceSelect).toBeVisible();
   await expect(sourceSelect.locator("option")).toHaveCount(2);
   await expect(sourceSelect.locator("option")).toContainText(["1080p", "720p"]);
+  await expect(page.getByText("Languages: Hindi, English")).toBeVisible();
   await sourceSelect.selectOption("source-720");
   await expect(sourceSelect).toHaveValue("source-720");
 });
