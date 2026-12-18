@@ -16,6 +16,9 @@ import { makeSignedCallback, parseSignedCallback, verifyCallbackPayload } from '
 import {
   registerChannel,
   upsertMediaItem,
+  countUnverifiedMediaItems,
+  getUnverifiedMediaItems,
+  deleteUnverifiedMediaItems,
   createMediaSource,
   updateMediaSource,
   createTelegramMedia,
@@ -82,6 +85,8 @@ const userbotLoginWaiters = new Map();
 const userbotQrLoginCancellers = new Map();
 const activeUserbotLogins = new Set();
 const pendingChannelApprovals = new Map();
+const pendingUnknownMediaCleanup = new Map();
+const UNKNOWN_MEDIA_CLEANUP_LIMIT = 500;
 
 if (!TOKEN) throw new Error('TELEGRAM_BOT_TOKEN is not set');
 if (process.env.NODE_ENV === 'production' && !process.env.CALLBACK_SIGNING_SECRET) {
@@ -951,6 +956,7 @@ bot.command('help', async (ctx) => {
     `/scanstatus — Show scan progress\n` +
     `/stopscan — Cancel queued scans\n\n` +
     `${OWNER_ID ? '/login [qr|sms] — Connect your Telegram account (owner only)\n/logout — Disconnect the userbot account\n/save &lt;url&gt; [movie|tv] [quality] [lang] — Bypass a link &amp; add it to the library\n/addmovie &lt;private post link&gt; | &lt;title&gt; — Add an authorized video reference\n/import &lt;private post link&gt; | &lt;title&gt; — Legacy import alias\n/channels — List accessible chats and approval status (owner)\n/addchannel — Start approval; then forward a post or send a channel link, username, or ID\n/removechannel -1001234567890 — Remove a channel from automatic scanning (owner)\n\n' : ''}` +
+    `${OWNER_ID ? '/removeunknown — Preview and confirm removal of catalog items without a valid TMDB ID (owner)\n\n' : ''}` +
     `<i>Public bot interaction is limited to website access and owner indexing workflows.</i>`,
     { parse_mode: 'HTML' }
   );
@@ -990,8 +996,9 @@ bot.command('login', async (ctx) => {
 bot.command('cancel', async (ctx) => {
   if (!OWNER_ID || String(ctx.from?.id) !== OWNER_ID || ctx.chat.type !== 'private') return;
   const canceledChannelApproval = pendingChannelApprovals.delete(String(ctx.from.id));
+  const canceledUnknownMediaCleanup = pendingUnknownMediaCleanup.delete(String(ctx.from.id));
   userbotQrLoginCancellers.get(String(ctx.from.id))?.();
-  if (canceledChannelApproval) await ctx.reply('Channel approval canceled.');
+  if (canceledChannelApproval || canceledUnknownMediaCleanup) await ctx.reply('Pending operation canceled.');
 });
 
 bot.command('logout', async (ctx) => {
@@ -1136,6 +1143,77 @@ bot.command('removechannel', async (ctx) => {
     await ctx.reply(deleted ? '✅ Channel removed from automatic scanning.' : '❌ Channel could not be removed.');
   } catch (error) {
     await ctx.reply(`❌ Could not remove channel: ${error?.message || 'Unknown error'}`);
+  }
+});
+
+bot.command('removeunknown', async (ctx) => {
+  if (!OWNER_ID || String(ctx.from?.id) !== OWNER_ID || ctx.chat.type !== 'private') {
+    return ctx.reply('This command is only available to the configured bot owner in a private chat.');
+  }
+
+  const userId = String(ctx.from.id);
+  const argument = (ctx.match || '').trim().toLowerCase();
+  if (argument && argument !== 'confirm') {
+    return ctx.reply('Usage: /removeunknown, then /removeunknown confirm to delete the previewed items.');
+  }
+
+  if (argument === 'confirm') {
+    const pending = pendingUnknownMediaCleanup.get(userId);
+    if (!pending || pending.expiresAt <= Date.now()) {
+      pendingUnknownMediaCleanup.delete(userId);
+      return ctx.reply('The preview is missing or expired. Run /removeunknown to review the current items.');
+    }
+
+    try {
+      const deletedCount = await deleteUnverifiedMediaItems(pending.ids);
+      const remainingCount = await countUnverifiedMediaItems();
+      pendingUnknownMediaCleanup.delete(userId);
+      await ctx.reply(
+        `Removed ${deletedCount} unverified catalog item${deletedCount === 1 ? '' : 's'} and their linked sources and references.` +
+        (remainingCount > 0
+          ? ` ${remainingCount} unverified item${remainingCount === 1 ? ' remains' : 's remain'}; run /removeunknown again to review the next batch.`
+          : ''),
+      );
+    } catch (error) {
+      console.error('[remove unknown media]', error?.message || error);
+      await ctx.reply(`Could not finish removing unverified media: ${error?.message || 'Unknown error'}. The preview is still available to retry.`);
+    }
+    return;
+  }
+
+  try {
+    const totalCount = await countUnverifiedMediaItems();
+    if (!totalCount) {
+      pendingUnknownMediaCleanup.delete(userId);
+      return ctx.reply('No catalog items without a valid TMDB ID were found.');
+    }
+
+    const items = await getUnverifiedMediaItems(UNKNOWN_MEDIA_CLEANUP_LIMIT);
+    if (!items.length) {
+      pendingUnknownMediaCleanup.delete(userId);
+      return ctx.reply('No unverified catalog items remain.');
+    }
+
+    pendingUnknownMediaCleanup.set(userId, {
+      ids: items.map((item) => item.id),
+      expiresAt: Date.now() + 10 * 60 * 1000,
+    });
+    const preview = items.slice(0, 20).map((item) => {
+      const title = String(item.title || 'Untitled').replace(/[\r\n]+/g, ' ').slice(0, 100);
+      const year = item.releaseYear ? ` (${item.releaseYear})` : '';
+      return `- ${title}${year} [${item.mediaType || 'unknown type'}]`;
+    }).join('\n');
+    await ctx.reply(
+      `Found ${totalCount} catalog item${totalCount === 1 ? '' : 's'} without a valid TMDB ID. ` +
+      `This preview covers ${items.length}; only these will be deleted.\n\n${preview}` +
+      (items.length > 20 ? `\n- and ${items.length - 20} more in this batch` : '') +
+      (totalCount > items.length ? `\n\nThere are more than ${items.length} items; run this command again after confirming to review the next batch.` : '') +
+      '\n\nThis permanently removes the selected catalog items and their linked sources and references. ' +
+      'Send /removeunknown confirm within 10 minutes to continue, or /cancel to stop.',
+    );
+  } catch (error) {
+    console.error('[preview unknown media]', error?.message || error);
+    await ctx.reply(`Could not preview unverified media: ${error?.message || 'Unknown error'}`);
   }
 });
 

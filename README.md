@@ -157,6 +157,7 @@ The indexer handles authorized private-channel content. Only import content you 
 | `/web` | Open the web catalog |
 | `/import <link> \| <title>` | Import an authorized private-channel video |
 | `/login`, `/login qr`, `/login sms`, `/logout` | Sign in to or disconnect your Telegram account |
+| `/removeunknown` | Preview catalog items without a valid TMDB ID; confirm with `/removeunknown confirm` to permanently remove a batch and its linked sources |
 
 ## MongoDB
 

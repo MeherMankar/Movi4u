@@ -16,6 +16,9 @@ export function getMediaItemByTmdbId(tmdbId: number, mediaType: string): Promise
 export function upsertMediaItem(input: Record<string, unknown>): Promise<Record<string, unknown> | null>;
 export function updateMediaItem(id: string, changes: Record<string, unknown>): Promise<Record<string, unknown> | null>;
 export function deleteMediaItem(id: string): Promise<boolean>;
+export function countUnverifiedMediaItems(): Promise<number>;
+export function getUnverifiedMediaItems(limit?: number): Promise<Record<string, unknown>[]>;
+export function deleteUnverifiedMediaItems(ids?: string[]): Promise<number>;
 export function createMediaSource(input: Record<string, unknown>): Promise<Record<string, unknown> | null>;
 export function getMediaSourceById(id: string): Promise<Record<string, unknown> | null>;
 export function getMediaSourcesByMediaId(mediaId: string): Promise<Record<string, unknown>[]>;
