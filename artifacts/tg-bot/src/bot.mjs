@@ -31,6 +31,7 @@ import {
   createTelegramMedia,
   findByTelegramMessage,
   findMediaSourceByReference,
+  findDuplicateMediaSource,
   getMediaItemByTmdbId,
   getMediaItemById,
   getMediaSourcesByMediaId,
@@ -1749,6 +1750,33 @@ async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, 
       if (Object.keys(changes).length) await updateMediaSource(String(existing.id), changes);
       const streamUrl = await generateDirectStreamUrl(mediaId, String(existing.id));
       saved.push({ id: existing.id, url: link.url, streamUrl, quality: qualityLabel, resolution, container, originalFilename, fileSize, duplicate: true }); continue;
+    }
+
+    const equivalent = await findDuplicateMediaSource({
+      mediaId,
+      provider: 'direct',
+      quality: qualityLabel,
+      resolution,
+      language: language ?? null,
+      fileSize,
+      originalFilename,
+      isSeries: resolvedType === 'tv',
+    });
+    if (equivalent) {
+      skipped.push({ url: link.url, reason: 'same media, quality, and file size already indexed' });
+      const streamUrl = await generateDirectStreamUrl(mediaId, String(equivalent.id));
+      saved.push({
+        id: equivalent.id,
+        url: link.url,
+        streamUrl,
+        quality: equivalent.quality ?? qualityLabel,
+        resolution: equivalent.resolution ?? resolution,
+        container: equivalent.container ?? container,
+        originalFilename: equivalent.originalFilename ?? originalFilename,
+        fileSize: equivalent.fileSize ?? fileSize,
+        duplicate: true,
+      });
+      continue;
     }
 
     try {

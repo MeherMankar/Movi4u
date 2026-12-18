@@ -34,6 +34,7 @@ import {
   createMediaSource,
   updateMediaSource,
   findMediaSourceByReference,
+  findDuplicateMediaSource,
   getMediaItemByTmdbId,
   isDuplicateKeyError,
 } from "@workspace/db/mongo";
@@ -429,6 +430,27 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
         url: link.url,
         supportsStreaming: streamCheck.supportsStreaming,
         ...stream,
+        duplicate: true,
+      });
+      continue;
+    }
+
+    const equivalent = await findDuplicateMediaSource({
+      mediaId,
+      provider: "direct",
+      quality: qualityLabel,
+      resolution,
+      language: language ?? null,
+      fileSize,
+      originalFilename,
+      isSeries: resolvedType === "tv",
+    });
+    if (equivalent) {
+      skippedSources.push({ url: link.url, reason: "same media, quality, and file size already indexed" });
+      savedSources.push({
+        id: equivalent.id,
+        url: link.url,
+        supportsStreaming: equivalent.supportsStreaming ?? null,
         duplicate: true,
       });
       continue;

@@ -144,6 +144,8 @@ Start a private chat with the bot and use `/login`; complete the Telegram OTP or
 
 Bot and source imports reject release metadata tagged with common cam/theatrical-print markers, including CAM/CAMRip, HDCAM, HDTS/HDTC, TS/TC, Telesync/Telecine, SCR/Screener, Workprint, DCP, Pre-DVD, and theater/theatrical-print labels. Short tags such as TS/TC/SCR/WP are matched only in release-tag context to avoid rejecting ordinary titles.
 
+Bot ingestion treats direct links as duplicates when they resolve to the same TMDB item and have the same known file size and normalized resolution, with no conflict between known languages or codecs. Different TV episodes and multipart releases remain distinct; incomplete size or resolution metadata is not used for heuristic deduplication.
+
 Channels automatically registered by older bot versions are not treated as approved unless `enabled` is explicitly true. Re-add the channels you want with `/addchannel` after deploying this change.
 
 The indexer handles authorized private-channel content. Only import content you have permission to access and stream. Browser playback depends on the source's codecs and the browser's support; a file extension alone does not guarantee playback.

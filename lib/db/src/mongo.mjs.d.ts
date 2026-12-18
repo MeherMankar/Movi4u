@@ -27,6 +27,7 @@ export function advancedIndexedSearch(options?: { type?: string; query?: string;
 export function suggestIndexedMedia(query: string, limit?: number): Promise<Array<{ title: string; releaseYear: number | null }>>;
 export function searchIndexedMedia(query: string, limit?: number): Promise<Record<string, unknown>[]>;
 export function findMediaSourceByReference(provider: string, sourceReference: string): Promise<Record<string, unknown> | null>;
+export function findDuplicateMediaSource(candidate: Record<string, unknown>): Promise<Record<string, unknown> | null>;
 export function updateMediaSource(id: string, changes: Record<string, unknown>): Promise<Record<string, unknown> | null>;
 export function deleteMediaSource(id: string): Promise<boolean>;
 export function updateSourceHealth(id: string, health: { status: string; supportsRange?: boolean; supportsStreaming?: boolean; mimeType?: string; expiresAt?: string }): Promise<Record<string, unknown> | null>;
