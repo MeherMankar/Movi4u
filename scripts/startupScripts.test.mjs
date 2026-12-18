@@ -23,3 +23,10 @@ test("CI builds Docker without publishing", async () => {
   assert.match(ci, /docker build/);
   assert.doesNotMatch(ci, /docker push|registry-login|docker login/);
 });
+
+test("CI pnpm version matches packageManager declaration", async () => {
+  const ci = await readFile(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
+  const pkg = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
+  assert.match(ci, /version: 10\.34\.10/);
+  assert.equal(pkg.packageManager, "pnpm@10.34.10");
+});
