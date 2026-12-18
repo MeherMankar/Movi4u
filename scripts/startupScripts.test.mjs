@@ -30,3 +30,11 @@ test("CI pnpm version matches packageManager declaration", async () => {
   assert.match(ci, /version: 10\.34\.10/);
   assert.equal(pkg.packageManager, "pnpm@10.34.10");
 });
+
+test("Render manifest uses canonical roles and explicit environment", async () => {
+  const render = await readFile(new URL("../render.yaml", import.meta.url), "utf8");
+  assert.match(render, /name: movi4u-api[\s\S]*MOVI4U_SERVICE_ROLE[\s\S]*value: api/);
+  assert.match(render, /name: movi4u-telegram-bot[\s\S]*MOVI4U_SERVICE_ROLE[\s\S]*value: bot/);
+  assert.match(render, /name: movi4u-telegram-indexer[\s\S]*MOVI4U_SERVICE_ROLE[\s\S]*value: indexer/);
+  assert.doesNotMatch(render, /RUN_API|RUN_BOT|RUN_INDEXER|ENABLE_TELEGRAM_BOT|ENABLE_TELEGRAM_INDEXER/);
+});

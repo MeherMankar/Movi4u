@@ -39,18 +39,6 @@ services:
         value: "10000"
       - key: MAX_CONCURRENT_STREAMS
         value: "4"
-      - key: ENABLE_TELEGRAM_BOT
-        value: "false"
-      - key: ENABLE_TELEGRAM_INDEXER
-        value: "false"
-      - key: ENABLE_TELEGRAM_STREAMING
-        value: "false"
-      - key: RUN_API
-        value: "true"
-      - key: RUN_BOT
-        value: "false"
-      - key: RUN_INDEXER
-        value: "false"
       - key: MOVI4U_SERVICE_ROLE
         value: api
     healthCheckPath: /api/health
@@ -82,12 +70,6 @@ services:
         sync: false
       - key: PLAYER_URL
         sync: false
-      - key: RUN_API
-        value: "false"
-      - key: RUN_BOT
-        value: "true"
-      - key: RUN_INDEXER
-        value: "false"
       - key: MOVI4U_SERVICE_ROLE
         value: bot
   - type: worker
@@ -113,11 +95,5 @@ services:
         sync: false
       - key: TELEGRAM_USERBOT_SESSION
         sync: false
-      - key: RUN_API
-        value: "false"
-      - key: RUN_BOT
-        value: "false"
-      - key: RUN_INDEXER
-        value: "true"
       - key: MOVI4U_SERVICE_ROLE
         value: indexer
