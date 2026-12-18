@@ -51,6 +51,7 @@ import {
   getTelegramSearchSession,
   deleteTelegramSearchSession,
   updateTelegramSearchSession,
+  consumeTelegramCallbackNonce,
   getIndexingJobs,
   retryIndexingJob,
 } from '@workspace/db/mongo';
@@ -83,6 +84,9 @@ const userbotQrLoginCancellers = new Map();
 const activeUserbotLogins = new Set();
 
 if (!TOKEN) throw new Error('TELEGRAM_BOT_TOKEN is not set');
+if (process.env.NODE_ENV === 'production' && !process.env.CALLBACK_SIGNING_SECRET) {
+  throw new Error('CALLBACK_SIGNING_SECRET is required in production.');
+}
 if (!TMDB_KEY) console.warn('[Movi4u] TMDB_API_KEY not set — search/providers disabled');
 
 if (process.env.MONGO_URI) {
@@ -144,6 +148,12 @@ function callbackContext(ctx) {
 
 function signed(prefix, payload, ctx) {
   return makeSignedCallback(prefix, payload, callbackContext(ctx));
+}
+
+function stateSigned(prefix, payload, ctx, ttlMs = 10 * 60 * 1000) {
+  const nonce = randomUUID().replace(/-/g, '').slice(0, 8);
+  const expiresAt = Date.now() + ttlMs;
+  return { callback: signed(prefix, `${payload}:${expiresAt}:${nonce}`, ctx), nonce };
 }
 
 function validSigned(data, prefix, ctx) {
@@ -209,53 +219,16 @@ async function imdbSearch(query) {
   }
 }
 
-// Build keyboard from IMDB suggestion results
-// Each row: [{ text: '🎬 Title (year)', callback_data: 'imdb_movie_tt...' }]
-// filterType: 'all' | 'movie' | 'series'
-function buildImdbKeyboard(results, filterType = 'all') {
+function buildSignedIndexedKeyboard(items, ctx) {
   const rows = [];
-  for (const r of results) {
-    if (!r.id || !r.l) continue;
-    const qt = (r.q || '').toLowerCase();
-    const isTV = qt.includes('series') || qt.includes('mini');
-    // 'feature' = movie, 'tv series' = series, 'tv mini-series' = series
-    if (filterType === 'movie' && isTV) continue;
-    if (filterType === 'series' && !isTV) continue;
-    const mediaType = isTV ? 'tv' : 'movie';
-    const icon = isTV ? '📺' : '🎬';
-    const year = r.y ? ` (${r.y})` : '';
-    const cbData = `imdb_${mediaType}_${r.id}`;
-    if (cbData.length > 64) continue; // Telegram callback data limit
-    rows.push([{ text: `${icon} ${r.l}${year}`.substring(0, 60), callback_data: cbData }]);
-    if (rows.length >= 8) break;
-  }
-
-  function buildIndexedKeyboard(items) {
-    const rows = [];
-    for (const item of items) {
-      const id = String(item.id || '');
-      if (!id) continue;
-      const year = item.releaseYear ? ` (${item.releaseYear})` : '';
-      rows.push([{
-        text: `🎬 ${String(item.title || 'Untitled').slice(0, 52)}${year}`,
-        callback_data: `indexed_${id}`,
-      }]);
-    }
-    return rows.length ? rows : null;
-  }
-
-  function buildSignedIndexedKeyboard(items, ctx) {
-    const rows = [];
-    for (const item of items) {
-      const id = String(item.id || '');
-      if (!id) continue;
-      const year = item.releaseYear ? ` (${item.releaseYear})` : '';
-      rows.push([{
-        text: `🎬 ${String(item.title || 'Untitled').slice(0, 52)}${year}`,
-        callback_data: signed('idx', id, ctx),
-      }]);
-    }
-    return rows.length ? rows : null;
+  for (const item of items) {
+    const id = String(item.id || '');
+    if (!id) continue;
+    const year = item.releaseYear ? ` (${item.releaseYear})` : '';
+    rows.push([{
+      text: `🎬 ${String(item.title || 'Untitled').slice(0, 52)}${year}`,
+      callback_data: signed('idx', id, ctx),
+    }]);
   }
   return rows.length ? rows : null;
 }
@@ -546,29 +519,6 @@ function buildSeriesMessage(s, cineMeta) {
 }
 
 // ── Keyboard builders ─────────────────────────────────────────────────────────
-function buildResultKeyboard(results, type) {
-  if (!results || results.length === 0) return null;
-  return results.slice(0, 8).map(item => {
-    const title = type === 'movie' ? (item.title || item.original_title) : (item.name || item.title);
-    const date = type === 'movie' ? item.release_date : item.first_air_date;
-    const year = date ? `(${date.substring(0, 4)})` : '';
-    const rating = item.vote_average ? `⭐ ${item.vote_average.toFixed(1)}` : '';
-    return [{ text: `${title} ${year} ${rating}`.trim().substring(0, 60), callback_data: `${type}_${item.id}` }];
-  });
-}
-
-function buildMultiResultKeyboard(results) {
-  if (!results || results.length === 0) return null;
-  return results.slice(0, 10).map(item => {
-    const title = item.media_type === 'movie' ? (item.title || item.original_title) : (item.name || item.original_name);
-    const date = item.media_type === 'movie' ? item.release_date : item.first_air_date;
-    const year = date ? `(${date.substring(0, 4)})` : '';
-    const icon = item.media_type === 'movie' ? '🎬' : '📺';
-    const rating = item.vote_average ? `⭐ ${item.vote_average.toFixed(1)}` : '';
-    return [{ text: `${icon} ${title} ${year} ${rating}`.trim().substring(0, 60), callback_data: `${item.media_type}_${item.id}` }];
-  });
-}
-
 // ── Bot init ─────────────────────────────────────────────────────────────────
 const bot = new Bot(TOKEN);
 
@@ -933,75 +883,6 @@ async function safePhoto(chatId, url, caption, opts = {}) {
 }
 
 // ── Shared handlers ────────────────────────────────────────────────────────────
-async function handleTrending(chatId) {
-  const waitMsg = await safeSend(chatId, '🔥 Loading trending today...');
-  try {
-    const data = await tmdb('/trending/all/day');
-    const items = (data.results || []).filter(r => r.media_type === 'movie' || r.media_type === 'tv');
-    const keyboard = buildMultiResultKeyboard(items);
-    if (!keyboard) return safeEdit(chatId, waitMsg?.message_id, '❌ No trending data available.');
-    await safeEdit(chatId, waitMsg?.message_id, `🔥 <b>Trending Today:</b>\n🎬 = Movie  📺 = Series\n\nTap for details &amp; watch links:`, {
-      reply_markup: { inline_keyboard: keyboard }
-    });
-  } catch (err) {
-    console.error('/trending error:', err?.message);
-    await safeEdit(chatId, waitMsg?.message_id, '⚠️ Could not load trending. Try again later.');
-  }
-}
-
-async function handlePopularMovies(chatId) {
-  const waitMsg = await safeSend(chatId, '🌟 Loading popular movies...');
-  try {
-    const data = await tmdb('/movie/popular');
-    const keyboard = buildResultKeyboard(data.results, 'movie');
-    if (!keyboard) return safeEdit(chatId, waitMsg?.message_id, '❌ Could not load popular movies.');
-    await safeEdit(chatId, waitMsg?.message_id, '🌟 <b>Popular Movies Right Now:</b>\n\nTap for details &amp; watch links:', {
-      reply_markup: { inline_keyboard: keyboard }
-    });
-  } catch (err) {
-    console.error('/popular error:', err?.message);
-    await safeEdit(chatId, waitMsg?.message_id, '⚠️ Could not load popular movies. Try again later.');
-  }
-}
-
-async function handlePopularSeries(chatId) {
-  const waitMsg = await safeSend(chatId, '📡 Loading popular series...');
-  try {
-    const data = await tmdb('/tv/popular');
-    const keyboard = buildResultKeyboard(data.results, 'tv');
-    if (!keyboard) return safeEdit(chatId, waitMsg?.message_id, '❌ Could not load popular series.');
-    await safeEdit(chatId, waitMsg?.message_id, '📡 <b>Popular Web Series Right Now:</b>\n\nTap for details &amp; watch links:', {
-      reply_markup: { inline_keyboard: keyboard }
-    });
-  } catch (err) {
-    console.error('/popular_series error:', err?.message);
-    await safeEdit(chatId, waitMsg?.message_id, '⚠️ Could not load popular series. Try again later.');
-  }
-}
-
-async function handleGenres(chatId) {
-  const waitMsg = await safeSend(chatId, '🎭 Loading genres...');
-  try {
-    const [movieGenres, tvGenres] = await Promise.all([
-      tmdb('/genre/movie/list'),
-      tmdb('/genre/tv/list'),
-    ]);
-    const movieKeys = (movieGenres.genres || []).slice(0, 8).map(g => ([{
-      text: `🎬 ${g.name}`, callback_data: `genre_movie_${g.id}_${encodeURIComponent(g.name)}`,
-    }]));
-    const tvKeys = (tvGenres.genres || []).slice(0, 8).map(g => ([{
-      text: `📺 ${g.name}`, callback_data: `genre_tv_${g.id}_${encodeURIComponent(g.name)}`,
-    }]));
-    await safeEdit(chatId, waitMsg?.message_id,
-      '🎭 <b>Browse by Genre:</b>\n🎬 = Movie genre  📺 = Series genre\n\nTap to see top picks:', {
-      reply_markup: { inline_keyboard: [...movieKeys, ...tvKeys] }
-    });
-  } catch (err) {
-    console.error('/genres error:', err?.message);
-    await safeEdit(chatId, waitMsg?.message_id, '⚠️ Could not load genres. Try again later.');
-  }
-}
-
 async function handleRandom(chatId) {
   const waitMsg = await safeSend(chatId, '🎲 Picking something for you...');
   try {
@@ -1331,7 +1212,7 @@ bot.command('jobs', async (ctx) => {
     reply_markup: {
       inline_keyboard: jobs.slice(0, 5).filter((job) => ['failed', 'stopped', 'completed'].includes(job.status)).map((job) => [{
         text: `Retry ${String(job.id).slice(-8)}`,
-        callback_data: signed('jr', String(job.id).slice(-12), ctx),
+        callback_data: stateSigned('jr', String(job.id).slice(-8), ctx).callback,
       }]),
     },
   });
@@ -1954,7 +1835,7 @@ bot.command('parts', async (ctx) => {
   if (!matches.length) return ctx.reply('No confident multipart groups were found.');
   const keyboard = matches.slice(0, 10).map((group) => [{
     text: `${group.mediaTitleKey} (${group.partNumbers.join(', ')})${group.releaseYear ? ` ${group.releaseYear}` : ''}`.slice(0, 60),
-    callback_data: signed('pg', String(group.id || '').slice(-12), ctx),
+    callback_data: stateSigned('pg', String(group.id || '').slice(-8), ctx).callback,
   }]);
   await ctx.reply('Multipart media:', { reply_markup: { inline_keyboard: keyboard } });
 });
@@ -2160,6 +2041,10 @@ bot.on('callback_query:data', async (ctx) => {
       await ctx.editMessageText('Invalid or unauthorized callback.');
       return;
     }
+    if (!await consumeTelegramCallbackNonce(`ft:${data}`)) {
+      await ctx.editMessageText('This callback was already used.');
+      return;
+    }
     const parts = payload.split(':');
     const [sessionId, kind, value] = parts.length === 3 ? parts : [null, parts[0], parts[1]];
     if (!['type', 'quality', 'language', 'year', 'season', 'episode', 'release', 'source', 'clear', 'remove'].includes(kind)) {
@@ -2256,7 +2141,14 @@ bot.on('callback_query:data', async (ctx) => {
       await ctx.reply('Invalid or unauthorized callback.');
       return;
     }
-    const suffix = payload;
+    const parts = payload.split(':');
+    const suffix = parts[0];
+    const expiresAt = Number(parts[1]);
+    const nonce = parts[2];
+    if (!/^\d+$/.test(String(expiresAt)) || expiresAt < Date.now() || !nonce || !await consumeTelegramCallbackNonce(nonce)) {
+      await ctx.reply('This callback has expired or was already used.');
+      return;
+    }
     const groups = await getMediaPartGroups(500).catch(() => []);
     const group = groups.find((item) => String(item.id || '').endsWith(suffix));
     if (!group) {
@@ -2294,7 +2186,14 @@ bot.on('callback_query:data', async (ctx) => {
       await ctx.reply('Only the application owner can retry indexing jobs.');
       return;
     }
-    const suffix = payload;
+    const parts = payload.split(':');
+    const suffix = parts[0];
+    const expiresAt = Number(parts[1]);
+    const nonce = parts[2];
+    if (!/^\d+$/.test(String(expiresAt)) || expiresAt < Date.now() || !nonce || !await consumeTelegramCallbackNonce(nonce)) {
+      await ctx.reply('This callback has expired or was already used.');
+      return;
+    }
     const jobs = await getIndexingJobs(500).catch(() => []);
     const job = jobs.find((item) => String(item.id || '').endsWith(suffix));
     if (!job) {
@@ -2391,8 +2290,9 @@ bot.on('callback_query:data', async (ctx) => {
     return;
   }
 
-  if (data.startsWith('indexed_')) {
-    await sendIndexedMediaDetail(chatId, data.slice('indexed_'.length));
+  if (data.startsWith('indexed_') || data.startsWith('imdb_') || data.startsWith('genre_') ||
+      /^(movie|tv|sr|br|fl)_/.test(data)) {
+    await ctx.reply('This callback is obsolete or unsupported.');
     return;
   }
 

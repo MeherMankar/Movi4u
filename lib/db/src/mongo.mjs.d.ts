@@ -63,6 +63,7 @@ export function getTelegramBrowseSummary(limit?: number): Promise<{ recent: Reco
 export function createTelegramSearchSession(input: Record<string, unknown>): Promise<Record<string, unknown> | null>;
 export function getTelegramSearchSession(sessionId: string): Promise<Record<string, unknown> | null>;
 export function deleteTelegramSearchSession(sessionId: string): Promise<boolean>;
+export function consumeTelegramCallbackNonce(nonce: string, ttlMs?: number): Promise<boolean>;
 export function updateTelegramSearchSession(sessionId: string, changes: Record<string, unknown>): Promise<Record<string, unknown> | null>;
 export function savePlaybackProgress(input: Record<string, unknown>): Promise<Record<string, unknown> | null>;
 export function getPlaybackHistory(userId: string, mediaId: string, episodeId?: string): Promise<Record<string, unknown> | null>;

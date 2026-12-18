@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { makeSignedCallback, parseSignedCallback, verifyCallbackPayload } from "./callbackSecurity.mjs";
+import { callbackSigningSecret, makeSignedCallback, parseSignedCallback, verifyCallbackPayload } from "./callbackSecurity.mjs";
 
 const botToken = "test-token";
 
@@ -27,4 +27,14 @@ test("rejects wrong user and wrong chat callbacks", () => {
 test("rejects malformed callback data", () => {
   assert.equal(parseSignedCallback("browse_missing_signature", "browse"), null);
   assert.equal(parseSignedCallback("s_no_dot", "s"), null);
+});
+
+test("production callback signing does not fall back to Telegram bot token", () => {
+  const previous = process.env.NODE_ENV;
+  const previousSecret = process.env.CALLBACK_SIGNING_SECRET;
+  process.env.NODE_ENV = "production";
+  delete process.env.CALLBACK_SIGNING_SECRET;
+  assert.equal(callbackSigningSecret("bot-token"), "");
+  if (previous === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = previous;
+  if (previousSecret === undefined) delete process.env.CALLBACK_SIGNING_SECRET; else process.env.CALLBACK_SIGNING_SECRET = previousSecret;
 });
