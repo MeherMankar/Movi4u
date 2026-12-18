@@ -452,39 +452,67 @@ test("source selector exposes multiple indexed quality variants", async ({ page 
     }
   }
 
-  await page.setViewportSize({ width: 1366, height: 768 });
-  const navbarLayer = await page.evaluate(() => {
-    const shell = document.querySelector<HTMLElement>(".m4u-page-shell")!;
-    const navbar = document.querySelector<HTMLElement>(".m4u-navbar")!;
-    const player = document.querySelector<HTMLElement>(".cine-media-player")!;
-    const alert = document.createElement("div");
-    alert.className = "cine-playback-error";
-    alert.innerHTML = "<strong>Playback error</strong><span>Test alert</span>";
-    player.append(alert);
+  for (const viewport of [
+    { width: 1366, height: 768 },
+    { width: 768, height: 1024 },
+    { width: 375, height: 812 },
+  ]) {
+    await page.setViewportSize(viewport);
+    const navbarLayer = await page.evaluate(() => {
+      const shell = document.querySelector<HTMLElement>(".m4u-page-shell")!;
+      const navbar = document.querySelector<HTMLElement>(".m4u-navbar")!;
+      const player = document.querySelector<HTMLElement>(".cine-media-player")!;
+      const alert = document.createElement("div");
+      alert.className = "cine-playback-error";
+      alert.innerHTML = "<strong>Playback error</strong><span>Test alert</span>";
+      player.append(alert);
 
-    shell.scrollTop = 0;
-    const navbarBeforeScroll = navbar.getBoundingClientRect();
-    const playerBeforeScroll = player.getBoundingClientRect();
-    shell.scrollTop += playerBeforeScroll.top + playerBeforeScroll.height / 2 -
-      (navbarBeforeScroll.top + navbarBeforeScroll.height / 2);
+      shell.scrollTop = 0;
+      const navbarBeforeScroll = navbar.getBoundingClientRect();
+      const playerBeforeScroll = player.getBoundingClientRect();
+      shell.scrollTop += playerBeforeScroll.top + playerBeforeScroll.height / 2 -
+        (navbarBeforeScroll.top + navbarBeforeScroll.height / 2);
 
-    const navbarRect = navbar.getBoundingClientRect();
-    const alertRect = alert.getBoundingClientRect();
-    const overlapLeft = Math.max(navbarRect.left, alertRect.left);
-    const overlapTop = Math.max(navbarRect.top, alertRect.top);
-    const overlapRight = Math.min(navbarRect.right, alertRect.right);
-    const overlapBottom = Math.min(navbarRect.bottom, alertRect.bottom);
-    const overlaps = overlapLeft < overlapRight && overlapTop < overlapBottom;
-    const topElement = overlaps
-      ? document.elementFromPoint((overlapLeft + overlapRight) / 2, (overlapTop + overlapBottom) / 2)
-      : null;
-    const navbarIsOnTop = topElement ? navbar.contains(topElement) : false;
-    const navbarZIndex = Number.parseInt(getComputedStyle(navbar).zIndex, 10);
-    const alertZIndex = Number.parseInt(getComputedStyle(alert).zIndex, 10);
-    alert.remove();
-    return { overlaps, navbarIsOnTop, navbarZIndex, alertZIndex };
+      const navbarRect = navbar.getBoundingClientRect();
+      const alertRect = alert.getBoundingClientRect();
+      const overlapLeft = Math.max(navbarRect.left, alertRect.left);
+      const overlapTop = Math.max(navbarRect.top, alertRect.top);
+      const overlapRight = Math.min(navbarRect.right, alertRect.right);
+      const overlapBottom = Math.min(navbarRect.bottom, alertRect.bottom);
+      const overlaps = overlapLeft < overlapRight && overlapTop < overlapBottom;
+      const topElement = overlaps
+        ? document.elementFromPoint((overlapLeft + overlapRight) / 2, (overlapTop + overlapBottom) / 2)
+        : null;
+      const navbarIsOnTop = topElement ? navbar.contains(topElement) : false;
+      const navbarZIndex = Number.parseInt(getComputedStyle(navbar).zIndex, 10);
+      const alertZIndex = Number.parseInt(getComputedStyle(alert).zIndex, 10);
+      alert.remove();
+      return { overlaps, navbarIsOnTop, navbarZIndex, alertZIndex };
+    });
+    expect(navbarLayer.overlaps, `Playback alert should intersect navbar at ${viewport.width}px`).toBe(true);
+    expect(navbarLayer.navbarIsOnTop, `Navbar should remain on top at ${viewport.width}px`).toBe(true);
+    expect(navbarLayer.navbarZIndex).toBeGreaterThan(navbarLayer.alertZIndex);
+  }
+
+  await page.setViewportSize({ width: 768, height: 1024 });
+  const shellAtMobile = page.locator(".m4u-page-shell");
+  await shellAtMobile.evaluate((element) => {
+    element.scrollTop = 0;
   });
-  expect(navbarLayer.overlaps).toBe(true);
-  expect(navbarLayer.navbarIsOnTop).toBe(true);
-  expect(navbarLayer.navbarZIndex).toBeGreaterThan(navbarLayer.alertZIndex);
+  const menuButton = page.getByRole("button", { name: "Open navigation menu" });
+  await expect(menuButton).toBeVisible();
+  await menuButton.click();
+  await expect(page.getByRole("navigation", { name: "Primary" }).getByRole("link", { name: "Discover" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Primary" }).getByRole("link", { name: "Library" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Open navigation menu" })).toHaveAttribute("aria-expanded", "false");
+
+  const mobileRecommendations = await page.locator(".watch-related-list").evaluate((element) => ({
+    display: getComputedStyle(element).display,
+    columns: getComputedStyle(element).gridTemplateColumns.split(" ").length,
+    posterRatio: getComputedStyle(element.querySelector(".watch-related-thumb")!).aspectRatio,
+  }));
+  expect(mobileRecommendations.display).toBe("grid");
+  expect(mobileRecommendations.columns).toBe(4);
+  expect(mobileRecommendations.posterRatio).toBe("2 / 3");
 });

@@ -25,7 +25,8 @@ interface SidebarEntry {
   year: string;
   badge: string;
   tags: string[];
-  thumbPath: string | null;
+  posterPath: string | null;
+  backdropPath: string | null;
   href: string;
   metaRight: string;
 }
@@ -97,7 +98,8 @@ export default function MoreLikeThisSidebar({
         year: item.releaseYear ? String(item.releaseYear) : "",
         badge: item.mediaType === "tv" ? "TV" : "HD",
         tags: [`${item.sourceCount} ${item.sourceCount === 1 ? "SRC" : "SRCS"}`],
-        thumbPath: null,
+        posterPath: null,
+        backdropPath: null,
         href: buildWatchHref({
           tmdbId: item.tmdbId,
           mediaId: item.id,
@@ -114,12 +116,12 @@ export default function MoreLikeThisSidebar({
       if (normalizedCurrent && rec.title.trim().toLowerCase() === normalizedCurrent) continue;
       const dedupeKey = `tmdb:${rec.id}`;
       const existingIdx = list.findIndex((entry) => entry.key === dedupeKey);
-      const thumbPath = rec.backdropPath || rec.posterPath || null;
       const year = rec.releaseDate ? rec.releaseDate.slice(0, 4) : "";
       if (existingIdx >= 0) {
         list[existingIdx] = {
           ...list[existingIdx],
-          thumbPath,
+          posterPath: rec.posterPath || list[existingIdx].posterPath,
+          backdropPath: rec.backdropPath || list[existingIdx].backdropPath,
           badge: rec.rating ? `★ ${rec.rating.toFixed(1)}` : list[existingIdx].badge,
           tags: [
             ...(rec.language ? [rec.language.toUpperCase()] : []),
@@ -143,7 +145,8 @@ export default function MoreLikeThisSidebar({
         year,
         badge: rec.rating ? `★ ${rec.rating.toFixed(1)}` : rec.mediaType === "tv" ? "TV" : "HD",
         tags: rec.language ? [rec.language.toUpperCase()] : [],
-        thumbPath,
+        posterPath: rec.posterPath || null,
+        backdropPath: rec.backdropPath || null,
         href: buildWatchHref({
           tmdbId: rec.id,
           mediaType: rec.mediaType,
@@ -169,12 +172,22 @@ export default function MoreLikeThisSidebar({
         {entries.map((entry) => (
           <a key={entry.key} className="watch-related-card" href={entry.href}>
             <div className="watch-related-thumb">
-              {entry.thumbPath ? (
-                <img
-                  src={`https://image.tmdb.org/t/p/w300${entry.thumbPath}`}
-                  alt={entry.title}
-                  loading="lazy"
-                />
+              {entry.posterPath || entry.backdropPath ? (
+                <>
+                  <img
+                    className="watch-related-landscape"
+                    src={`https://image.tmdb.org/t/p/w300${entry.backdropPath || entry.posterPath}`}
+                    alt={entry.title}
+                    loading="lazy"
+                  />
+                  <img
+                    className="watch-related-poster"
+                    src={`https://image.tmdb.org/t/p/w342${entry.posterPath || entry.backdropPath}`}
+                    alt=""
+                    aria-hidden="true"
+                    loading="lazy"
+                  />
+                </>
               ) : (
                 <div className="watch-related-thumb-fallback">
                   <span>{entry.title.slice(0, 18)}</span>

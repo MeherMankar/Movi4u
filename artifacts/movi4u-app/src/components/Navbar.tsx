@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Bookmark, Compass, Play, Search, X } from "lucide-react";
+import { Bookmark, Compass, Menu, Play, Search, X } from "lucide-react";
 import AuthBar from "./AuthBar";
 import LocalVideoPlayer from "./LocalVideoPlayer";
 import ThemeToggle from "./ThemeToggle";
@@ -24,12 +24,17 @@ export default function Navbar({
   const baseUrl = import.meta.env.BASE_URL;
   const controlled = typeof searchTerm === "string" && onSearchTermChange && onSearchSubmit;
   const [localTerm, setLocalTerm] = useState("");
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const currentTerm = controlled ? searchTerm : localTerm;
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setMobileMenuOpen(false);
+        return;
+      }
       if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
@@ -63,8 +68,19 @@ export default function Navbar({
   }
 
   return (
-    <header className="m4u-navbar">
+    <header className={`m4u-navbar${mobileMenuOpen ? " is-menu-open" : ""}`}>
       <div className="m4u-navbar-inner">
+        <button
+          type="button"
+          className="m4u-mobile-menu-toggle"
+          aria-label={mobileMenuOpen ? "Close navigation menu" : "Open navigation menu"}
+          aria-controls="m4u-primary-navigation"
+          aria-expanded={mobileMenuOpen}
+          onClick={() => setMobileMenuOpen((open) => !open)}
+        >
+          {mobileMenuOpen ? <X size={18} aria-hidden="true" /> : <Menu size={18} aria-hidden="true" />}
+        </button>
+
         <div className="m4u-navbar-left">
           <a className="m4u-brand" href={baseUrl} aria-label="Movi4u home">
             <span className="m4u-brand-mark" aria-hidden="true">
@@ -73,10 +89,11 @@ export default function Navbar({
             <span className="m4u-brand-word">MOVI4U</span>
           </a>
 
-          <nav className="m4u-nav-links" aria-label="Primary">
+          <nav className="m4u-nav-links" id="m4u-primary-navigation" aria-label="Primary">
             <a
               href={baseUrl}
               className={`m4u-nav-link${activePage === "discover" ? " is-active" : ""}`}
+              onClick={() => setMobileMenuOpen(false)}
             >
               <Compass size={15} aria-hidden="true" />
               <span>Discover</span>
@@ -84,6 +101,7 @@ export default function Navbar({
             <a
               href={`${baseUrl}?library=1`}
               className={`m4u-nav-link${activePage === "library" ? " is-active" : ""}`}
+              onClick={() => setMobileMenuOpen(false)}
             >
               <Bookmark size={15} aria-hidden="true" />
               <span>Library</span>
