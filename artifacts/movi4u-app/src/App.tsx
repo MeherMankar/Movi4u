@@ -165,6 +165,7 @@ async function resolveRegisteredSources(tmdbId: string, type: string, sourceId?:
       const streamUrl = playback.streamUrl as string | undefined;
       if (!streamUrl) return null;
       return {
+        resolvedMediaId,
         src: `${API_BASE}${streamUrl.replace(/^\/api/, '')}`,
         mimeType: playback.mimeType || 'video/mp4',
         sources,
@@ -172,7 +173,7 @@ async function resolveRegisteredSources(tmdbId: string, type: string, sourceId?:
       };
     }
     if (playback.playbackType === 'direct' && playback.streamUrl) {
-      return { src: `${API_BASE}${String(playback.streamUrl).replace(/^\/api/, '')}`, mimeType: playback.mimeType || 'video/mp4', sources, activeSource: source };
+      return { resolvedMediaId, src: `${API_BASE}${String(playback.streamUrl).replace(/^\/api/, '')}`, mimeType: playback.mimeType || 'video/mp4', sources, activeSource: source };
     }
     return null;
   } catch {
@@ -765,6 +766,7 @@ function EpisodePanel({ tmdbId, currentSeason, currentEpisode, onSelect, onClose
 // ── Vidstack player ────────────────────────────────────────────────────────────
 
 interface PlayerProps {
+  mediaId?: string;
   hlsSrc?: string;
   directSrc?: string;
   directMimeType: ImportedVideoMimeType;
@@ -810,7 +812,7 @@ interface PlayerProps {
 
 function CinePlayer(props: PlayerProps) {
   const {
-    hlsSrc, directSrc, directMimeType, p2pVideoRef, poster, title,
+    mediaId, hlsSrc, directSrc, directMimeType, p2pVideoRef, poster, title,
     canP2P, p2pActive, p2pProgress, p2pSpeed, onP2P, qualities, activeQ, onQuality,
     isTV, currentSeason, currentEpisode, hasNextEpisode, onNextEpisode, onOpenEpisodes,
     showEpisodePanel, tmdbId, onSelectEpisode, onCloseEpisodePanel,
@@ -824,6 +826,23 @@ function CinePlayer(props: PlayerProps) {
   const playerRef = useRef<MediaPlayerInstance>(null);
   const topBarRef = useRef<HTMLDivElement>(null);
   const [playbackError, setPlaybackError] = useState(false);
+  const [subtitleTracks, setSubtitleTracks] = useState<Array<{ id: string; language: string; label: string; default?: boolean }>>([]);
+  const [selectedSubtitle, setSelectedSubtitle] = useState<string | "off">("off");
+
+  useEffect(() => {
+    setSubtitleTracks([]);
+    setSelectedSubtitle("off");
+    if (!mediaId) return;
+    fetch(`${API_BASE}/media/${encodeURIComponent(mediaId)}/subtitles`, { credentials: "include" })
+      .then((response) => response.ok ? response.json() : { tracks: [] })
+      .then((data) => {
+        const tracks = Array.isArray(data.tracks) ? data.tracks : [];
+        setSubtitleTracks(tracks);
+        const defaultTrack = tracks.find((track: { default?: boolean }) => track.default) || tracks[0];
+        setSelectedSubtitle(defaultTrack?.id || "off");
+      })
+      .catch(() => setSubtitleTracks([]));
+  }, [mediaId]);
 
   useEffect(() => { setPlaybackError(false); }, [hlsSrc, directSrc]);
 
@@ -942,6 +961,18 @@ function CinePlayer(props: PlayerProps) {
       onAutoPlayFail={onAutoPlayFail}
       onError={() => setPlaybackError(true)}
     >
+      {selectedSubtitle !== "off" && subtitleTracks
+        .filter((track) => track.id === selectedSubtitle)
+        .map((track) => (
+          <track
+            key={track.id}
+            kind="subtitles"
+            src={`${API_BASE}/media/${encodeURIComponent(mediaId || "")}/subtitles/${encodeURIComponent(track.id)}/content`}
+            srcLang={track.language}
+            label={track.label}
+            default={track.default === true}
+          />
+        ))}
       {/* Blurred poster backdrop */}
       {poster && (
         <div style={{
@@ -987,6 +1018,19 @@ function CinePlayer(props: PlayerProps) {
           {isWatchlisted ? "Saved" : "Save"}
         </button>
         <button className="cine-top-btn cine-library-action" onClick={onOpenLibrary}>Library</button><button className="cine-top-btn cine-library-action" onClick={() => window.location.assign(import.meta.env.BASE_URL)}>Catalog</button>
+        {subtitleTracks.length > 0 && (
+          <select
+            className="cine-top-btn cine-subtitle-select"
+            aria-label="Subtitle track"
+            value={selectedSubtitle}
+            onChange={(event) => setSelectedSubtitle(event.target.value)}
+          >
+            <option value="off">Subtitles off</option>
+            {subtitleTracks.map((track) => (
+              <option key={track.id} value={track.id}>{track.label}</option>
+            ))}
+          </select>
+        )}
         {registeredSources.length > 1 && (
           <select
             aria-label="Select video source"
@@ -1325,6 +1369,7 @@ export default function App() {
   const [directSrc,       setDirectSrc]      = useState('');
   const [registeredSources, setRegisteredSources] = useState<RegisteredSourceOption[]>([]);
   const [activeRegisteredSource, setActiveRegisteredSource] = useState<RegisteredSourceOption | null>(null);
+  const [resolvedMediaId, setResolvedMediaId] = useState<string>(mediaId);
   const [directMimeType,  setDirectMimeType] = useState<ImportedVideoMimeType>('video/mp4');
   const [autoFs,          setAutoFs]         = useState(false);
   const vidlinkUrlRef = useRef<string>('');
@@ -1458,6 +1503,7 @@ export default function App() {
 
     const registered = await resolveRegisteredSources(tmdbId, type, undefined, mediaId);
     if (registered) {
+      setResolvedMediaId(registered.resolvedMediaId || mediaId);
       setDirectMimeType(registered.mimeType);
       setDirectSrc(registered.src);
       setRegisteredSources(registered.sources || []);
@@ -1544,6 +1590,7 @@ export default function App() {
   const selectRegisteredSource = useCallback(async (source: RegisteredSourceOption) => {
     const registered = await resolveRegisteredSources(tmdbId, type, source.id, mediaId);
     if (!registered) return;
+    setResolvedMediaId(registered.resolvedMediaId || mediaId);
     setDirectMimeType(registered.mimeType);
     setDirectSrc(registered.src);
     setHlsSrc('');
@@ -1673,6 +1720,7 @@ export default function App() {
 
   return (
     <CinePlayer
+      mediaId={resolvedMediaId || undefined}
       hlsSrc={hlsSrc || undefined}
       directSrc={directSrc || undefined}
       directMimeType={directMimeType}
