@@ -260,7 +260,7 @@ test("homepage network loading shows whether Vidstack is eager", async ({ page }
     contentType: "application/json",
     body: JSON.stringify({ user: null }),
   }));
-  await page.goto("/", { waitUntil: "networkidle" });
+  await page.goto("/", { waitUntil: "domcontentloaded" });
   expect(vidstackRequests.length).toBeGreaterThan(0);
 });
 
@@ -346,14 +346,79 @@ test("source selector exposes multiple indexed quality variants", async ({ page 
       { id: 2, title: "Mortal Kombat II", releaseDate: "2025-01-01", posterPath: null },
     ] }),
   }));
+  await page.route("**/api/movie-detail/453395", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({
+      id: 453395,
+      title: "Ramayan",
+      tagline: "An ancient epic",
+      posterPath: null,
+      backdropPath: null,
+      releaseDate: "2026-01-01",
+      runtime: 180,
+      rating: 7.4,
+      genres: ["Adventure", "Fantasy"],
+      language: "hi",
+      overview: "A story of duty and destiny.",
+      director: "Nitesh Tiwari",
+      cast: [{ id: 1, name: "Ranbir Kapoor", character: "Ram", profilePath: null }],
+      recommendations: [{
+        id: 999,
+        mediaType: "movie",
+        title: "The Odyssey",
+        posterPath: null,
+        backdropPath: null,
+        releaseDate: "2026-01-01",
+        rating: 7.8,
+        language: "en",
+      }],
+    }),
+  }));
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto("/?type=movie&id=453395&title=Ramayan");
   const sourceSelect = page.getByRole("combobox", { name: "Select video source" });
   await expect(sourceSelect).toBeVisible();
   await expect(sourceSelect.locator("option")).toHaveCount(2);
   await expect(sourceSelect.locator("option")).toContainText(["1080p", "720p"]);
-  await expect(page.getByText("Languages: Hindi, English")).toBeVisible();
+  await expect(page.getByText("Hindi, English")).toBeVisible();
   await expect(page.getByRole("complementary", { name: "More like this" })).toBeVisible();
   await sourceSelect.selectOption("source-720");
   await expect(sourceSelect).toHaveValue("source-720");
+  await expect(page.getByRole("heading", { name: "Ramayan" })).toBeVisible();
+  await expect(page.getByText("Ranbir Kapoor")).toBeVisible();
+  const titleInfo = page.getByRole("region", { name: "Title information" });
+  await expect(titleInfo.getByText("Hindi", { exact: true })).toBeVisible();
+  await expect(titleInfo.getByText("English", { exact: true })).toBeVisible();
+  const recommendation = page.getByRole("link", { name: /The Odyssey/ }).first();
+  await expect(recommendation).toHaveAttribute("href", /type=movie.*id=999/);
+
+  const shell = page.locator(".m4u-page-shell");
+  const scrollMetrics = await shell.evaluate((element) => ({
+    scrollHeight: element.scrollHeight,
+    clientHeight: element.clientHeight,
+  }));
+  expect(scrollMetrics.scrollHeight).toBeGreaterThan(scrollMetrics.clientHeight);
+  await shell.evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+  });
+  await expect(page.getByRole("contentinfo")).toBeInViewport();
+
+  const playerLayout = await page.locator(".cine-media-player").evaluate((element) => {
+    const bounds = element.getBoundingClientRect();
+    return {
+      position: getComputedStyle(element).position,
+      width: bounds.width,
+      height: bounds.height,
+      viewportWidth: window.innerWidth,
+    };
+  });
+  expect(playerLayout.position).toBe("relative");
+  expect(playerLayout.width).toBeLessThan(playerLayout.viewportWidth);
+  expect(Math.abs(playerLayout.width / playerLayout.height - 16 / 9)).toBeLessThan(0.03);
+
+  for (const viewport of [{ width: 768, height: 1024 }, { width: 375, height: 812 }]) {
+    await page.setViewportSize(viewport);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow, `Watch page should not overflow at ${viewport.width}px`).toBeLessThanOrEqual(1);
+  }
 });

@@ -1,0 +1,206 @@
+import { useEffect, useMemo, useState } from "react";
+import type { WatchRecommendation } from "./WatchDetailsSection";
+
+interface IndexedItem {
+  id: string;
+  tmdbId: number | null;
+  mediaType: "movie" | "tv";
+  title: string;
+  releaseYear: number | null;
+  overview: string;
+  sourceCount: number;
+}
+
+interface MoreLikeThisSidebarProps {
+  currentTitle: string;
+  currentTmdbId: string;
+  mediaType: "movie" | "tv";
+  recommendations: WatchRecommendation[];
+}
+
+interface SidebarEntry {
+  key: string;
+  title: string;
+  mediaType: "movie" | "tv";
+  year: string;
+  badge: string;
+  tags: string[];
+  thumbPath: string | null;
+  href: string;
+  metaRight: string;
+}
+
+function buildWatchHref(entry: {
+  tmdbId?: number | null;
+  mediaId?: string;
+  mediaType: "movie" | "tv";
+  title: string;
+  year?: string;
+  poster?: string | null;
+}) {
+  if (entry.mediaId && !entry.tmdbId) {
+    const params = new URLSearchParams({
+      type: entry.mediaType,
+      mediaId: entry.mediaId,
+      title: entry.title,
+    });
+    if (entry.year) params.set("year", entry.year);
+    return `${import.meta.env.BASE_URL}?${params.toString()}`;
+  }
+  if (entry.tmdbId) {
+    const params = new URLSearchParams({
+      type: entry.mediaType,
+      id: String(entry.tmdbId),
+      title: entry.title,
+    });
+    if (entry.year) params.set("year", entry.year);
+    if (entry.poster) params.set("poster", entry.poster);
+    return `${import.meta.env.BASE_URL}?${params.toString()}`;
+  }
+  return import.meta.env.BASE_URL;
+}
+
+export default function MoreLikeThisSidebar({
+  currentTitle,
+  currentTmdbId,
+  mediaType,
+  recommendations,
+}: MoreLikeThisSidebarProps) {
+  const [indexedItems, setIndexedItems] = useState<IndexedItem[]>([]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(`/api/indexed-media?page=1&type=${encodeURIComponent(mediaType)}`, {
+      signal: controller.signal,
+    })
+      .then((response) => (response.ok ? response.json() : { results: [] }))
+      .then((data) => setIndexedItems(Array.isArray(data.results) ? data.results : []))
+      .catch(() => setIndexedItems([]));
+    return () => controller.abort();
+  }, [mediaType]);
+
+  const entries = useMemo<SidebarEntry[]>(() => {
+    const normalizedCurrent = currentTitle.trim().toLowerCase();
+    const seen = new Set<string>();
+    const list: SidebarEntry[] = [];
+
+    for (const item of indexedItems) {
+      if (currentTmdbId && item.tmdbId && String(item.tmdbId) === currentTmdbId) continue;
+      if (normalizedCurrent && item.title.trim().toLowerCase() === normalizedCurrent) continue;
+      const dedupeKey = item.tmdbId ? `tmdb:${item.tmdbId}` : `id:${item.id}`;
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+      list.push({
+        key: dedupeKey,
+        title: item.title,
+        mediaType: item.mediaType,
+        year: item.releaseYear ? String(item.releaseYear) : "",
+        badge: item.mediaType === "tv" ? "TV" : "HD",
+        tags: [`${item.sourceCount} ${item.sourceCount === 1 ? "SRC" : "SRCS"}`],
+        thumbPath: null,
+        href: buildWatchHref({
+          tmdbId: item.tmdbId,
+          mediaId: item.id,
+          mediaType: item.mediaType,
+          title: item.title,
+          year: item.releaseYear ? String(item.releaseYear) : "",
+        }),
+        metaRight: item.releaseYear ? String(item.releaseYear) : "",
+      });
+    }
+
+    for (const rec of recommendations) {
+      if (currentTmdbId && String(rec.id) === currentTmdbId) continue;
+      if (normalizedCurrent && rec.title.trim().toLowerCase() === normalizedCurrent) continue;
+      const dedupeKey = `tmdb:${rec.id}`;
+      const existingIdx = list.findIndex((entry) => entry.key === dedupeKey);
+      const thumbPath = rec.backdropPath || rec.posterPath || null;
+      const year = rec.releaseDate ? rec.releaseDate.slice(0, 4) : "";
+      if (existingIdx >= 0) {
+        list[existingIdx] = {
+          ...list[existingIdx],
+          thumbPath,
+          badge: rec.rating ? `★ ${rec.rating.toFixed(1)}` : list[existingIdx].badge,
+          tags: [
+            ...(rec.language ? [rec.language.toUpperCase()] : []),
+            ...list[existingIdx].tags,
+          ],
+          href: buildWatchHref({
+            tmdbId: rec.id,
+            mediaType: rec.mediaType,
+            title: rec.title,
+            year,
+            poster: rec.posterPath,
+          }),
+        };
+        continue;
+      }
+      seen.add(dedupeKey);
+      list.push({
+        key: dedupeKey,
+        title: rec.title,
+        mediaType: rec.mediaType,
+        year,
+        badge: rec.rating ? `★ ${rec.rating.toFixed(1)}` : rec.mediaType === "tv" ? "TV" : "HD",
+        tags: rec.language ? [rec.language.toUpperCase()] : [],
+        thumbPath,
+        href: buildWatchHref({
+          tmdbId: rec.id,
+          mediaType: rec.mediaType,
+          title: rec.title,
+          year,
+          poster: rec.posterPath,
+        }),
+        metaRight: year,
+      });
+    }
+
+    return list.slice(0, 12);
+  }, [indexedItems, recommendations, currentTitle, currentTmdbId]);
+
+  if (entries.length === 0) return null;
+
+  return (
+    <aside className="watch-sidebar" aria-label="More like this">
+      <div className="watch-sidebar-head">
+        <h2>More like this</h2>
+      </div>
+      <div className="watch-related-list">
+        {entries.map((entry) => (
+          <a key={entry.key} className="watch-related-card" href={entry.href}>
+            <div className="watch-related-thumb">
+              {entry.thumbPath ? (
+                <img
+                  src={`https://image.tmdb.org/t/p/w300${entry.thumbPath}`}
+                  alt={entry.title}
+                  loading="lazy"
+                />
+              ) : (
+                <div className="watch-related-thumb-fallback">
+                  <span>{entry.title.slice(0, 18)}</span>
+                </div>
+              )}
+              <span className="watch-related-badge">{entry.badge}</span>
+              {entry.metaRight ? (
+                <span className="watch-related-time">{entry.metaRight}</span>
+              ) : null}
+            </div>
+            <div className="watch-related-copy">
+              <strong>{entry.title}</strong>
+              <span className="watch-related-sub">
+                {[entry.year, entry.mediaType === "tv" ? "Series" : "Movie"].filter(Boolean).join(" · ")}
+              </span>
+              {entry.tags.length > 0 && (
+                <div className="watch-related-tags">
+                  {entry.tags.slice(0, 4).map((tag) => (
+                    <span key={tag}>{tag}</span>
+                  ))}
+                </div>
+              )}
+            </div>
+          </a>
+        ))}
+      </div>
+    </aside>
+  );
+}

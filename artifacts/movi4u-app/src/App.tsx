@@ -3,8 +3,12 @@ import { MediaPlayer, MediaProvider, useMediaStore, isVideoProvider, type MediaP
 import { DefaultVideoLayout, defaultLayoutIcons } from '@vidstack/react/player/layouts/default';
 import '@vidstack/react/player/styles/default/theme.css';
 import '@vidstack/react/player/styles/default/layouts/video.css';
+import { ArrowLeft, Check, Lock, Maximize2, Play, Share2, Unlock } from 'lucide-react';
 import LibraryHome from './components/LibraryHome';
 import DiscoverHome from './components/DiscoverHome';
+import Navbar from './components/Navbar';
+import WatchDetailsSection, { type WatchDetailMeta } from './components/WatchDetailsSection';
+import MoreLikeThisSidebar from './components/MoreLikeThisSidebar';
 import {
   createLibraryEntry,
   recordLibraryPlayback,
@@ -43,8 +47,6 @@ function importedVideoMimeType(source: string): ImportedVideoMimeType {
     .find(([supportedExtension]) => supportedExtension === extension)?.[1] || 'video/object';
 }
 
-// Resolve poster to a full URL — poster can be a TMDB path (/abc.jpg) or a
-// full URL already (Cinemeta). Never prepend TMDB base to a full URL.
 function posterUrl(poster: string, size: string): string {
   if (!poster) return '';
   return poster.startsWith('http')
@@ -68,8 +70,6 @@ async function resolveVidLink(p: {
   } catch { return null; }
 }
 
-// Fallback: call an external scraper (same VidLink source, separate infra → no ads)
-// Set VITE_SCRAPER_URL to your deployed scraper base URL (e.g. https://your-app.vercel.app)
 const SCRAPER_BASE = import.meta.env.VITE_SCRAPER_URL as string | undefined;
 
 async function resolveScraperStream(p: {
@@ -84,7 +84,6 @@ async function resolveScraperStream(p: {
     if (!res.ok) return null;
     const d = await res.json();
     if (!d.url) return null;
-    // Proxy the raw vidlink M3U8 URL through our HLS proxy (avoids CORS, no ads)
     return `${API_BASE}/hls-proxy?url=${encodeURIComponent(d.url)}`;
   } catch { return null; }
 }
@@ -129,6 +128,7 @@ interface RegisteredSourceOption {
   quality?: string | null;
   resolution?: string | null;
   language?: string | null;
+  audioLanguages?: string[];
   container?: string | null;
   format?: string | null;
 }
@@ -177,7 +177,15 @@ async function resolveRegisteredSources(tmdbId: string, type: string, sourceId?:
     }
     if (playback.playbackType === 'direct' && playback.streamUrl) {
       const fallbackUsed = playback.sourceId && playback.sourceId !== source.id;
-      return { resolvedMediaId, playbackToken: playback.playbackToken, fallbackUsed: Boolean(fallbackUsed), src: `${API_BASE}${String(playback.streamUrl).replace(/^\/api/, '')}`, mimeType: playback.mimeType || 'video/mp4', sources, activeSource: fallbackUsed ? sources.find((item) => item.id === playback.sourceId) || source : source };
+      return {
+        resolvedMediaId,
+        playbackToken: playback.playbackToken,
+        fallbackUsed: Boolean(fallbackUsed),
+        src: `${API_BASE}${String(playback.streamUrl).replace(/^\/api/, '')}`,
+        mimeType: playback.mimeType || 'video/mp4',
+        sources,
+        activeSource: fallbackUsed ? sources.find((item) => item.id === playback.sourceId) || source : source,
+      };
     }
     return null;
   } catch {
@@ -250,7 +258,7 @@ async function fetchSeasonEpisodes(tmdbId: string, season: number): Promise<Epis
   } catch { return []; }
 }
 
-// ── Spinner & screens ──────────────────────────────────────────────────────────
+// ── Stage Helper Screens ───────────────────────────────────────────────────────
 
 function Spinner({ size = 40, color = 'var(--mov-accent)' }: { size?: number; color?: string }) {
   return (
@@ -263,281 +271,163 @@ function Spinner({ size = 40, color = 'var(--mov-accent)' }: { size?: number; co
   );
 }
 
-function FullBg({ poster }: { poster: string }) {
-  return poster ? (
-    <div style={{
-      position: 'absolute', inset: 0,
-      backgroundImage: `url(${posterUrl(poster, 'w780')})`,
-      backgroundSize: 'cover', backgroundPosition: 'center',
-      filter: 'blur(28px) brightness(0.1)',
-    }} />
+function StageBg({ image }: { image: string }) {
+  return image ? (
+    <div
+      className="watch-stage-bg"
+      style={{ backgroundImage: `url(${posterUrl(image, 'w1280')})` }}
+      aria-hidden="true"
+    />
   ) : null;
 }
 
-function LoadingScreen({ poster, title }: { poster: string; title: string }) {
+function StageLoading({ backdrop, title }: { backdrop: string; title: string }) {
   return (
-    <div className="cine-fullscreen">
-      <FullBg poster={poster} />
-      <div className="cine-vignette" />
-      <div className="cine-loading-content" style={{ position: 'relative', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 28, padding: '0 24px' }}>
-        {poster ? (
-          <div className="cine-loading-poster">
-            <img src={posterUrl(poster, 'w185')} alt="" />
-          </div>
-        ) : (
-          <div className="cine-loading-poster cine-skeleton" />
-        )}
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14 }}>
-          <div className="cine-spinner" />
-          <div style={{ textAlign: 'center' }}>
-            <div style={{ fontWeight: 700, fontSize: 15, color: '#fff', letterSpacing: 0.2 }}>Loading stream</div>
-            {title && (
-              <div style={{ color: 'rgba(255,255,255,0.5)', fontSize: 12, marginTop: 5, maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                {title}
-              </div>
-            )}
-          </div>
-        </div>
+    <div className="watch-stage-state">
+      <StageBg image={backdrop} />
+      <div className="watch-stage-scrim" />
+      <div className="watch-stage-state-body">
+        <div className="cine-spinner" />
+        <div className="watch-stage-state-title">Loading stream…</div>
+        {title ? <div className="watch-stage-state-sub">{title}</div> : null}
       </div>
     </div>
   );
 }
 
-function ErrorScreen({ poster, title, onRetry }: { poster: string; title: string; onRetry: () => void }) {
+function StageError({ backdrop, title, onRetry }: { backdrop: string; title: string; onRetry: () => void }) {
   return (
-    <div className="cine-fullscreen">
-      <FullBg poster={poster} />
-      <div className="cine-vignette" />
-      <div className="cine-loading-content" style={{ position: 'relative', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 20, padding: '0 36px', textAlign: 'center', maxWidth: 340 }}>
+    <div className="watch-stage-state">
+      <StageBg image={backdrop} />
+      <div className="watch-stage-scrim" />
+      <div className="watch-stage-state-body">
         <div className="cine-error-icon">
-          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--mov-accent)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--mov-accent)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <circle cx="12" cy="12" r="10"/>
             <line x1="12" y1="8" x2="12" y2="12"/>
             <line x1="12" y1="16" x2="12.01" y2="16"/>
           </svg>
         </div>
-        <div>
-          <div style={{ fontWeight: 700, fontSize: 17, color: '#fff', marginBottom: 6 }}>No playable source</div>
-          {title && (
-            <div style={{ color: 'rgba(255,255,255,0.45)', fontSize: 13, lineHeight: 1.4, overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }}>
-              {title}
-            </div>
-          )}
+        <div className="watch-stage-state-title">No playable source</div>
+        {title ? <div className="watch-stage-state-sub">{title}</div> : null}
+        <div className="watch-stage-state-actions">
+          <button type="button" className="m4u-btn-primary is-compact" onClick={onRetry}>
+            Try again
+          </button>
+          <a className="m4u-btn-secondary is-compact" href={import.meta.env.BASE_URL}>
+            Back to catalog
+          </a>
         </div>
-        <button onClick={onRetry} style={{ marginTop: 4, padding: '11px 32px', background: 'var(--mov-accent)', color: 'var(--mov-accent-contrast)', border: 'none', borderRadius: 6, fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>
-          Try again
-        </button>
       </div>
     </div>
   );
 }
 
-// ── Iframe Player ─────────────────────────────────────────────────────────────
+// ── Inline Iframe Player ───────────────────────────────────────────────────────
 
 interface IframePlayerProps {
   src: string;
   title: string;
-  poster: string;
-  overview: string;
+  backdrop: string;
   year: string;
   isTV: boolean;
   currentSeason: number;
   currentEpisode: number;
-  hasNextEpisode: boolean;
-  onNextEpisode?: () => void;
-  onOpenEpisodes?: () => void;
-  showEpisodePanel: boolean;
-  tmdbId: string;
-  onSelectEpisode: (s: number, e: number) => void;
-  onCloseEpisodePanel: () => void;
   onSwitchPlayer: () => void;
-  playerLabel: string;
-  isLiked: boolean;
-  isWatchlisted: boolean;
-  onToggleLike: () => void;
-  onToggleWatchlist: () => void;
-  onOpenLibrary: () => void;
-  libraryError: string;
 }
 
-type SpCheckState = 'checking' | 'available' | 'unavailable';
-
 function IframePlayer({
-  src, title, poster, overview, year, isTV, currentSeason, currentEpisode,
-  hasNextEpisode, onNextEpisode, onOpenEpisodes,
-  showEpisodePanel, tmdbId, onSelectEpisode, onCloseEpisodePanel,
-  onSwitchPlayer, playerLabel, isLiked, isWatchlisted,
-  onToggleLike, onToggleWatchlist, onOpenLibrary, libraryError,
+  src, title, backdrop, year, isTV, currentSeason, currentEpisode, onSwitchPlayer,
 }: IframePlayerProps) {
-  const [ready, setReady] = useState(false);
-  const [overlayVisible, setOverlayVisible] = useState(true);
-  const overlayTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // checkState: server pre-checks if SP has this title before showing Watch button
-  // 'checking'   = HEAD request in flight
-  // 'available'  = SP returned 200 → show Watch Fullscreen
-  // 'unavailable'= SP returned 404 → show Not Available
-  const [checkState, setCheckState] = useState<SpCheckState>('available');
+  const [started, setStarted] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const stageRef = useRef<HTMLDivElement>(null);
 
-  const goFullscreenLandscape = useCallback(async () => {
-    const tg = (window as any).Telegram?.WebApp;
-    try { tg?.requestFullscreen?.(); } catch (_) {}
-    try { tg?.lockOrientation?.(); } catch (_) {}
-    try {
-      const el = document.documentElement;
-      if (el.requestFullscreen) await el.requestFullscreen({ navigationUI: 'hide' });
-      else if ((el as any).webkitRequestFullscreen) (el as any).webkitRequestFullscreen();
-    } catch (_) {}
-    try { await (screen.orientation as any).lock?.('landscape'); } catch (_) {}
-    setReady(true);
-  }, []);
-
-  // Reset splash & check state when src changes (new title or episode switch)
-  // NOTE: sp-check server endpoint was tried but SP returns 404 for ALL requests
-  // from non-Indian IPs (Replit's servers), so it can't distinguish "not in library"
-  // from "IP blocked". We default to 'available' and let the user try watching.
-  useEffect(() => { setReady(false); setCheckState('available'); }, [src]);
-
-  // Re-show splash if user exits fullscreen or rotates to portrait
   useEffect(() => {
-    if (!ready) return;
-    const onFsChange = () => {
-      if (!document.fullscreenElement && !(document as any).webkitFullscreenElement) {
-        setReady(false);
-      }
-    };
-    const onOrient = () => {
-      const angle = screen.orientation?.angle ?? (window.orientation as number) ?? 0;
-      if (angle === 0 || angle === 180) setReady(false);
-    };
-    document.addEventListener('fullscreenchange', onFsChange);
-    document.addEventListener('webkitfullscreenchange', onFsChange);
-    window.addEventListener('orientationchange', onOrient);
-    return () => {
-      document.removeEventListener('fullscreenchange', onFsChange);
-      document.removeEventListener('webkitfullscreenchange', onFsChange);
-      window.removeEventListener('orientationchange', onOrient);
-    };
-  }, [ready]);
+    setStarted(false);
+  }, [src]);
 
-  // Hide the loading overlay after a fixed delay — only once iframe is loading
-  useEffect(() => {
-    if (!ready) return;
-    setOverlayVisible(true);
-    overlayTimer.current = setTimeout(() => setOverlayVisible(false), 2500);
-    return () => { if (overlayTimer.current) clearTimeout(overlayTimer.current); };
-  }, [src, ready]); // eslint-disable-line react-hooks/exhaustive-deps
+  const handleShare = () => {
+    void navigator.clipboard?.writeText(window.location.href).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    }).catch(() => {});
+  };
 
-  // ── Splash screen — shown before user taps Watch, or when unavailable ───────
-  if (!ready) {
-    const posterSrc = posterUrl(poster, 'w342') || null;
-    const bgSrc     = posterUrl(poster, 'w780') || null;
+  const handleFullscreen = () => {
+    const el = stageRef.current;
+    if (!el) return;
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => {});
+    } else {
+      void el.requestFullscreen?.().catch(() => {});
+    }
+  };
 
-    return (
-      <div className="cine-portrait-overlay">
-        {bgSrc && (
-          <div
-            className="cine-portrait-bg"
-            style={{ backgroundImage: `url(${bgSrc})` }}
-          />
-        )}
-        <div className="cine-splash-content">
-          {posterSrc && (
-            <img
-              className="cine-splash-poster"
-              src={posterSrc}
-              alt={title}
-            />
-          )}
-          <div className="cine-splash-info">
-            {title ? <div className="cine-splash-title">{title}</div> : null}
-            <div className="cine-splash-meta">
-              {year && <span>{year}</span>}
-              {isTV && <span className="cine-splash-dot">·</span>}
-              {isTV && <span>S{currentSeason} · E{currentEpisode}</span>}
-            </div>
-            {overview ? <p className="cine-splash-overview">{overview}</p> : null}
-            {libraryError && <p className="library-inline-error" role="alert">{libraryError}</p>}
-
-            {checkState === 'checking' && (
-              <div className="cine-splash-checking">
-                <span className="cine-splash-check-dot" />
-                <span className="cine-splash-check-dot" />
-                <span className="cine-splash-check-dot" />
-              </div>
-            )}
-
-            {checkState === 'unavailable' && (
-              <>
-                <div className="cine-coming-soon-badge">🎬 Not Available Yet</div>
-                <p className="cine-splash-hint">This title isn't on this source right now.</p>
-                <button className="cine-splash-btn cine-splash-btn--alt" onClick={onSwitchPlayer}>
-                  Try Another Source
-                </button>
-              </>
-            )}
-
-            {checkState === 'available' && (
-              <>
-                <button className="cine-splash-btn" onClick={goFullscreenLandscape}>
-                  <span className="cine-splash-play-wrap">
-                    <span className="cine-splash-play-ring" />
-                    <svg className="cine-splash-play-icon" width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
-                      <polygon points="5,3 19,12 5,21"/>
-                    </svg>
-                  </span>
-                  Watch Fullscreen
-                </button>
-                <p className="cine-splash-hint">Rotates to landscape · Works best fullscreen</p>
-              </>
-            )}
-            <div className="cine-player-library-actions">
-              <button onClick={onToggleLike} aria-pressed={isLiked}>
-                {isLiked ? "Liked" : "Like"}
-              </button>
-              <button onClick={onToggleWatchlist} aria-pressed={isWatchlisted}>
-                {isWatchlisted ? "In watchlist" : "Add to watchlist"}
-              </button>
-              <button onClick={onOpenLibrary}>My library</button><button onClick={() => window.location.assign(import.meta.env.BASE_URL)}>Catalog</button>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
+  const subline = [
+    year,
+    isTV ? `S${String(currentSeason).padStart(2, '0')} · E${String(currentEpisode).padStart(2, '0')}` : '',
+  ].filter(Boolean).join(' · ');
 
   return (
-    <div style={{ position: 'fixed', inset: 0, background: '#000', overflow: 'hidden' }}>
-      <iframe
-        src={src}
-        allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
-        allowFullScreen
-        referrerPolicy="no-referrer"
-        style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', border: 'none', display: 'block' }}
-      />
+    <div ref={stageRef} className="watch-iframe-wrap">
+      {!started ? (
+        <div className="watch-stage-state">
+          <StageBg image={backdrop} />
+          <div className="watch-stage-scrim" />
 
-      {/* Brief loading overlay while iframe initialises */}
-      {overlayVisible && (
-        <div style={{
-          position: 'absolute', inset: 0, zIndex: 20, background: '#000',
-          display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 20,
-        }}>
-          <FullBg poster={poster} />
-          <div className="cine-vignette" />
-          <div style={{ position: 'relative', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16 }}>
-            {poster && (
-              <div className="cine-loading-poster">
-                <img src={posterUrl(poster, 'w185')} alt="" />
-              </div>
-            )}
-            <div className="cine-spinner" />
+          <div className="watch-player-topbar is-visible">
+            <a href={import.meta.env.BASE_URL} className="watch-player-icon-btn" aria-label="Back to catalog">
+              <ArrowLeft size={16} />
+            </a>
+            <div className="watch-player-title-group">
+              <div className="watch-player-title">{title || 'Untitled'}</div>
+              {subline ? <div className="watch-player-sub">{subline}</div> : null}
+            </div>
+            <button type="button" className="watch-player-icon-btn" onClick={handleShare} aria-label="Share title">
+              {copied ? <Check size={15} /> : <Share2 size={15} />}
+            </button>
+          </div>
+
+          <button
+            type="button"
+            className="watch-center-play-btn"
+            onClick={() => setStarted(true)}
+            aria-label={`Play ${title}`}
+          >
+            <Play size={26} fill="currentColor" />
+          </button>
+
+          <div className="watch-iframe-bottom-hint">
+            <button type="button" className="watch-player-pill-btn" onClick={onSwitchPlayer}>
+              Try VidLink Player
+            </button>
           </div>
         </div>
+      ) : (
+        <>
+          <iframe
+            src={src}
+            allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
+            allowFullScreen
+            referrerPolicy="no-referrer"
+            className="watch-iframe"
+          />
+          <div className="watch-iframe-floating-actions">
+            <button type="button" className="watch-player-pill-btn" onClick={onSwitchPlayer}>
+              Switch source
+            </button>
+            <button type="button" className="watch-player-icon-btn" onClick={handleFullscreen} aria-label="Fullscreen">
+              <Maximize2 size={15} />
+            </button>
+          </div>
+        </>
       )}
     </div>
   );
 }
 
-// ── Episode Panel ─────────────────────────────────────────────────────────────
+// ── Episode Panel ──────────────────────────────────────────────────────────────
 
 interface EpisodePanelProps {
   tmdbId: string;
@@ -550,7 +440,7 @@ interface EpisodePanelProps {
 function EpisodePanel({ tmdbId, currentSeason, currentEpisode, onSelect, onClose }: EpisodePanelProps) {
   const [seasons, setSeasons] = useState<SeasonInfo[]>([]);
   const [episodes, setEpisodes] = useState<EpisodeInfo[]>([]);
-  const [viewSeason, setViewSeason] = useState<number | null>(null); // null = seasons list
+  const [viewSeason, setViewSeason] = useState<number | null>(null);
   const [loadingSeasons, setLoadingSeasons] = useState(true);
   const [loadingEps, setLoadingEps] = useState(false);
 
@@ -571,7 +461,6 @@ function EpisodePanel({ tmdbId, currentSeason, currentEpisode, onSelect, onClose
     });
   }, [tmdbId]);
 
-  // Panel backdrop + slide-in container
   return (
     <div
       onClick={onClose}
@@ -587,15 +476,14 @@ function EpisodePanel({ tmdbId, currentSeason, currentEpisode, onSelect, onClose
         onClick={e => e.stopPropagation()}
         className="cine-ep-panel"
         style={{
-          width: 'min(360px, 94vw)',
-          background: 'rgba(8,8,10,0.98)',
+          width: 'min(360px, 94%)',
+          background: 'rgba(10,12,18,0.98)',
           display: 'flex', flexDirection: 'column',
           overflowY: 'hidden',
           borderLeft: '1px solid rgba(255,255,255,0.08)',
           boxShadow: '-12px 0 48px rgba(0,0,0,0.7)',
         }}
       >
-        {/* Header */}
         <div className="cine-ep-header">
           {viewSeason !== null && (
             <button onClick={() => setViewSeason(null)} className="cine-ep-header-btn cine-top-btn">‹</button>
@@ -608,10 +496,8 @@ function EpisodePanel({ tmdbId, currentSeason, currentEpisode, onSelect, onClose
           <button onClick={onClose} className="cine-ep-header-btn cine-top-btn" style={{ color: 'rgba(255,255,255,0.6)' }}>×</button>
         </div>
 
-        {/* Content */}
         <div style={{ flex: 1, overflowY: 'auto', padding: '6px 0' }}>
           {viewSeason === null ? (
-            // Seasons list
             loadingSeasons ? (
               <div style={{ display: 'flex', justifyContent: 'center', padding: 36 }}>
                 <div className="cine-spinner-sm" />
@@ -634,7 +520,6 @@ function EpisodePanel({ tmdbId, currentSeason, currentEpisode, onSelect, onClose
                     cursor: 'pointer', textAlign: 'left',
                   }}
                 >
-                  {/* Season poster */}
                   <div style={{
                     width: 40, height: 58, borderRadius: 5, overflow: 'hidden', flexShrink: 0,
                     border: s.season_number === currentSeason
@@ -664,7 +549,7 @@ function EpisodePanel({ tmdbId, currentSeason, currentEpisode, onSelect, onClose
                   {s.season_number === currentSeason && (
                     <div style={{
                       fontSize: 9, fontWeight: 800, letterSpacing: 0.8,
-                      color: 'var(--mov-accent)', flexShrink: 0, textTransform: 'none',
+                      color: 'var(--mov-accent)', flexShrink: 0,
                     }}>Now</div>
                   )}
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.25)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
@@ -674,7 +559,6 @@ function EpisodePanel({ tmdbId, currentSeason, currentEpisode, onSelect, onClose
               ))
             )
           ) : (
-            // Episodes list
             loadingEps ? (
               <div style={{ display: 'flex', justifyContent: 'center', padding: 36 }}>
                 <div className="cine-spinner-sm" />
@@ -699,7 +583,6 @@ function EpisodePanel({ tmdbId, currentSeason, currentEpisode, onSelect, onClose
                       cursor: 'pointer', textAlign: 'left',
                     }}
                   >
-                    {/* Episode number */}
                     <div style={{
                       width: 32, flexShrink: 0, paddingTop: ep.still_path ? 0 : 2,
                       fontWeight: 800, fontSize: 13, fontVariantNumeric: 'tabular-nums',
@@ -708,7 +591,6 @@ function EpisodePanel({ tmdbId, currentSeason, currentEpisode, onSelect, onClose
                       {String(ep.episode_number).padStart(2, '0')}
                     </div>
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      {/* Thumbnail */}
                       {ep.still_path ? (
                         <div style={{
                           position: 'relative', width: '100%', aspectRatio: '16/9',
@@ -721,23 +603,6 @@ function EpisodePanel({ tmdbId, currentSeason, currentEpisode, onSelect, onClose
                             alt=""
                             style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
                           />
-                          {isActive && (
-                            <div style={{
-                              position: 'absolute', inset: 0,
-                              background: 'rgba(var(--mov-accent-rgb),0.15)',
-                              display: 'flex', alignItems: 'center', justifyContent: 'center',
-                            }}>
-                              <div style={{
-                                width: 28, height: 28, borderRadius: '50%',
-                                background: 'rgba(var(--mov-accent-rgb),0.85)',
-                                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                              }}>
-                                <svg width="10" height="12" viewBox="0 0 10 12" fill="#fff">
-                                  <polygon points="0,0 10,6 0,12"/>
-                                </svg>
-                              </div>
-                            </div>
-                          )}
                         </div>
                       ) : (
                         <div className="cine-skeleton" style={{
@@ -767,7 +632,7 @@ function EpisodePanel({ tmdbId, currentSeason, currentEpisode, onSelect, onClose
   );
 }
 
-// ── Vidstack player ────────────────────────────────────────────────────────────
+// ── Vidstack inline theater player ─────────────────────────────────────────────
 
 interface PlayerProps {
   mediaId?: string;
@@ -777,8 +642,9 @@ interface PlayerProps {
   directMimeType: ImportedVideoMimeType;
   p2pVideoRef: React.RefObject<HTMLVideoElement | null>;
   poster: string;
+  backdrop: string;
   title: string;
-  // P2P
+  year: string;
   canP2P: boolean;
   p2pActive: boolean;
   p2pProgress: number;
@@ -787,27 +653,18 @@ interface PlayerProps {
   qualities: Torrent[];
   activeQ: string;
   onQuality: (q: string) => void;
-  // Series
   isTV: boolean;
   currentSeason: number;
   currentEpisode: number;
   hasNextEpisode: boolean;
   onNextEpisode?: () => void;
   onOpenEpisodes?: () => void;
-  // Episode panel
   showEpisodePanel: boolean;
   tmdbId: string;
   onSelectEpisode: (s: number, e: number) => void;
   onCloseEpisodePanel: () => void;
-  // Re-enter fullscreen automatically after episode switch
   autoFullscreen?: boolean;
   onAutoFsDone?: () => void;
-  isLiked: boolean;
-  isWatchlisted: boolean;
-  onToggleLike: () => void;
-  onToggleWatchlist: () => void;
-  onOpenLibrary: () => void;
-  libraryError: string;
   initialPosition: number;
   onPlaybackUpdate: (position: number, duration: number) => void;
   fallbackNotice: string;
@@ -819,12 +676,11 @@ interface PlayerProps {
 
 function CinePlayer(props: PlayerProps) {
   const {
-    mediaId, playbackToken, hlsSrc, directSrc, directMimeType, p2pVideoRef, poster, title,
+    mediaId, playbackToken, hlsSrc, directSrc, directMimeType, p2pVideoRef, poster, backdrop, title, year,
     canP2P, p2pActive, p2pProgress, p2pSpeed, onP2P, qualities, activeQ, onQuality,
     isTV, currentSeason, currentEpisode, hasNextEpisode, onNextEpisode, onOpenEpisodes,
     showEpisodePanel, tmdbId, onSelectEpisode, onCloseEpisodePanel,
     autoFullscreen, onAutoFsDone,
-    isLiked, isWatchlisted, onToggleLike, onToggleWatchlist, onOpenLibrary, libraryError,
     initialPosition,
     onPlaybackUpdate,
     fallbackNotice,
@@ -835,10 +691,10 @@ function CinePlayer(props: PlayerProps) {
   const playerRef = useRef<MediaPlayerInstance>(null);
   const topBarRef = useRef<HTMLDivElement>(null);
   const [playbackError, setPlaybackError] = useState(false);
+  const [controlsLocked, setControlsLocked] = useState(false);
+  const [copied, setCopied] = useState(false);
   const [subtitleTracks, setSubtitleTracks] = useState<Array<{ id: string; language: string; label: string; default?: boolean }>>([]);
   const [selectedSubtitle, setSelectedSubtitle] = useState<string | "off">("off");
-  const [recommendations, setRecommendations] = useState<Array<{ id: number; title: string; posterPath: string | null; releaseYear?: number }>>([]);
-  const [searchQuery, setSearchQuery] = useState("");
 
   useEffect(() => {
     setSubtitleTracks([]);
@@ -857,46 +713,19 @@ function CinePlayer(props: PlayerProps) {
 
   useEffect(() => { setPlaybackError(false); }, [hlsSrc, directSrc]);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    fetch(`${API_BASE}/catalog?type=${isTV ? 'tv' : 'movie'}&category=popular&page=1`, {
-      signal: controller.signal,
-    })
-      .then((response) => response.ok ? response.json() : { results: [] })
-      .then((data) => {
-        const items = Array.isArray(data.results) ? data.results : [];
-        setRecommendations(items.slice(0, 8).map((item: Record<string, unknown>) => ({
-          id: Number(item.id),
-          title: String(item.title || item.name || 'Untitled'),
-          posterPath: typeof item.posterPath === 'string' ? item.posterPath : null,
-          releaseYear: typeof item.releaseDate === 'string' && item.releaseDate
-            ? Number(String(item.releaseDate).slice(0, 4)) || undefined
-            : typeof item.firstAirDate === 'string' && item.firstAirDate
-              ? Number(String(item.firstAirDate).slice(0, 4)) || undefined
-              : undefined,
-        })).filter((item: { id: number }) => Number.isSafeInteger(item.id)));
-      })
-      .catch(() => setRecommendations([]));
-    return () => controller.abort();
-  }, [isTV]);
-
-  // Update the autoFullscreen ref on every render so the one-shot effect below
-  // always reads the latest value without being a dependency.
   const autoFsRef = useRef(autoFullscreen ?? false);
   autoFsRef.current = autoFullscreen ?? false;
 
-  // Vidstack reactive store — controlsVisible re-renders this component when it changes
   const { controlsVisible } = useMediaStore(playerRef);
 
-  // Sync top bar opacity/pointer-events with Vidstack's native controls show/hide
   useEffect(() => {
     const el = topBarRef.current;
     if (!el) return;
-    el.style.opacity     = controlsVisible ? '1' : '0';
-    el.style.pointerEvents = controlsVisible ? 'auto' : 'none';
-  }, [controlsVisible]);
+    const show = controlsVisible && !controlsLocked;
+    el.style.opacity = show ? '1' : '0';
+    el.style.pointerEvents = show ? 'auto' : 'none';
+  }, [controlsVisible, controlsLocked]);
 
-  // Expose the raw <video> element so WebTorrent (P2P) can stream to it
   const onProviderChange = useCallback((provider: MediaPlayerInstance['provider']) => {
     if (isVideoProvider(provider)) {
       (p2pVideoRef as { current: HTMLVideoElement | null }).current = provider.video;
@@ -925,8 +754,6 @@ function CinePlayer(props: PlayerProps) {
     }
   }, [p2pVideoRef, onPlaybackUpdate, initialPosition]);
 
-  // Re-enter fullscreen after episode switch (fires when hlsSrc/directSrc changes
-  // and the autoFullscreen flag was set by the parent)
   useEffect(() => {
     if (!autoFsRef.current) return;
     autoFsRef.current = false;
@@ -937,18 +764,9 @@ function CinePlayer(props: PlayerProps) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hlsSrc, directSrc]);
 
-  // Tracks whether we've already attempted an unmute for the current source so
-  // we don't spam it on every play event.
   const unmutedRef = useRef(false);
-
-  // Reset unmute attempt flag whenever the source changes.
   useEffect(() => { unmutedRef.current = false; }, [hlsSrc, directSrc]);
 
-  // Mobile autoplay: Chrome Android silently starts muted autoplay WITHOUT
-  // firing onAutoPlayFail. We hook into the first play event and, if the video
-  // is muted, try to unmute. In Telegram WebApp (prior user-gesture from the
-  // Telegram tap) this succeeds. In a plain browser without a gesture it fails
-  // silently and the user can tap the mute button themselves.
   const onPlay = useCallback(() => {
     if (unmutedRef.current) return;
     unmutedRef.current = true;
@@ -959,10 +777,8 @@ function CinePlayer(props: PlayerProps) {
     try { if (p?.muted) p.muted = false; } catch (_) {}
   }, []);
 
-  // onAutoPlayFail fires when BOTH unmuted AND muted autoplay are blocked.
-  // Rare on Android, but covers some strict browser/WebView policies.
   const onAutoPlayFail = useCallback(() => {
-    unmutedRef.current = true;   // Skip the onPlay attempt
+    unmutedRef.current = true;
     const p = playerRef.current;
     const video = p && isVideoProvider(p.provider) ? p.provider.video : null;
     if (!video) return;
@@ -972,21 +788,36 @@ function CinePlayer(props: PlayerProps) {
       .catch(() => {});
   }, []);
 
+  const handleShare = () => {
+    void navigator.clipboard?.writeText(window.location.href).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    }).catch(() => {});
+  };
+
   const src = hlsSrc
-    ? { src: hlsSrc,    type: 'application/x-mpegurl' as const }
+    ? { src: hlsSrc, type: 'application/x-mpegurl' as const }
     : directSrc
     ? { src: directSrc, type: directMimeType }
     : null;
 
   if (!src) return null;
 
+  const languagesLabel = [...new Set(
+    registeredSources.map((source) => source.language).filter((language): language is string => Boolean(language))
+  )].join(', ');
+  const subline = [
+    year,
+    languagesLabel,
+    isTV ? `S${String(currentSeason).padStart(2, '0')} · E${String(currentEpisode).padStart(2, '0')}` : '',
+  ].filter(Boolean).join(' · ');
+
   return (
-    // MediaPlayer becomes the fullscreen root, so all our overlays stay visible
-    // in fullscreen without any extra configuration.
     <MediaPlayer
       ref={playerRef}
-      className="cine-media-player"
+      className={`cine-media-player${controlsLocked ? ' is-locked' : ''}`}
       src={src}
+      poster={backdrop ? posterUrl(backdrop, 'w1280') : poster ? posterUrl(poster, 'w780') : undefined}
       autoPlay
       playsInline
       title={title}
@@ -1007,115 +838,63 @@ function CinePlayer(props: PlayerProps) {
             default={track.default === true}
           />
         ))}
-      {/* Blurred poster backdrop */}
-      {poster && (
-        <div style={{
-          position: 'absolute', inset: 0, zIndex: 0, pointerEvents: 'none',
-          backgroundImage: `url(${posterUrl(poster, 'w780')})`,
-          backgroundSize: 'cover', backgroundPosition: 'center',
-          filter: 'blur(24px) brightness(0.15)',
-        }} />
-      )}
+
       {fallbackNotice && (
         <div className="cine-fallback-notice" role="status">{fallbackNotice}</div>
       )}
-      {recommendations.length > 0 && (
-        <aside className="cine-recommendations" aria-label="More like this">
-          <div className="cine-recommendations-title">More like this</div>
-          <div className="cine-recommendations-list">
-            {recommendations.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                className="cine-recommendation"
-                onClick={() => window.location.assign(`${import.meta.env.BASE_URL}${isTV ? 'tv' : 'movie'}/${item.id}`)}
-              >
-                <div className="cine-recommendation-poster">
-                  {item.posterPath ? <img src={posterUrl(item.posterPath, 'w185')} alt="" /> : <span />}
-                </div>
-                <div className="cine-recommendation-meta">
-                  <strong>{item.title}</strong>
-                  <span>{item.releaseYear ? `${item.releaseYear} · ` : ''}Video</span>
-                </div>
-              </button>
-            ))}
-          </div>
-        </aside>
-      )}
 
-      {/* Video + Vidstack's DefaultVideoLayout (controls, center play, progress, settings) */}
       <MediaProvider />
       <DefaultVideoLayout icons={defaultLayoutIcons} />
+
+      {/* Left-edge lock button (matches screenshot) */}
+      <button
+        type="button"
+        className={`watch-player-lock-btn${controlsVisible || controlsLocked ? ' is-visible' : ''}`}
+        onClick={() => setControlsLocked((v) => !v)}
+        aria-label={controlsLocked ? 'Unlock player controls' : 'Lock player controls'}
+        title={controlsLocked ? 'Unlock controls' : 'Lock controls'}
+      >
+        {controlsLocked ? <Unlock size={15} /> : <Lock size={15} />}
+      </button>
 
       {playbackError && (
         <div className="cine-playback-error" role="alert">
           <strong>This video could not be played in this browser.</strong>
           <span>Playback depends on the audio and video codecs inside the file, not just its extension. Try another browser or a player such as VLC.</span>
-          {directSrc && <a href={directSrc} download>Download video</a>}
-          <button type="button" onClick={onRetry}>Retry playback</button>
+          <div className="watch-stage-state-actions">
+            {directSrc && <a className="m4u-btn-secondary is-compact" href={directSrc} download>Download video</a>}
+            <button type="button" className="m4u-btn-primary is-compact" onClick={onRetry}>Retry playback</button>
+          </div>
         </div>
       )}
 
-      {/* ── Top bar overlay ─────────────────────────────────────────── */}
-      {/* Starts hidden; opacity/pointer-events synced to Vidstack controlsVisible */}
-      <div ref={topBarRef} className="cine-top-bar" style={{ opacity: 0, pointerEvents: 'none', zIndex: 50 }}>
-        <button type="button" className="cine-brand" onClick={() => window.location.assign(import.meta.env.BASE_URL)} aria-label="Movi4u home">
-          <span className="cine-brand-mark" />
-          <span>Movi4u</span>
-        </button>
-        <form
-          className="cine-search"
-          onSubmit={(event) => {
-            event.preventDefault();
-            const query = searchQuery.trim();
-            if (query) window.location.assign(`${import.meta.env.BASE_URL}?query=${encodeURIComponent(query)}`);
-          }}
-        >
-          <input
-            value={searchQuery}
-            onChange={(event) => setSearchQuery(event.target.value)}
-            placeholder="Title, year, IMDb, TMDB"
-            aria-label="Search movies"
-          />
-        </form>
-        {poster && (
-          <div className="cine-mini-poster">
-            <img src={posterUrl(poster, 'w92')} alt="" />
-          </div>
-        )}
-        <div className="cine-title-block">
-          <div className="cine-title-main">{title}</div>
-          {isTV && (
-            <div className="cine-title-sub">
-              {`S${String(currentSeason).padStart(2,'0')} · E${String(currentEpisode).padStart(2,'0')}`}
-            </div>
-          )}
+      {/* Top overlay inside player */}
+      <div ref={topBarRef} className="watch-player-topbar" style={{ opacity: 0, pointerEvents: 'none' }}>
+        <a href={import.meta.env.BASE_URL} className="watch-player-icon-btn" aria-label="Back to catalog">
+          <ArrowLeft size={16} />
+        </a>
+
+        <div className="watch-player-title-group">
+          <div className="watch-player-title">{title}</div>
+          {subline ? <div className="watch-player-sub">{subline}</div> : null}
         </div>
-        <button className="cine-top-btn cine-library-action" onClick={onToggleLike} aria-pressed={isLiked}>
-          {isLiked ? "Liked" : "Like"}
-        </button>
-        <button className="cine-top-btn cine-library-action" onClick={onToggleWatchlist} aria-pressed={isWatchlisted}>
-          {isWatchlisted ? "Saved" : "Save"}
-        </button>
-        <button className="cine-top-btn cine-library-action" onClick={onOpenLibrary}>Library</button><button className="cine-top-btn cine-library-action" onClick={() => window.location.assign(import.meta.env.BASE_URL)}>Catalog</button>
-        {subtitleTracks.length > 0 && (
-          <select
-            className="cine-top-btn cine-subtitle-select"
-            aria-label="Subtitle track"
-            value={selectedSubtitle}
-            onChange={(event) => setSelectedSubtitle(event.target.value)}
-          >
-            <option value="off">Subtitles off</option>
-            {subtitleTracks.map((track) => (
-              <option key={track.id} value={track.id}>{track.label}</option>
-            ))}
-          </select>
-        )}
-        {registeredSources.length > 1 && (
-          <>
-            <span className="cine-source-languages">
-              Languages: {[...new Set(registeredSources.map((source) => source.language).filter((language): language is string => Boolean(language)))].join(", ") || "Unknown"}
-            </span>
+
+        <div className="watch-player-top-actions">
+          {subtitleTracks.length > 0 && (
+            <select
+              className="cine-source-select"
+              aria-label="Subtitle track"
+              value={selectedSubtitle}
+              onChange={(event) => setSelectedSubtitle(event.target.value)}
+            >
+              <option value="off">Subtitles off</option>
+              {subtitleTracks.map((track) => (
+                <option key={track.id} value={track.id}>{track.label}</option>
+              ))}
+            </select>
+          )}
+
+          {registeredSources.length > 1 && (
             <select
               aria-label="Select video source"
               value={activeRegisteredSource?.id || registeredSources[0]?.id}
@@ -1123,108 +902,73 @@ function CinePlayer(props: PlayerProps) {
                 const source = registeredSources.find((item) => item.id === event.target.value);
                 if (source) onRegisteredSourceSelect(source);
               }}
-              className="cine-top-btn cine-source-select"
+              className="cine-source-select"
             >
               {registeredSources.map((source) => {
-                const label = [source.quality, source.resolution, source.language, source.container].filter(Boolean).join(" · ");
-                return <option key={source.id} value={source.id}>{label || source.label || "Available source"}</option>;
+                const label = [source.quality, source.resolution, source.language, source.container].filter(Boolean).join(' · ');
+                return <option key={source.id} value={source.id}>{label || source.label || 'Available source'}</option>;
               })}
             </select>
-          </>
-        )}
-        {libraryError && (
-          <div className="library-player-error" role="alert">{libraryError}</div>
-        )}
+          )}
 
-        {/* Next Episode button */}
-        {isTV && hasNextEpisode && onNextEpisode && (
-          <button
-            onClick={onNextEpisode}
-            title="Next Episode"
-            className="cine-top-btn-red"
-            style={{
-              flexShrink: 0,
-              height: 32, padding: '0 12px', borderRadius: 6, fontSize: 12, fontWeight: 700,
-              background: 'rgba(var(--mov-accent-rgb),0.88)', color: 'var(--mov-accent-contrast)',
-              border: '1px solid rgba(var(--mov-accent-rgb),0.5)', cursor: 'pointer',
-              display: 'flex', alignItems: 'center', gap: 5,
-            }}
-          >
-            <svg width="11" height="11" viewBox="0 0 24 24" fill="#fff">
-              <polygon points="5,3 19,12 5,21"/>
-              <line x1="19" y1="3" x2="19" y2="21" stroke="#fff" strokeWidth="3" strokeLinecap="round"/>
-            </svg>
-            Next
+          {isTV && hasNextEpisode && onNextEpisode && (
+            <button type="button" onClick={onNextEpisode} className="watch-player-pill-btn is-accent" title="Next Episode">
+              Next Ep
+            </button>
+          )}
+
+          {isTV && onOpenEpisodes && (
+            <button type="button" onClick={onOpenEpisodes} className="watch-player-pill-btn" title="Episodes">
+              Episodes
+            </button>
+          )}
+
+          {canP2P && onP2P && (
+            <button
+              type="button"
+              onClick={onP2P}
+              title="P2P boost"
+              className={`watch-player-icon-btn${p2pActive ? ' is-p2p' : ''}`}
+            >
+              ⚡
+            </button>
+          )}
+
+          <button type="button" className="watch-player-icon-btn" onClick={handleShare} aria-label="Share title" title="Copy link">
+            {copied ? <Check size={15} /> : <Share2 size={15} />}
           </button>
-        )}
-
-        {/* Episodes list button */}
-        {isTV && onOpenEpisodes && (
-          <button
-            onClick={onOpenEpisodes}
-            title="Episodes"
-            className="cine-top-btn"
-            style={{
-              flexShrink: 0,
-              height: 32, padding: '0 11px', borderRadius: 6, fontSize: 12, fontWeight: 600,
-              background: 'rgba(255,255,255,0.1)', color: '#fff',
-              border: '1px solid rgba(255,255,255,0.14)', cursor: 'pointer',
-              display: 'flex', alignItems: 'center', gap: 5,
-            }}
-          >
-            <svg width="13" height="11" viewBox="0 0 16 12" fill="none" stroke="#fff" strokeWidth="1.8" strokeLinecap="round">
-              <line x1="0" y1="1" x2="16" y2="1"/><line x1="0" y1="6" x2="16" y2="6"/><line x1="0" y1="11" x2="16" y2="11"/>
-            </svg>
-            Episodes
-          </button>
-        )}
-
-        {/* P2P boost button */}
-        {canP2P && onP2P && (
-          <button onClick={onP2P} title="P2P boost"
-            className="cine-top-btn"
-            style={{
-              flexShrink: 0,
-              width: 34, height: 32, borderRadius: 6, fontSize: 14,
-              background: p2pActive ? 'rgba(34,197,94,0.18)' : 'rgba(255,255,255,0.08)',
-              color:      p2pActive ? '#22c55e'              : 'rgba(255,255,255,0.7)',
-              border: `1px solid ${p2pActive ? 'rgba(34,197,94,0.35)' : 'rgba(255,255,255,0.12)'}`,
-              cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
-            }}>⚡</button>
-        )}
+        </div>
       </div>
 
-      {/* ── P2P quality buttons ──────────────────────────────────────── */}
       {p2pActive && qualities.length > 1 && (
-        <div style={{ position: 'absolute', top: 64, right: 14, zIndex: 50, display: 'flex', gap: 5 }}>
+        <div className="watch-p2p-qualities">
           {qualities.map(q => (
-            <button key={q.quality} onClick={() => onQuality(q.quality)} style={{
-              height: 28, padding: '0 11px', borderRadius: 5, border: 'none', cursor: 'pointer',
-              fontSize: 11, fontWeight: 700, letterSpacing: 0.2,
-              background: activeQ === q.quality ? 'var(--mov-accent)' : 'rgba(255,255,255,0.12)',
-              color: activeQ === q.quality ? 'var(--mov-accent-contrast)' : '#fff',
-              boxShadow: 'none',
-            }}>{q.quality}</button>
+            <button
+              key={q.quality}
+              type="button"
+              onClick={() => onQuality(q.quality)}
+              className={`watch-player-pill-btn${activeQ === q.quality ? ' is-accent' : ''}`}
+            >
+              {q.quality}
+            </button>
           ))}
         </div>
       )}
 
-      {/* ── P2P buffering overlay ────────────────────────────────────── */}
       {p2pActive && p2pProgress < 5 && (
         <div style={{
           position: 'absolute', inset: 0, zIndex: 30, pointerEvents: 'none',
           display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14,
           background: 'rgba(0,0,0,0.6)',
         }}>
-          <Spinner size={52} />
+          <Spinner size={48} />
           <div style={{ textAlign: 'center' }}>
             <div style={{ color: '#fff', fontWeight: 700, fontSize: 15 }}>Connecting to peers…</div>
-            <div style={{ color: '#666', fontSize: 12, marginTop: 4 }}>{p2pProgress}% · {p2pSpeed} KB/s</div>
+            <div style={{ color: '#999', fontSize: 12, marginTop: 4 }}>{p2pProgress}% · {p2pSpeed} KB/s</div>
           </div>
         </div>
       )}
 
-      {/* ── Episode panel ────────────────────────────────────────────── */}
       {showEpisodePanel && (
         <EpisodePanel
           tmdbId={tmdbId}
@@ -1238,117 +982,34 @@ function CinePlayer(props: PlayerProps) {
   );
 }
 
-// ── Portrait detection ──────────────────────────────────────────────────────────
-
-function useIsPortrait() {
-  const [portrait, setPortrait] = useState(
-    () => window.matchMedia('(orientation: portrait)').matches
-  );
-  useEffect(() => {
-    const mq = window.matchMedia('(orientation: portrait)');
-    const handler = (e: MediaQueryListEvent) => setPortrait(e.matches);
-    mq.addEventListener('change', handler);
-    return () => mq.removeEventListener('change', handler);
-  }, []);
-  return portrait;
-}
-
-// ── Portrait overlay ────────────────────────────────────────────────────────────
-
-function PortraitOverlay({
-  poster, title, onLandscape, onOpenLibrary,
-}: { poster: string; title: string; onLandscape: () => void; onOpenLibrary: () => void }) {
-  return (
-    <div className="cine-portrait-overlay">
-      {poster && (
-        <div
-          className="cine-portrait-bg"
-          style={{ backgroundImage: `url(${posterUrl(poster, 'w780')})` }}
-        />
-      )}
-      <div className="cine-portrait-content">
-        {poster && (
-          <img
-            className="cine-portrait-poster"
-            src={posterUrl(poster, 'w342')}
-            alt={title}
-          />
-        )}
-        <div className="cine-portrait-phone">📱</div>
-        {title ? <p className="cine-portrait-title">{title}</p> : null}
-        <p className="cine-portrait-hint">Rotate your phone to watch</p>
-        <button className="cine-portrait-btn" onClick={onLandscape}>
-          Go Fullscreen
-        </button>
-        <button className="cine-portrait-library-btn" onClick={onOpenLibrary}>
-          My library
-        </button>
-      </div>
-    </div>
-  );
-}
-
 // ── App ────────────────────────────────────────────────────────────────────────
 
 type AppMode = 'loading' | 'playing' | 'error';
 type PlayerMode = 'iframe' | 'vidstack';
 
 export default function App() {
-  const p       = new URLSearchParams(window.location.search);
+  const p = new URLSearchParams(window.location.search);
   const sourceId = p.get('source') || '';
-  const type    = p.get('type')    || 'movie';
-  const tmdbId  = p.get('id')      || '';
+  const type = p.get('type') || 'movie';
+  const tmdbId = p.get('id') || '';
   const mediaId = p.get('mediaId') || '';
-  const title    = p.get('title')    || '';
-  const poster   = p.get('poster')   || '';
+  const title = p.get('title') || '';
+  const poster = p.get('poster') || '';
   const overview = p.get('overview') || '';
-  const year     = p.get('year')     || '';
-  const imdbId   = p.get('imdb')     || '';
-  const initSeason  = parseInt(p.get('season')  || '1', 10);
+  const year = p.get('year') || '';
+  const imdbId = p.get('imdb') || '';
+  const initSeason = parseInt(p.get('season') || '1', 10);
   const initEpisode = parseInt(p.get('episode') || '1', 10);
   const initPosition = Number.parseFloat(p.get('pos') || '0');
 
   const isTV = type === 'tv' || type === 'anime';
   const hasMedia = Boolean(sourceId || title || tmdbId || imdbId);
 
-  const isPortrait = useIsPortrait();
-
-  // Try every available API to go fullscreen + lock to landscape.
-  // We try all of them regardless — don't early-return on the first one because
-  // e.g. Telegram.WebApp.lockOrientation exists even on v6 but is a no-op.
-  const tryLandscape = useCallback(async () => {
-    const tg = (window as any).Telegram?.WebApp;
-
-    // 1. Telegram WebApp: requestFullscreen (v7.7+) — also auto-locks landscape
-    try { tg?.requestFullscreen?.(); } catch (_) {}
-
-    // 2. Telegram WebApp: explicit orientation lock (v8.0+)
-    try { tg?.lockOrientation?.(); } catch (_) {}
-
-    // 3. Standard Web Fullscreen API (requires user-gesture — this IS inside a click handler)
-    try {
-      const el = document.documentElement;
-      if (el.requestFullscreen) {
-        await el.requestFullscreen({ navigationUI: 'hide' });
-      } else if ((el as any).webkitRequestFullscreen) {
-        (el as any).webkitRequestFullscreen();
-      }
-    } catch (_) {}
-
-    // 4. Screen Orientation lock — only works once in fullscreen
-    try { await (screen.orientation as any).lock?.('landscape'); } catch (_) {}
-  }, []);
-
-  // Attempt orientation lock on mount (Telegram WebApp will honor it immediately)
-  useEffect(() => {
-    if (hasMedia) tryLandscape();
-  }, [hasMedia, tryLandscape]);
-
   const videoRef = useRef<HTMLVideoElement>(null);
-  const wtRef    = useRef<any>(null);
+  const wtRef = useRef<any>(null);
   const [libraryItem, setLibraryItem] = useState<LibraryEntry>(() => createLibraryEntry({
     type,
-    title: title || "Untitled",
+    title: title || 'Untitled',
     poster,
     overview,
     year,
@@ -1357,7 +1018,26 @@ export default function App() {
     season: initSeason,
     episode: initEpisode,
   }));
-  const [libraryError, setLibraryError] = useState("");
+  const [libraryError, setLibraryError] = useState('');
+  const [detailMeta, setDetailMeta] = useState<WatchDetailMeta | null>(null);
+
+  useEffect(() => {
+    if (!hasMedia || !/^\d+$/.test(tmdbId)) {
+      setDetailMeta(null);
+      return;
+    }
+    const controller = new AbortController();
+    const endpoint = isTV
+      ? `${API_BASE}/tv-detail/${encodeURIComponent(tmdbId)}`
+      : `${API_BASE}/movie-detail/${encodeURIComponent(tmdbId)}`;
+    fetch(endpoint, { signal: controller.signal })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data) => {
+        if (data) setDetailMeta(data);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [hasMedia, isTV, tmdbId]);
 
   useEffect(() => {
     if (!hasMedia || !title) return;
@@ -1365,8 +1045,8 @@ export default function App() {
       const updated = recordLibraryPlayback(createLibraryEntry({
         type,
         title,
-        poster,
-        overview,
+        poster: detailMeta?.posterPath || poster,
+        overview: detailMeta?.overview || overview,
         year,
         tmdbId,
         imdbId,
@@ -1374,41 +1054,41 @@ export default function App() {
         episode: initEpisode,
       }));
       setLibraryItem(updated);
-      setLibraryError("");
+      setLibraryError('');
     } catch (error) {
-      console.error("Could not save playback to the Movi4u library.", error);
-      setLibraryError("Could not save your library on this device.");
+      console.error('Could not save playback to the Movi4u library.', error);
+      setLibraryError('Could not save your library on this device.');
     }
-  }, [hasMedia, type, title, poster, overview, year, tmdbId, imdbId, initSeason, initEpisode]);
+  }, [hasMedia, type, title, poster, overview, year, tmdbId, imdbId, initSeason, initEpisode, detailMeta?.posterPath, detailMeta?.overview]);
 
-  const toggleLibraryValue = useCallback((field: "liked" | "watchlisted") => {
+  const toggleLibraryValue = useCallback((field: 'liked' | 'watchlisted') => {
     try {
       const updated = updateLibraryEntry({
         ...libraryItem,
         [field]: !libraryItem[field],
       });
       setLibraryItem(updated);
-      setLibraryError("");
-      if (field === "watchlisted") {
-        const mediaId = tmdbId || imdbId || libraryItem.key;
+      setLibraryError('');
+      if (field === 'watchlisted') {
+        const targetId = tmdbId || imdbId || libraryItem.key;
         const csrf = document.cookie.split('; ').find((entry) => entry.startsWith('movi4u_csrf='))?.split('=')[1] || '';
-        void fetch(`${API_BASE}/watchlist${updated.watchlisted ? '' : `/${encodeURIComponent(mediaId)}`}`, {
+        void fetch(`${API_BASE}/watchlist${updated.watchlisted ? '' : `/${encodeURIComponent(targetId)}`}`, {
           method: updated.watchlisted ? 'POST' : 'DELETE',
           credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
             ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
           },
-          body: updated.watchlisted ? JSON.stringify({ mediaId, mediaType: type === 'tv' || type === 'anime' ? 'tv' : 'movie' }) : undefined,
+          body: updated.watchlisted ? JSON.stringify({ mediaId: targetId, mediaType: isTV ? 'tv' : 'movie' }) : undefined,
         }).then((response) => {
-          if (!response.ok) setLibraryError("Watchlist could not be saved to your account.");
-        }).catch(() => setLibraryError("Watchlist could not be saved to your account."));
+          if (!response.ok) setLibraryError('Watchlist could not be saved to your account.');
+        }).catch(() => setLibraryError('Watchlist could not be saved to your account.'));
       }
     } catch (error) {
-      console.error("Could not update the Movi4u library.", error);
-      setLibraryError("Could not save your library on this device.");
+      console.error('Could not update the Movi4u library.', error);
+      setLibraryError('Could not save your library on this device.');
     }
-  }, [libraryItem, tmdbId, imdbId, type]);
+  }, [libraryItem, tmdbId, imdbId, isTV]);
 
   const updatePlayback = useCallback((position: number, duration: number) => {
     try {
@@ -1419,7 +1099,7 @@ export default function App() {
         duration: position / duration >= 0.95 ? 0 : duration,
         lastPlayedAt: Date.now(),
       }));
-      const mediaId = tmdbId || libraryItem.key;
+      const targetId = tmdbId || libraryItem.key;
       const csrf = document.cookie.split('; ').find((entry) => entry.startsWith('movi4u_csrf='))?.split('=')[1] || '';
       void fetch(`${API_BASE}/playback/history`, {
         method: 'POST',
@@ -1429,53 +1109,50 @@ export default function App() {
           ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
         },
         body: JSON.stringify({
-          mediaId,
-          episodeId: type === 'tv' || type === 'anime' ? `${initSeason}:${initEpisode}` : '',
+          mediaId: targetId,
+          episodeId: isTV ? `${initSeason}:${initEpisode}` : '',
           playbackPosition: position,
           duration,
           completed: position / duration >= 0.95,
-          seriesId: type === 'tv' || type === 'anime' ? tmdbId : undefined,
-          seasonNumber: type === 'tv' || type === 'anime' ? initSeason : undefined,
-          episodeNumber: type === 'tv' || type === 'anime' ? initEpisode : undefined,
+          seriesId: isTV ? tmdbId : undefined,
+          seasonNumber: isTV ? initSeason : undefined,
+          episodeNumber: isTV ? initEpisode : undefined,
         }),
       }).catch(() => {});
     } catch (error) {
-      console.warn("Could not save playback position.", error);
+      console.warn('Could not save playback position.', error);
     }
-  }, [libraryItem.key, tmdbId, type, initSeason, initEpisode]);
+  }, [libraryItem.key, tmdbId, isTV, initSeason, initEpisode]);
 
   const openLibrary = useCallback(() => window.location.assign(`${import.meta.env.BASE_URL}?library=1`), []);
 
-  const [appMode,         setAppMode]        = useState<AppMode>('loading');
-  const [playerMode,      setPlayerMode]     = useState<PlayerMode>('iframe');
-  const [iframeSrc,       setIframeSrc]      = useState('');
-  const [iframePlayerIdx, setIframePlayerIdx] = useState(0); // 0=SP, 1=sflix
-  const [hlsSrc,          setHlsSrc]         = useState('');
-  const [directSrc,       setDirectSrc]      = useState('');
+  const [appMode, setAppMode] = useState<AppMode>('loading');
+  const [playerMode, setPlayerMode] = useState<PlayerMode>('iframe');
+  const [iframeSrc, setIframeSrc] = useState('');
+  const [hlsSrc, setHlsSrc] = useState('');
+  const [directSrc, setDirectSrc] = useState('');
   const [registeredSources, setRegisteredSources] = useState<RegisteredSourceOption[]>([]);
   const [activeRegisteredSource, setActiveRegisteredSource] = useState<RegisteredSourceOption | null>(null);
   const [resolvedMediaId, setResolvedMediaId] = useState<string>(mediaId);
-  const [playbackToken, setPlaybackToken] = useState<string>("");
-  const [fallbackNotice, setFallbackNotice] = useState("");
-  const [directMimeType,  setDirectMimeType] = useState<ImportedVideoMimeType>('video/mp4');
-  const [autoFs,          setAutoFs]         = useState(false);
+  const [playbackToken, setPlaybackToken] = useState<string>('');
+  const [fallbackNotice, setFallbackNotice] = useState('');
+  const [directMimeType, setDirectMimeType] = useState<ImportedVideoMimeType>('video/mp4');
+  const [autoFs, setAutoFs] = useState(false);
   const vidlinkUrlRef = useRef<string>('');
 
-  const [canP2P,    setCanP2P]    = useState(false);
+  const [canP2P, setCanP2P] = useState(false);
   const [p2pActive, setP2pActive] = useState(false);
-  const [p2pProg,   setP2pProg]   = useState(0);
-  const [p2pSpeed,  setP2pSpeed]  = useState(0);
+  const [p2pProg, setP2pProg] = useState(0);
+  const [p2pSpeed, setP2pSpeed] = useState(0);
   const [qualities, setQualities] = useState<Torrent[]>([]);
-  const [activeQ,   setActiveQ]   = useState('');
+  const [activeQ, setActiveQ] = useState('');
 
-  // Series state
-  const [currentSeason,  setCurrentSeason]  = useState(initSeason);
+  const [currentSeason, setCurrentSeason] = useState(initSeason);
   const [currentEpisode, setCurrentEpisode] = useState(initEpisode);
-  const [totalEpisodes,  setTotalEpisodes]  = useState<number>(0); // episodes in current season
-  const [totalSeasons,   setTotalSeasons]   = useState<number>(0);
+  const [totalEpisodes, setTotalEpisodes] = useState<number>(0);
+  const [totalSeasons, setTotalSeasons] = useState<number>(0);
   const [showEpisodePanel, setShowEpisodePanel] = useState(false);
 
-  // Fetch series info to know total seasons/episodes
   useEffect(() => {
     if (!isTV || !tmdbId) return;
     fetchSeriesInfo(tmdbId).then(seasons => {
@@ -1486,12 +1163,6 @@ export default function App() {
     });
   }, [isTV, tmdbId, currentSeason]);
 
-  // ── Build iframe URL (SP player — loaded directly from user's browser) ───────
-  // NOTE: The sp-proxy approach was attempted for "Video Not Found" detection but
-  // the proxy fetch runs on Replit's IP (not the user's Indian IP), causing the SP
-  // site to refuse the page or return a false "Video Not Found" for every title.
-  // Loading directly preserves the user's IP so the player works correctly.
-
   const buildIframeSrc = useCallback((season: number, episode: number): string | null => {
     if (!imdbId) return null;
     const prefix = isTV ? 's' : 'f';
@@ -1500,45 +1171,21 @@ export default function App() {
     return spUrl;
   }, [imdbId, isTV]);
 
-  // ── Switch to sflix (2nd fallback iframe) ────────────────────────────────
-
-  const switchToSflix = useCallback(async (season: number, episode: number) => {
-    setAppMode('loading');
-    const url = await resolveSflixUrl({
-      title, type,
-      season:  isTV ? season  : undefined,
-      episode: isTV ? episode : undefined,
-    });
-    if (url) {
-      setIframePlayerIdx(1);
-      setIframeSrc(url);
-      setPlayerMode('iframe');
-      setAppMode('playing');
-    } else {
-      // sflix failed — go straight to VidLink
-      switchToVidstack(season, episode);
-    }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [title, type, isTV]);
-
-  // ── Switch to VidStack player (3rd fallback) ──────────────────────────────
-
   const switchToVidstack = useCallback(async (season: number, episode: number) => {
     setPlayerMode('vidstack');
     setIframeSrc('');
-    setHlsSrc(''); setDirectSrc('');
+    setHlsSrc('');
+    setDirectSrc('');
     setP2pActive(false);
 
-    // Use pre-fetched URL if available
     if (vidlinkUrlRef.current) {
       setHlsSrc(vidlinkUrlRef.current);
       return;
     }
 
-    // Otherwise try scraper then VidLink
     const scraperUrl = await resolveScraperStream({
       tmdbId, type,
-      season:  isTV ? season  : undefined,
+      season: isTV ? season : undefined,
       episode: isTV ? episode : undefined,
     });
     if (scraperUrl) {
@@ -1548,7 +1195,7 @@ export default function App() {
 
     const url = await resolveVidLink({
       tmdbId, type,
-      season:  isTV ? season  : undefined,
+      season: isTV ? season : undefined,
       episode: isTV ? episode : undefined,
     });
     if (url) {
@@ -1558,22 +1205,18 @@ export default function App() {
     }
   }, [tmdbId, type, isTV]);
 
-  // ── Cycle through all players ─────────────────────────────────────────────
-  // 0 = SP (kayel415jek.com)  →  VidLink (vidstack mode)
-
   const switchPlayer = useCallback((season: number, episode: number) => {
-    switchToVidstack(season, episode);
+    void switchToVidstack(season, episode);
   }, [switchToVidstack]);
-
-  // ── Load stream ──────────────────────────────────────────────────────────
 
   const load = useCallback(async (season: number, episode: number) => {
     setAppMode('loading');
-    setIframeSrc(''); setHlsSrc(''); setDirectSrc('');
+    setIframeSrc('');
+    setHlsSrc('');
+    setDirectSrc('');
     setP2pActive(false);
     vidlinkUrlRef.current = '';
     setPlayerMode('iframe');
-    setIframePlayerIdx(0);
 
     if (sourceId) {
       if (sourceId.startsWith('telegram:')) {
@@ -1591,8 +1234,8 @@ export default function App() {
     const registered = await resolveRegisteredSources(tmdbId, type, undefined, mediaId);
     if (registered) {
       setResolvedMediaId(registered.resolvedMediaId || mediaId);
-      setPlaybackToken(registered.playbackToken || "");
-      setFallbackNotice(registered.fallbackUsed ? "A backup authorized source is being used." : "");
+      setPlaybackToken(registered.playbackToken || '');
+      setFallbackNotice(registered.fallbackUsed ? 'A backup authorized source is being used.' : '');
       setDirectMimeType(registered.mimeType);
       setDirectSrc(registered.src);
       setRegisteredSources(registered.sources || []);
@@ -1619,23 +1262,19 @@ export default function App() {
     const iSrc = buildIframeSrc(season, episode);
 
     if (iSrc) {
-      // Primary: SP iframe — show immediately
       setIframeSrc(iSrc);
       setAppMode('playing');
-
-      // Background: pre-fetch VidLink so it's ready if user switches
       resolveVidLink({
         tmdbId, type,
-        season:  isTV ? season  : undefined,
+        season: isTV ? season : undefined,
         episode: isTV ? episode : undefined,
       }).then(url => {
         if (url) vidlinkUrlRef.current = url;
       }).catch(() => {});
     } else {
-      // No IMDB ID — go straight to VidLink
       const url = await resolveVidLink({
         tmdbId, type,
-        season:  isTV ? season  : undefined,
+        season: isTV ? season : undefined,
         episode: isTV ? episode : undefined,
       });
       if (url) {
@@ -1647,10 +1286,9 @@ export default function App() {
       }
     }
 
-    // Background: RD override (switches to direct MP4 if available)
     resolveRD({
       imdbId: imdbId || undefined, tmdbId: tmdbId || undefined, type,
-      season:  isTV ? season  : undefined,
+      season: isTV ? season : undefined,
       episode: isTV ? episode : undefined,
     }).then(rd => {
       if (rd) {
@@ -1662,7 +1300,6 @@ export default function App() {
       }
     }).catch(() => {});
 
-    // Background: P2P availability (movies only)
     if (type === 'movie' && imdbId) {
       fetchYTSTorrents(imdbId).then(movie => {
         const list: Torrent[] = (movie.torrents || []).sort((a: Torrent, b: Torrent) => {
@@ -1674,21 +1311,21 @@ export default function App() {
         setCanP2P(true);
       }).catch(() => {});
     }
-  }, [sourceId, tmdbId, type, imdbId, isTV, buildIframeSrc]);
+  }, [sourceId, tmdbId, type, imdbId, isTV, mediaId, buildIframeSrc]);
 
   const selectRegisteredSource = useCallback(async (source: RegisteredSourceOption) => {
     const registered = await resolveRegisteredSources(tmdbId, type, source.id, mediaId);
     if (!registered) return;
     setResolvedMediaId(registered.resolvedMediaId || mediaId);
-    setPlaybackToken(registered.playbackToken || "");
-    setFallbackNotice(registered.fallbackUsed ? "A backup authorized source is being used." : "");
+    setPlaybackToken(registered.playbackToken || '');
+    setFallbackNotice(registered.fallbackUsed ? 'A backup authorized source is being used.' : '');
     setDirectMimeType(registered.mimeType);
     setDirectSrc(registered.src);
     setHlsSrc('');
     setIframeSrc('');
     setPlayerMode('vidstack');
     setActiveRegisteredSource(source);
-  }, [tmdbId, type]);
+  }, [tmdbId, type, mediaId]);
 
   const retryPlayback = useCallback(async () => {
     if (!activeRegisteredSource) return;
@@ -1696,22 +1333,16 @@ export default function App() {
   }, [activeRegisteredSource, selectRegisteredSource]);
 
   useEffect(() => {
-    if (hasMedia) load(initSeason, initEpisode);
+    if (hasMedia) void load(initSeason, initEpisode);
   }, [hasMedia, initSeason, initEpisode, load]);
-
-  // ── Episode navigation ───────────────────────────────────────────────────
 
   const selectEpisode = useCallback((season: number, episode: number) => {
     setCurrentSeason(season);
     setCurrentEpisode(episode);
     setShowEpisodePanel(false);
-    // If in fullscreen, flag it so CinePlayer re-enters fullscreen after new episode loads.
     setAutoFs(!!document.fullscreenElement);
-    // Always use keepMounted=false — shows LoadingScreen while resolving,
-    // then does a clean full init. In-place swaps are broken on Android Chrome.
-    load(season, episode);
+    void load(season, episode);
 
-    // Update series info for new season
     fetchSeriesInfo(tmdbId).then(seasons => {
       const s = seasons.find(x => x.season_number === season);
       if (s) setTotalEpisodes(s.episode_count);
@@ -1729,15 +1360,15 @@ export default function App() {
 
   const hasNextEpisode = isTV && (currentEpisode < totalEpisodes || currentSeason < totalSeasons);
 
-  // ── P2P ─────────────────────────────────────────────────────────────────
-
   const startP2P = useCallback((torrent: Torrent) => {
     const WT = (window as any).WebTorrent;
     if (!WT) return;
     if (wtRef.current) { try { wtRef.current.destroy(); } catch (_) {} }
     setP2pActive(true);
-    setP2pProg(0); setP2pSpeed(0);
-    setHlsSrc(''); setDirectSrc('');
+    setP2pProg(0);
+    setP2pSpeed(0);
+    setHlsSrc('');
+    setDirectSrc('');
 
     const client = new WT();
     wtRef.current = client;
@@ -1766,97 +1397,131 @@ export default function App() {
     if (t) { setActiveQ(q); startP2P(t); }
   }, [qualities, startP2P]);
 
-  // ── Render ───────────────────────────────────────────────────────────────
-
   if (!hasMedia) return p.get('library') === '1' ? <LibraryHome /> : <DiscoverHome />;
-  if (appMode === 'loading') return <LoadingScreen poster={poster} title={title} />;
-  if (appMode === 'error')   return <ErrorScreen   poster={poster} title={title} onRetry={() => load(currentSeason, currentEpisode)} />;
 
-  // Iframe player works fine in portrait — skip the rotation gate for it
-  if (playerMode === 'iframe' && iframeSrc) {
-    const nextPlayerLabel = 'Try VidLink';
-    return (
-      <IframePlayer
-        src={iframeSrc}
-        title={title}
-        poster={poster}
-        overview={overview}
-        year={year}
-        isTV={isTV}
-        currentSeason={currentSeason}
-        currentEpisode={currentEpisode}
-        hasNextEpisode={false}
-        onNextEpisode={undefined}
-        onOpenEpisodes={undefined}
-        showEpisodePanel={false}
-        tmdbId={tmdbId}
-        onSelectEpisode={selectEpisode}
-        onCloseEpisodePanel={() => setShowEpisodePanel(false)}
-        onSwitchPlayer={() => switchPlayer(currentSeason, currentEpisode)}
-        playerLabel={nextPlayerLabel}
-        isLiked={libraryItem.liked}
-        isWatchlisted={libraryItem.watchlisted}
-        onToggleLike={() => toggleLibraryValue("liked")}
-        onToggleWatchlist={() => toggleLibraryValue("watchlisted")}
-        onOpenLibrary={openLibrary}
-        libraryError={libraryError}
-      />
-    );
-  }
-
-  // Vidstack player needs landscape
-  if (isPortrait) return (
-    <PortraitOverlay
-      poster={poster}
-      title={title}
-      onLandscape={tryLandscape}
-      onOpenLibrary={openLibrary}
-    />
-  );
+  const resolvedTitle = detailMeta?.title || title || 'Untitled';
+  const resolvedBackdrop = detailMeta?.backdropPath || poster || '';
+  const resolvedPoster = detailMeta?.posterPath || poster || '';
+  const resolvedYear = year || (detailMeta?.releaseDate || detailMeta?.firstAirDate || '').slice(0, 4);
 
   return (
-    <CinePlayer
-      mediaId={resolvedMediaId || undefined}
-      playbackToken={playbackToken || undefined}
-      hlsSrc={hlsSrc || undefined}
-      directSrc={directSrc || undefined}
-      directMimeType={directMimeType}
-      p2pVideoRef={videoRef}
-      poster={poster}
-      title={title}
-      canP2P={canP2P}
-      p2pActive={p2pActive}
-      p2pProgress={p2pProg}
-      p2pSpeed={p2pSpeed}
-      onP2P={triggerP2P}
-      qualities={qualities}
-      activeQ={activeQ}
-      onQuality={switchQuality}
-      isTV={isTV}
-      currentSeason={currentSeason}
-      currentEpisode={currentEpisode}
-      hasNextEpisode={hasNextEpisode}
-      onNextEpisode={isTV ? goNextEpisode : undefined}
-      onOpenEpisodes={isTV ? () => setShowEpisodePanel(true) : undefined}
-      showEpisodePanel={showEpisodePanel}
-      tmdbId={tmdbId}
-      onSelectEpisode={selectEpisode}
-      onCloseEpisodePanel={() => setShowEpisodePanel(false)}
-      autoFullscreen={autoFs}
-      onAutoFsDone={() => setAutoFs(false)}
-      isLiked={libraryItem.liked}
-      isWatchlisted={libraryItem.watchlisted}
-      onToggleLike={() => toggleLibraryValue("liked")}
-      onToggleWatchlist={() => toggleLibraryValue("watchlisted")}
-      onOpenLibrary={openLibrary}
-      libraryError={libraryError}
-      initialPosition={Number.isFinite(initPosition) ? initPosition : 0}
-      onPlaybackUpdate={updatePlayback}
-      fallbackNotice={fallbackNotice}
-      onRetry={retryPlayback}
-      registeredSources={registeredSources}
-      activeRegisteredSource={activeRegisteredSource}
-      onRegisteredSourceSelect={selectRegisteredSource}
-    />
+    <div className="m4u-page-shell">
+      <Navbar activePage="detail" />
+
+      <main className="watch-shell">
+        <div className="watch-primary">
+          <div className="watch-stage">
+            {appMode === 'loading' ? (
+              <StageLoading backdrop={resolvedBackdrop} title={resolvedTitle} />
+            ) : appMode === 'error' ? (
+              <StageError
+                backdrop={resolvedBackdrop}
+                title={resolvedTitle}
+                onRetry={() => void load(currentSeason, currentEpisode)}
+              />
+            ) : playerMode === 'iframe' && iframeSrc ? (
+              <IframePlayer
+                src={iframeSrc}
+                title={resolvedTitle}
+                backdrop={resolvedBackdrop}
+                year={resolvedYear}
+                isTV={isTV}
+                currentSeason={currentSeason}
+                currentEpisode={currentEpisode}
+                onSwitchPlayer={() => switchPlayer(currentSeason, currentEpisode)}
+              />
+            ) : (
+              <CinePlayer
+                mediaId={resolvedMediaId || undefined}
+                playbackToken={playbackToken || undefined}
+                hlsSrc={hlsSrc || undefined}
+                directSrc={directSrc || undefined}
+                directMimeType={directMimeType}
+                p2pVideoRef={videoRef}
+                poster={resolvedPoster}
+                backdrop={resolvedBackdrop}
+                title={resolvedTitle}
+                year={resolvedYear}
+                canP2P={canP2P}
+                p2pActive={p2pActive}
+                p2pProgress={p2pProg}
+                p2pSpeed={p2pSpeed}
+                onP2P={triggerP2P}
+                qualities={qualities}
+                activeQ={activeQ}
+                onQuality={switchQuality}
+                isTV={isTV}
+                currentSeason={currentSeason}
+                currentEpisode={currentEpisode}
+                hasNextEpisode={hasNextEpisode}
+                onNextEpisode={isTV ? goNextEpisode : undefined}
+                onOpenEpisodes={isTV ? () => setShowEpisodePanel(true) : undefined}
+                showEpisodePanel={showEpisodePanel}
+                tmdbId={tmdbId}
+                onSelectEpisode={selectEpisode}
+                onCloseEpisodePanel={() => setShowEpisodePanel(false)}
+                autoFullscreen={autoFs}
+                onAutoFsDone={() => setAutoFs(false)}
+                initialPosition={Number.isFinite(initPosition) ? initPosition : 0}
+                onPlaybackUpdate={updatePlayback}
+                fallbackNotice={fallbackNotice}
+                onRetry={retryPlayback}
+                registeredSources={registeredSources}
+                activeRegisteredSource={activeRegisteredSource}
+                onRegisteredSourceSelect={selectRegisteredSource}
+              />
+            )}
+          </div>
+
+          <WatchDetailsSection
+            title={resolvedTitle}
+            mediaType={isTV ? 'tv' : 'movie'}
+            tmdbId={tmdbId}
+            poster={resolvedPoster}
+            overview={overview}
+            year={resolvedYear}
+            isLiked={libraryItem.liked}
+            isWatchlisted={libraryItem.watchlisted}
+            onToggleLike={() => toggleLibraryValue('liked')}
+            onToggleWatchlist={() => toggleLibraryValue('watchlisted')}
+            onOpenLibrary={openLibrary}
+            libraryError={libraryError}
+            detail={detailMeta}
+            activeSource={activeRegisteredSource}
+            availableSources={registeredSources}
+            directSrc={directSrc || undefined}
+            onOpenEpisodes={isTV ? () => setShowEpisodePanel(true) : undefined}
+            onSwitchPlayer={() => switchPlayer(currentSeason, currentEpisode)}
+            canSwitchPlayer={playerMode === 'iframe'}
+          />
+        </div>
+
+        <MoreLikeThisSidebar
+          currentTitle={resolvedTitle}
+          currentTmdbId={tmdbId}
+          mediaType={isTV ? 'tv' : 'movie'}
+          recommendations={detailMeta?.recommendations ?? []}
+        />
+      </main>
+
+      <footer className="m4u-footer">
+        <div className="m4u-footer-brand">
+          <span className="m4u-brand">
+            <span className="m4u-brand-mark" aria-hidden="true">
+              <Play size={12} fill="currentColor" strokeWidth={0} />
+            </span>
+            <span className="m4u-brand-word">MOVI4U</span>
+          </span>
+          <span className="m4u-footer-copy">Private cinema &amp; local playback.</span>
+        </div>
+        <div className="m4u-footer-links">
+          <a href={import.meta.env.BASE_URL}>Discover</a>
+          <a href={`${import.meta.env.BASE_URL}?library=1`}>Library</a>
+        </div>
+        <a className="m4u-btn-secondary is-compact" href={`${import.meta.env.BASE_URL}?library=1`}>
+          My library
+        </a>
+      </footer>
+    </div>
   );
 }

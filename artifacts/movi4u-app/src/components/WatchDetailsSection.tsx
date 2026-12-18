@@ -1,0 +1,399 @@
+import { useEffect, useState } from "react";
+import {
+  Bookmark,
+  Download,
+  Heart,
+  Library,
+  ListVideo,
+  Play,
+  Star,
+  X,
+} from "lucide-react";
+import { PosterArt } from "./PosterArt";
+
+export interface CastMember {
+  id: number;
+  name: string;
+  character: string;
+  profilePath: string | null;
+}
+
+export interface WatchRecommendation {
+  id: number;
+  mediaType: "movie" | "tv";
+  title: string;
+  posterPath: string | null;
+  backdropPath: string | null;
+  releaseDate: string;
+  rating: number;
+  language: string;
+}
+
+export interface WatchDetailMeta {
+  id: number;
+  title: string;
+  originalTitle?: string;
+  tagline?: string;
+  posterPath: string | null;
+  backdropPath: string | null;
+  releaseDate?: string;
+  firstAirDate?: string;
+  runtime?: number | null;
+  rating?: number;
+  genres?: string[];
+  language?: string;
+  overview?: string;
+  director?: string;
+  cast?: CastMember[];
+  trailerKey?: string | null;
+  recommendations?: WatchRecommendation[];
+  numberOfSeasons?: number;
+}
+
+export interface SourceSummary {
+  id: string;
+  label?: string | null;
+  quality?: string | null;
+  resolution?: string | null;
+  language?: string | null;
+  audioLanguages?: string[];
+  container?: string | null;
+}
+
+interface WatchDetailsSectionProps {
+  title: string;
+  mediaType: "movie" | "tv";
+  tmdbId: string;
+  poster: string;
+  overview: string;
+  year: string;
+  isLiked: boolean;
+  isWatchlisted: boolean;
+  onToggleLike: () => void;
+  onToggleWatchlist: () => void;
+  onOpenLibrary: () => void;
+  libraryError: string;
+  detail: WatchDetailMeta | null;
+  activeSource: SourceSummary | null;
+  availableSources?: SourceSummary[];
+  directSrc?: string;
+  onOpenEpisodes?: () => void;
+  onSwitchPlayer?: () => void;
+  canSwitchPlayer?: boolean;
+}
+
+function formatRuntime(minutes: number | null | undefined): string {
+  if (!minutes || !Number.isFinite(minutes) || minutes <= 0) return "";
+  const hrs = Math.floor(minutes / 60);
+  const mins = minutes % 60;
+  if (!hrs) return `${mins}m`;
+  return mins ? `${hrs}h ${mins}m` : `${hrs}h`;
+}
+
+function formatReleaseDate(raw: string | undefined): string {
+  if (!raw) return "";
+  const parsed = new Date(`${raw}T00:00:00`);
+  if (Number.isNaN(parsed.getTime())) return raw;
+  return parsed.toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+}
+
+function formatLanguageLabel(code: string): string {
+  const map: Record<string, string> = {
+    en: "English",
+    hi: "Hindi",
+    ta: "Tamil",
+    te: "Telugu",
+    ml: "Malayalam",
+    kn: "Kannada",
+    ja: "Japanese",
+    ko: "Korean",
+    es: "Spanish",
+    fr: "French",
+    de: "German",
+  };
+  const key = code.trim().toLowerCase();
+  return map[key] || (key.length <= 3 ? code.toUpperCase() : code.trim());
+}
+
+export default function WatchDetailsSection({
+  title,
+  mediaType,
+  tmdbId,
+  poster,
+  overview,
+  year,
+  isLiked,
+  isWatchlisted,
+  onToggleLike,
+  onToggleWatchlist,
+  onOpenLibrary,
+  libraryError,
+  detail,
+  activeSource,
+  availableSources = [],
+  directSrc,
+  onOpenEpisodes,
+  onSwitchPlayer,
+  canSwitchPlayer,
+}: WatchDetailsSectionProps) {
+  const [trailerOpen, setTrailerOpen] = useState(false);
+
+  useEffect(() => {
+    setTrailerOpen(false);
+  }, [tmdbId, title]);
+
+  useEffect(() => {
+    if (!trailerOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setTrailerOpen(false);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [trailerOpen]);
+
+  const resolvedTitle = detail?.title || title || "Untitled";
+  const resolvedPoster = detail?.posterPath || poster || null;
+  const resolvedOverview = detail?.overview || overview || "";
+  const resolvedReleaseRaw = detail?.releaseDate || detail?.firstAirDate || "";
+  const resolvedYear = year || (resolvedReleaseRaw ? resolvedReleaseRaw.slice(0, 4) : "");
+  const formattedRuntime = formatRuntime(detail?.runtime);
+  const formattedDate = formatReleaseDate(resolvedReleaseRaw);
+  const numericTmdbId = /^\d+$/.test(tmdbId) ? Number(tmdbId) : null;
+  const qualityBadge = activeSource?.resolution || activeSource?.quality || "";
+
+  const audioList = (() => {
+    const list: string[] = [];
+    const addLanguage = (language: string | null | undefined) => {
+      if (!language) return;
+      const label = formatLanguageLabel(language);
+      if (!list.some((item) => item.toLowerCase() === label.toLowerCase())) list.push(label);
+    };
+    for (const source of [activeSource, ...availableSources]) {
+      source?.audioLanguages?.forEach(addLanguage);
+      addLanguage(source?.language);
+    }
+    addLanguage(detail?.language);
+    return list;
+  })();
+
+  const genres = detail?.genres ?? [];
+  const cast = detail?.cast ?? [];
+  const trailerKey = detail?.trailerKey ?? null;
+
+  return (
+    <>
+      <section className="watch-info-card" aria-label="Title information">
+        <div className="watch-info-poster">
+          <PosterArt
+            title={resolvedTitle}
+            mediaType={mediaType}
+            releaseYear={resolvedYear}
+            tmdbId={numericTmdbId}
+            posterPath={resolvedPoster}
+            fetchRemote={false}
+          />
+        </div>
+
+        <div className="watch-info-body">
+          <div className="watch-info-title-row">
+            <h1>{resolvedTitle}</h1>
+            <div className="watch-info-icon-actions">
+              <button
+                type="button"
+                className={`watch-circle-btn${isWatchlisted ? " is-active" : ""}`}
+                onClick={onToggleWatchlist}
+                aria-pressed={isWatchlisted}
+                aria-label={isWatchlisted ? "Remove from watchlist" : "Add to watchlist"}
+                title={isWatchlisted ? "In watchlist" : "Add to watchlist"}
+              >
+                <Bookmark size={16} fill={isWatchlisted ? "currentColor" : "none"} />
+              </button>
+              <button
+                type="button"
+                className={`watch-circle-btn${isLiked ? " is-active" : ""}`}
+                onClick={onToggleLike}
+                aria-pressed={isLiked}
+                aria-label={isLiked ? "Unlike title" : "Like title"}
+                title={isLiked ? "Liked" : "Like"}
+              >
+                <Heart size={16} fill={isLiked ? "currentColor" : "none"} />
+              </button>
+            </div>
+          </div>
+
+          {detail?.tagline ? <p className="watch-info-tagline">{detail.tagline}</p> : null}
+
+          <div className="watch-meta-pills">
+            <span className="watch-pill is-green">
+              {mediaType === "tv" ? "Series" : "Movie"}
+            </span>
+            {resolvedYear ? <span className="watch-pill">{resolvedYear}</span> : null}
+            {formattedRuntime ? <span className="watch-pill">{formattedRuntime}</span> : null}
+            {qualityBadge ? <span className="watch-pill is-amber">{qualityBadge}</span> : null}
+            {detail?.rating ? (
+              <span className="watch-pill is-rating">
+                <Star size={11} fill="currentColor" aria-hidden="true" />
+                {detail.rating.toFixed(1)}
+              </span>
+            ) : null}
+          </div>
+
+          <div className="watch-cta-row">
+            {trailerKey ? (
+              <button
+                type="button"
+                className="watch-trailer-btn"
+                onClick={() => setTrailerOpen(true)}
+              >
+                <Play size={14} fill="currentColor" aria-hidden="true" />
+                <span>Watch trailer</span>
+              </button>
+            ) : null}
+
+            {mediaType === "tv" && onOpenEpisodes ? (
+              <button type="button" className="m4u-btn-secondary is-compact" onClick={onOpenEpisodes}>
+                <ListVideo size={14} aria-hidden="true" />
+                <span>Episodes</span>
+              </button>
+            ) : null}
+
+            {canSwitchPlayer && onSwitchPlayer ? (
+              <button type="button" className="m4u-btn-secondary is-compact" onClick={onSwitchPlayer}>
+                <span>Switch player</span>
+              </button>
+            ) : null}
+
+            <button type="button" className="m4u-btn-secondary is-compact" onClick={onOpenLibrary}>
+              <Library size={14} aria-hidden="true" />
+              <span>My library</span>
+            </button>
+
+            {directSrc ? (
+              <a className="m4u-btn-secondary is-compact" href={directSrc} download>
+                <Download size={14} aria-hidden="true" />
+                <span>Download</span>
+              </a>
+            ) : null}
+          </div>
+
+          {libraryError ? (
+            <p className="library-inline-error" role="alert">
+              {libraryError}
+            </p>
+          ) : null}
+
+          {resolvedOverview ? <p className="watch-info-overview">{resolvedOverview}</p> : null}
+
+          {(audioList.length > 0 || genres.length > 0 || detail?.director || formattedDate) && (
+            <div className="watch-spec-grid">
+              {audioList.length > 0 && (
+                <div className="watch-spec-item">
+                  <span className="watch-spec-label">Audio</span>
+                  <div className="watch-spec-chips">
+                    {audioList.map((item) => (
+                      <span className="watch-spec-chip" key={item}>
+                        {item}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {genres.length > 0 && (
+                <div className="watch-spec-item">
+                  <span className="watch-spec-label">Genres</span>
+                  <div className="watch-spec-chips">
+                    {genres.map((genre) => (
+                      <span className="watch-spec-chip" key={genre}>
+                        {genre}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {detail?.director && (
+                <div className="watch-spec-item">
+                  <span className="watch-spec-label">
+                    {mediaType === "tv" ? "Creator" : "Director"}
+                  </span>
+                  <span className="watch-spec-value is-underlined">{detail.director}</span>
+                </div>
+              )}
+
+              {formattedDate && (
+                <div className="watch-spec-item">
+                  <span className="watch-spec-label">Released</span>
+                  <span className="watch-spec-value">{formattedDate}</span>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </section>
+
+      {cast.length > 0 && (
+        <section className="watch-cast-section" aria-label="Cast">
+          <h2 className="watch-subheading">Cast</h2>
+          <div className="watch-cast-row">
+            {cast.map((member) => (
+              <div className="watch-cast-card" key={`${member.id}-${member.name}`}>
+                <div className="watch-cast-avatar">
+                  {member.profilePath ? (
+                    <img
+                      src={`https://image.tmdb.org/t/p/w185${member.profilePath}`}
+                      alt={member.name}
+                      loading="lazy"
+                    />
+                  ) : (
+                    <span>{member.name.slice(0, 2).toUpperCase()}</span>
+                  )}
+                </div>
+                <strong className="watch-cast-name">{member.name}</strong>
+                {member.character ? (
+                  <span className="watch-cast-role">{member.character}</span>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {trailerOpen && trailerKey && (
+        <div
+          className="watch-trailer-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${resolvedTitle} trailer`}
+          onClick={() => setTrailerOpen(false)}
+        >
+          <div className="watch-trailer-modal" onClick={(event) => event.stopPropagation()}>
+            <div className="watch-trailer-modal-head">
+              <strong>{resolvedTitle} — Trailer</strong>
+              <button
+                type="button"
+                className="auth-popover-close"
+                onClick={() => setTrailerOpen(false)}
+                aria-label="Close trailer"
+              >
+                <X size={15} />
+              </button>
+            </div>
+            <div className="watch-trailer-frame-wrap">
+              <iframe
+                src={`https://www.youtube.com/embed/${encodeURIComponent(trailerKey)}?autoplay=1&rel=0`}
+                title={`${resolvedTitle} trailer`}
+                allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+                allowFullScreen
+              />
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}

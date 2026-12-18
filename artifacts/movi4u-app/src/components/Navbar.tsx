@@ -1,4 +1,4 @@
-import type { FormEvent, ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Bookmark, Compass, Play, Search, X } from "lucide-react";
 import AuthBar from "./AuthBar";
 import LocalVideoPlayer from "./LocalVideoPlayer";
@@ -21,8 +21,46 @@ export default function Navbar({
   onSearchClear,
   rightExtra,
 }: NavbarProps) {
-  const hasSearch = typeof searchTerm === "string" && onSearchTermChange && onSearchSubmit;
   const baseUrl = import.meta.env.BASE_URL;
+  const controlled = typeof searchTerm === "string" && onSearchTermChange && onSearchSubmit;
+  const [localTerm, setLocalTerm] = useState("");
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const currentTerm = controlled ? searchTerm : localTerm;
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === "input" || tag === "textarea" || tag === "select" || target?.isContentEditable) return;
+      event.preventDefault();
+      inputRef.current?.focus();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  function handleFormSubmit(event: FormEvent<HTMLFormElement>) {
+    if (controlled && onSearchSubmit) {
+      onSearchSubmit(event);
+      return;
+    }
+    event.preventDefault();
+    const trimmed = localTerm.trim();
+    const targetUrl = trimmed
+      ? `${baseUrl}?query=${encodeURIComponent(trimmed)}`
+      : baseUrl;
+    window.location.assign(targetUrl);
+  }
+
+  function handleClear() {
+    if (controlled && onSearchClear) {
+      onSearchClear();
+    } else {
+      setLocalTerm("");
+    }
+  }
 
   return (
     <header className="m4u-navbar">
@@ -53,34 +91,38 @@ export default function Navbar({
           </nav>
         </div>
 
-        {hasSearch && (
-          <form className="m4u-search-bar" role="search" onSubmit={onSearchSubmit}>
-            <label className="visually-hidden" htmlFor="catalog-search">
-              Search movies and series
-            </label>
-            <Search className="m4u-search-icon" size={16} aria-hidden="true" />
-            <input
-              id="catalog-search"
-              type="search"
-              value={searchTerm}
-              onChange={(event) => onSearchTermChange(event.target.value)}
-              placeholder="Search titles, movies, or series…"
-            />
-            {searchTerm && onSearchClear && (
-              <button
-                type="button"
-                className="m4u-search-clear"
-                onClick={onSearchClear}
-                aria-label="Clear search"
-              >
-                <X size={14} aria-hidden="true" />
-              </button>
-            )}
-            <button type="submit" className="m4u-search-submit">
-              Search
+        <form className="m4u-search-bar" role="search" onSubmit={handleFormSubmit}>
+          <label className="visually-hidden" htmlFor="catalog-search">
+            Search movies and series
+          </label>
+          <Search className="m4u-search-icon" size={16} aria-hidden="true" />
+          <input
+            ref={inputRef}
+            id="catalog-search"
+            type="search"
+            value={currentTerm}
+            onChange={(event) => {
+              if (controlled && onSearchTermChange) onSearchTermChange(event.target.value);
+              else setLocalTerm(event.target.value);
+            }}
+            placeholder="Title, year, IMDb, TMDB, genre, lang..."
+          />
+          {currentTerm ? (
+            <button
+              type="button"
+              className="m4u-search-clear"
+              onClick={handleClear}
+              aria-label="Clear search"
+            >
+              <X size={14} aria-hidden="true" />
             </button>
-          </form>
-        )}
+          ) : (
+            <kbd className="m4u-search-kbd" aria-hidden="true">/</kbd>
+          )}
+          <button type="submit" className="m4u-search-submit">
+            Search
+          </button>
+        </form>
 
         <div className="m4u-navbar-actions">
           {rightExtra}
@@ -92,4 +134,3 @@ export default function Navbar({
     </header>
   );
 }
-

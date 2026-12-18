@@ -186,9 +186,10 @@ function CatalogCard({ item }: { item: IndexedMedia }) {
 }
 
 export default function DiscoverHome() {
+  const initialQuery = new URLSearchParams(window.location.search).get("query") || "";
   const [type, setType] = useState<CatalogType>("");
-  const [term, setTerm] = useState("");
-  const [query, setQuery] = useState("");
+  const [term, setTerm] = useState(initialQuery);
+  const [query, setQuery] = useState(initialQuery);
   const [page, setPage] = useState(1);
   const [catalog, setCatalog] = useState<IndexedResponse | null>(null);
   const [loading, setLoading] = useState(true);
