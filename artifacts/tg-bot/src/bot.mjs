@@ -11,18 +11,17 @@ import { parsePrivateMessageLink, videoExtensionFor } from './importSupport.mjs'
 import { getTelegramChatId, parseChannelInput } from './channelInput.mjs';
 import { loadUserbotSession } from './userbotSession.mjs';
 import { parseFileName } from './fileParser.mjs';
+import { findTmdbApproval } from './tmdbApproval.mjs';
 import { makeSignedCallback, parseSignedCallback, verifyCallbackPayload } from './callbackSecurity.mjs';
 import {
   registerChannel,
   upsertMediaItem,
-  createMediaItem,
   createMediaSource,
   updateMediaSource,
   createTelegramMedia,
   findByTelegramMessage,
   findMediaSourceByReference,
   getMediaItemByTmdbId,
-  getMongoDb,
   getMediaItemById,
   getMediaSourcesByMediaId,
   searchIndexedMedia,
@@ -761,18 +760,37 @@ async function importPrivateChannelVideo(link, titleOverride) {
     channelNames: [channel.title, entity.title, entity.username],
   });
   const defaultTitle = parsedName.title || path.parse(originalName).name.replace(/[._]+/g, ' ').trim() || 'Imported movie';
-  const title = String(titleOverride || defaultTitle).trim().slice(0, 120);
-  if (!title) throw new Error('Enter a title for this movie.');
+  const searchTitle = String(titleOverride || defaultTitle).trim().slice(0, 120);
+  if (!searchTitle) throw new Error('Enter a title for this movie.');
+  const tmdbMatch = await tmdbSaveSearch(
+    searchTitle,
+    parsedName.season != null || parsedName.episode != null ? 'tv' : 'movie',
+    parsedName.releaseYear ?? extractSaveYear(searchTitle),
+  );
+  if (!tmdbMatch?.hit?.id) {
+    throw new Error('TMDB could not confidently match this title. Nothing was added to the catalog.');
+  }
+  const { hit: tmdbHit, type: mediaType } = tmdbMatch;
+  const title = tmdbHit.title ?? tmdbHit.name ?? tmdbHit.original_title ?? tmdbHit.original_name;
+  if (!title) throw new Error('TMDB returned no usable title. Nothing was added to the catalog.');
+  const releaseYear =
+    Number((tmdbHit.release_date ?? tmdbHit.first_air_date ?? '').slice(0, 4)) ||
+    parsedName.releaseYear;
+  const posterPath = tmdbHit.poster_path ? `${TMDB_IMG_BASE}${tmdbHit.poster_path}` : null;
   const source = `telegram:channel:-100${channelId}:${messageId}`;
   const telegramChatId = `-100${channelId}`;
   let mediaItem;
   try {
     mediaItem = await upsertMediaItem({
-      mediaType: 'movie',
+      tmdbId: tmdbHit.id,
+      mediaType,
       title,
-      releaseYear: parsedName.releaseYear ?? undefined,
-      posterPath: null,
+      releaseYear,
+      posterPath,
       metadata: {
+        overview: tmdbHit.overview ?? '',
+        voteAverage: tmdbHit.vote_average ?? null,
+        genreIds: tmdbHit.genre_ids ?? [],
         telegramChatId,
         telegramMessageId: messageId,
         authorizedImport: true,
@@ -786,7 +804,9 @@ async function importPrivateChannelVideo(link, titleOverride) {
     });
   } catch (error) {
     if (!isDuplicateKeyError(error)) throw error;
+    mediaItem = await getMediaItemByTmdbId(tmdbHit.id, mediaType);
   }
+  if (!mediaItem?.id) throw new Error('Could not save the TMDB-approved media item.');
 
   let mediaSource = await findMediaSourceByReference('telegram', source);
   if (!mediaSource && mediaItem?.id) {
@@ -831,7 +851,7 @@ async function importPrivateChannelVideo(link, titleOverride) {
   const watchUrl = new URL(MINI_APP_BASE);
   watchUrl.searchParams.set('source', source);
   watchUrl.searchParams.set('title', title);
-  watchUrl.searchParams.set('type', 'movie');
+  watchUrl.searchParams.set('type', mediaType);
   return {
     title,
     watchUrl: watchUrl.toString(),
@@ -1356,6 +1376,7 @@ function extractSaveTitle(raw) {
   const isSeries = /\b(s\d{1,2}|season\s*\d|e\d{1,2}|episode\s*\d|\d+x\d+)/i.test(raw);
 
   let title = raw
+    .replace(/^@[\w]{3,}\s*[-–—:|]\s*/u, '')
     .replace(/\.(mkv|mp4|avi|mov|wmv|flv|webm|ts)$/i, '')
     // Strip year in brackets
     .replace(/[\[\(]\d{4}[\]\)].*$/i, '')
@@ -1382,98 +1403,18 @@ function extractSaveQuality(raw) {
   return m ? m[1].toLowerCase() : null;
 }
 
-/**
- * Score how well a TMDB result matches the query title (0–1).
- * Higher = better match.
- */
-function tmdbMatchScore(hit, query) {
-  const q = query.toLowerCase().trim();
-  const candidates = [
-    hit.title, hit.name, hit.original_title, hit.original_name,
-  ].filter(Boolean).map(s => s.toLowerCase().trim());
-
-  // Exact match = 1.0
-  if (candidates.some(c => c === q)) return 1.0;
-
-  // Check if query words are all present in the title
-  const qWords = q.split(/\s+/).filter(w => w.length > 1);
-  for (const c of candidates) {
-    const cWords = c.split(/\s+/);
-    const overlap = qWords.filter(w => cWords.some(cw => cw.startsWith(w))).length;
-    if (overlap === qWords.length) return 0.9;
-    if (overlap / qWords.length >= 0.8) return 0.7;
-  }
-
-  // Starts-with match
-  if (candidates.some(c => c.startsWith(q) || q.startsWith(c))) return 0.6;
-
-  return 0;
-}
-
-/**
- * Search TMDB robustly:
- * 1. Try preferredType first, then the other
- * 2. For each type, try up to 3 progressively simpler query variants
- * 3. Score results and pick the best confident match
- * 4. Use year to prefer the right version when multiple results exist
- */
 async function tmdbSaveSearch(title, preferredType, year) {
-  if (!TMDB_KEY || !title) return null;
-
-  // Build query variants from most specific to least
-  // e.g. "Avengers Endgame 2019" → ["Avengers Endgame 2019", "Avengers Endgame", "Avengers"]
-  const cleanTitle = title.trim();
-  const words = cleanTitle.split(/\s+/);
-  const variants = [cleanTitle];
-  // Drop year from end if present
-  const noYear = cleanTitle.replace(/\s+(19|20)\d{2}$/, '').trim();
-  if (noYear !== cleanTitle && noYear.length >= 2) variants.push(noYear);
-  // Try first 3 words if title is long (catches "The Dark Knight Rises" → "The Dark Knight")
-  if (words.length > 3) variants.push(words.slice(0, 3).join(' '));
-  // Try first 2 words as last resort
-  if (words.length > 2) variants.push(words.slice(0, 2).join(' '));
-
-  const order = preferredType === 'tv' ? ['tv', 'movie'] : ['movie', 'tv'];
-
-  for (const t of order) {
-    for (const q of variants) {
-      try {
-        const url = new URL(`${TMDB_BASE}/search/${t}`);
-        url.searchParams.set('api_key', TMDB_KEY);
-        url.searchParams.set('query', q);
-        url.searchParams.set('language', 'en-US');
-        if (year) url.searchParams.set('year', String(year));
-        const res = await fetch(url.toString(), { signal: AbortSignal.timeout(10000) });
-        if (!res.ok) continue;
-        const data = await res.json();
-        const results = data.results ?? [];
-        if (!results.length) continue;
-
-        // Score all results and pick the best one above threshold
-        const scored = results
-          .slice(0, 5)
-          .map(hit => ({ hit, score: tmdbMatchScore(hit, noYear || cleanTitle) }))
-          .sort((a, b) => b.score - a.score);
-
-        const best = scored[0];
-        // Accept if score is good enough, or if it's the only result
-        if (best && (best.score >= 0.6 || results.length === 1)) {
-          return { hit: best.hit, type: t };
-        }
-        // If year matches, accept even a weaker title match
-        if (year && best) {
-          const hitYear = Number(
-            (best.hit.release_date ?? best.hit.first_air_date ?? '').slice(0, 4)
-          );
-          if (hitYear === year && best.score >= 0.4) {
-            return { hit: best.hit, type: t };
-          }
-        }
-      } catch (_) { /* try next variant */ }
-    }
-  }
-
-  return null;
+  const extracted = extractSaveTitle(String(title || ""));
+  const cleanTitle = (extracted?.title || String(title || ""))
+    .replace(/[\[(](?:19|20)\d{2}[\])].*$/u, "")
+    .replace(/\s+(?:19|20)\d{2}\s*$/, "")
+    .trim();
+  if (!cleanTitle) return null;
+  return findTmdbApproval(cleanTitle, {
+    year,
+    isSeries: preferredType === "tv" || extracted?.isSeries,
+    apiKey: TMDB_KEY,
+  });
 }
 
 async function generateDirectStreamUrl(mediaId, sourceId) {
@@ -1524,68 +1465,40 @@ async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, 
     }
   }
 
-  const title =
-    tmdbHit?.title ?? tmdbHit?.name ?? tmdbHit?.original_title ?? tmdbHit?.original_name ??
-    extracted?.title ?? 'Unknown Title';
-  const releaseYear = tmdbHit
-    ? Number((tmdbHit.release_date ?? tmdbHit.first_air_date ?? '').slice(0, 4)) || undefined
-    : extractSaveYear(rawTitle);
+  if (!tmdbHit?.id) {
+    throw new Error('TMDB could not confidently match this title. Nothing was added to the catalog.');
+  }
+
+  const title = tmdbHit.title ?? tmdbHit.name ?? tmdbHit.original_title ?? tmdbHit.original_name;
+  if (!title) throw new Error('TMDB returned no usable title. Nothing was added to the catalog.');
+  const releaseYear =
+    Number((tmdbHit.release_date ?? tmdbHit.first_air_date ?? '').slice(0, 4)) ||
+    extractSaveYear(rawTitle);
   const posterPath = tmdbHit?.poster_path ? `${TMDB_IMG_BASE}${tmdbHit.poster_path}` : null;
 
   // ── 3. Upsert mediaItem ───────────────────────────────────────────────────
-  let mediaItem = tmdbHit?.id
-    ? await getMediaItemByTmdbId(tmdbHit.id, resolvedType)
-    : null;
-
+  let mediaItem = await getMediaItemByTmdbId(tmdbHit.id, resolvedType);
   if (!mediaItem) {
-    if (tmdbHit?.id) {
-      // Known TMDB title — safe to upsert on the unique (tmdbId, mediaType) index
-      try {
-        mediaItem = await upsertMediaItem({
-          tmdbId: tmdbHit.id,
-          mediaType: resolvedType,
-          title,
-          releaseYear,
-          posterPath,
-          metadata: {
-            overview: tmdbHit?.overview ?? '',
-            voteAverage: tmdbHit?.vote_average ?? null,
-            genreIds: tmdbHit?.genre_ids ?? [],
-            bypassService: bypass.service,
-            ingestedAt: new Date().toISOString(),
-          },
-        });
-      } catch (err) {
-        if (isDuplicateKeyError(err)) {
-          // Race condition — another request upserted it first; just fetch it
-          mediaItem = await getMediaItemByTmdbId(tmdbHit.id, resolvedType);
-        } else {
-          throw err;
-        }
-      }
-    } else {
-      // No TMDB match — check by title+type first to avoid creating duplicates,
-      // then insert fresh (no tmdbId → never touches the unique index)
-      const db = await getMongoDb();
-      const existing = await db.collection('mediaItems').findOne({
-        title: String(title),
+    try {
+      mediaItem = await upsertMediaItem({
+        tmdbId: tmdbHit.id,
         mediaType: resolvedType,
-        tmdbId: { $exists: false },
+        title,
+        releaseYear,
+        posterPath,
+        metadata: {
+          overview: tmdbHit.overview ?? '',
+          voteAverage: tmdbHit.vote_average ?? null,
+          genreIds: tmdbHit.genre_ids ?? [],
+          bypassService: bypass.service,
+          ingestedAt: new Date().toISOString(),
+        },
       });
-      if (existing) {
-        mediaItem = { ...existing, id: String(existing._id), _id: undefined };
+    } catch (err) {
+      if (isDuplicateKeyError(err)) {
+        mediaItem = await getMediaItemByTmdbId(tmdbHit.id, resolvedType);
       } else {
-        mediaItem = await createMediaItem({
-          mediaType: resolvedType,
-          title,
-          releaseYear,
-          posterPath: posterPath ?? null,
-          metadata: {
-            overview: '',
-            bypassService: bypass.service,
-            ingestedAt: new Date().toISOString(),
-          },
-        });
+        throw err;
       }
     }
   }

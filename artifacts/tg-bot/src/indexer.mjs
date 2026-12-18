@@ -6,6 +6,7 @@ import { StringSession } from "telegram/sessions/index.js";
 import { videoExtensionFor } from "./importSupport.mjs";
 import { extractMessageUrls, ingestChannelLink } from "./channelLinks.mjs";
 import { parseFileName, semanticKey } from "./fileParser.mjs";
+import { findTmdbApproval, TmdbLookupError } from "./tmdbApproval.mjs";
 import { createAutoScanJob, getAutoScanCandidates } from "./indexingScheduler.mjs";
 import { loadUserbotSession } from "./userbotSession.mjs";
 import {
@@ -37,6 +38,7 @@ const apiHash = process.env.TELEGRAM_API_HASH || "";
 const configuredSession = process.env.TELEGRAM_USERBOT_SESSION || "";
 const pollInterval = Number(process.env.INDEXER_POLL_INTERVAL_MS || 5000);
 const autoScanIntervalMs = Number(process.env.INDEXER_AUTO_SCAN_INTERVAL_MS || 15 * 60 * 1000);
+const tmdbApiKey = process.env.TMDB_API_KEY || "";
 const apiBaseUrl = (
   process.env.API_BASE_URL ||
   `http://127.0.0.1:${process.env.PORT || 8080}/api`
@@ -97,6 +99,7 @@ async function scanJob(job) {
   let duplicates = 0;
   let failed = 0;
   let retryableLinkFailures = 0;
+  let retryableTmdbFailures = 0;
   const isSync = job.jobType === "sync";
   const limit = Math.max(1, Math.min(100, Number(process.env.INDEXER_BATCH_SIZE || 100)));
   const messages = await client.getMessages(entity, {
@@ -119,7 +122,7 @@ async function scanJob(job) {
         try {
           const result = await ingestChannelLink(url, { apiBaseUrl, botIngestKey });
           if (result.skipped) {
-            console.warn(`[indexer] skipped unsupported link in ${chatId}:${messageId}: ${result.reason}`);
+            console.warn(`[indexer] skipped unapproved link in ${chatId}:${messageId}: ${result.reason}`);
           } else {
             discovered++;
             console.log(
@@ -150,6 +153,44 @@ async function scanJob(job) {
         const parsed = parseFileName(filenameAttribute?.fileName || message.message || "", {
           channelNames: [channel.title, channel.username, entity.title, entity.username],
         });
+        const approval = await findTmdbApproval(parsed.title, {
+          year: parsed.releaseYear,
+          isSeries: parsed.season != null || parsed.episode != null,
+          apiKey: tmdbApiKey,
+        });
+        if (!approval) {
+          console.log(`[indexer] skipped unverified Telegram title in ${chatId}:${messageId}`);
+          continue;
+        }
+
+        const title =
+          approval.hit.title ||
+          approval.hit.name ||
+          approval.hit.original_title ||
+          approval.hit.original_name;
+        const releaseYear = Number(
+          String(approval.hit.release_date || approval.hit.first_air_date || "").slice(0, 4),
+        ) || parsed.releaseYear || undefined;
+        const posterPath = approval.hit.poster_path
+          ? `https://image.tmdb.org/t/p/w500${approval.hit.poster_path}`
+          : null;
+        const mediaItem = await upsertMediaItem({
+          tmdbId: approval.hit.id,
+          mediaType: approval.type,
+          title,
+          releaseYear,
+          posterPath,
+          metadata: {
+            overview: approval.hit.overview || "",
+            voteAverage: approval.hit.vote_average ?? null,
+            genreIds: approval.hit.genre_ids ?? [],
+            telegramChatId: chatId,
+            telegramMessageId: messageId,
+            sourceType: "telegram_document",
+            category: parsed.category,
+            tags: [parsed.quality, parsed.language, parsed.codec, parsed.source].filter(Boolean),
+          },
+        });
         await upsertTelegramMedia({
           sourceId: null,
           telegramChatId: chatId,
@@ -173,20 +214,6 @@ async function scanJob(job) {
           messageDate: message.date ? new Date(message.date * 1000) : null,
           sourceType: "telegram_document",
           container: extension,
-        });
-        const title = parsed.title || `Telegram media ${messageId}`;
-        const mediaItem = await upsertMediaItem({
-          mediaType: "movie",
-          title,
-          releaseYear: parsed.releaseYear ?? undefined,
-          posterPath: null,
-          metadata: {
-            telegramChatId: chatId,
-            telegramMessageId: messageId,
-            sourceType: "telegram_document",
-            category: parsed.category,
-            tags: [parsed.quality, parsed.language, parsed.codec, parsed.source].filter(Boolean),
-          },
         });
         const sourceReference = `telegram:channel:${chatId}:${messageId}`;
         let mediaSource = await findMediaSourceByReference("telegram", sourceReference);
@@ -229,8 +256,13 @@ async function scanJob(job) {
           });
         }
         discovered++;
-      } catch {
+      } catch (error) {
         failed++;
+        if (error instanceof TmdbLookupError) {
+          retryableTmdbFailures++;
+          console.error(`[indexer] TMDB verification failed for ${chatId}:${messageId}: ${error.message}`);
+          break;
+        }
       }
 
       if (processed % 10 === 0) {
@@ -252,7 +284,7 @@ async function scanJob(job) {
       return;
     }
 
-    if (retryableLinkFailures > 0) {
+    if (retryableLinkFailures + retryableTmdbFailures > 0) {
       await updateIndexingProgress(String(job.id), leaseToken, {
         currentMessageId: checkpoint,
         lastProcessedMessageId: checkpoint,
@@ -262,7 +294,7 @@ async function scanJob(job) {
         failedCount: failed,
       });
       throw new Error(
-        `${retryableLinkFailures} channel link(s) could not be ingested; the channel checkpoint was not advanced.`,
+        `${retryableLinkFailures} channel link(s) and ${retryableTmdbFailures} media title(s) could not be verified; the channel checkpoint was not advanced.`,
       );
     }
 

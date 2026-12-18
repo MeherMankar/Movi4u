@@ -25,15 +25,14 @@ import { z } from "zod";
 import { bypassUrl } from "../lib/bypassClient";
 import {
   upsertMediaItem,
-  createMediaItem,
   createMediaSource,
   updateMediaSource,
   findMediaSourceByReference,
   getMediaItemByTmdbId,
-  getMongoDb,
   isDuplicateKeyError,
 } from "@workspace/db/mongo";
 import { assertPublicDestination, DirectMediaAdapter } from "../lib/sourceAdapters";
+import { scoreTmdbTitle, selectTmdbMatch } from "../lib/tmdbMatch";
 import { createPlaybackToken } from "../lib/playbackToken";
 import { createPlaybackSession } from "@workspace/db/mongo";
 import { createHash } from "node:crypto";
@@ -64,33 +63,27 @@ const TMDB_BASE = "https://api.themoviedb.org/3";
 const TMDB_KEY = process.env.TMDB_API_KEY ?? "";
 const TMDB_IMG = "https://image.tmdb.org/t/p/w500";
 
-async function tmdbSearch(query: string, type: "movie" | "tv"): Promise<TmdbResult | null> {
-  if (!TMDB_KEY || !query) return null;
+async function tmdbSearch(query: string, type: "movie" | "tv", year?: number): Promise<TmdbResult[]> {
+  if (!TMDB_KEY) throw new Error("TMDB_API_KEY is not configured.");
   const url = new URL(`${TMDB_BASE}/search/${type}`);
   url.searchParams.set("api_key", TMDB_KEY);
   url.searchParams.set("query", query);
   url.searchParams.set("language", "en-US");
   url.searchParams.set("page", "1");
-  try {
-    const res = await fetch(url.toString(), { signal: AbortSignal.timeout(10_000) });
-    if (!res.ok) return null;
-    const data = await res.json() as { results?: TmdbResult[] };
-    return data.results?.[0] ?? null;
-  } catch {
-    return null;
-  }
+  if (year) url.searchParams.set(type === "tv" ? "first_air_date_year" : "year", String(year));
+  const res = await fetch(url.toString(), { signal: AbortSignal.timeout(10_000) });
+  if (!res.ok) throw new Error(`TMDB search failed (HTTP ${res.status}).`);
+  const data = await res.json() as { results?: TmdbResult[] };
+  return Array.isArray(data.results) ? data.results : [];
 }
 
 async function tmdbById(tmdbId: number, type: "movie" | "tv"): Promise<TmdbResult | null> {
-  if (!TMDB_KEY) return null;
+  if (!TMDB_KEY) throw new Error("TMDB_API_KEY is not configured.");
   const url = `${TMDB_BASE}/${type}/${tmdbId}?api_key=${TMDB_KEY}&language=en-US`;
-  try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
-    if (!res.ok) return null;
-    return await res.json() as TmdbResult;
-  } catch {
-    return null;
-  }
+  const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`TMDB lookup failed (HTTP ${res.status}).`);
+  return await res.json() as TmdbResult;
 }
 
 interface TmdbResult {
@@ -134,6 +127,7 @@ function extractSearchTitle(raw: string | undefined): string | null {
   if (generics.some((g) => lower.includes(g))) return null;
 
   let title = raw
+    .replace(/^@[\w]{3,}\s*[-–—:|]\s*/u, "")
     .replace(/\.(mkv|mp4|avi|mov|wmv|flv|webm|ts)$/i, "")  // remove extension
     .replace(/[\[\(]\d{4}[\]\)].*$/i, "")                   // strip year and everything after
     .replace(/\b(1080p|720p|480p|2160p|4k|hdr|bluray|webrip|web-dl|dvdrip|hdcam|hindi|english|dubbed|sub|season|complete|pack|s\d{1,2}e\d{1,2})\b.*/i, "")
@@ -149,6 +143,29 @@ function extractSearchTitle(raw: string | undefined): string | null {
   }
 
   return title.length >= 2 ? title : null;
+}
+
+async function findTmdbMatch(
+  query: string,
+  preferredType: "movie" | "tv",
+  year?: number,
+): Promise<{ hit: TmdbResult; type: "movie" | "tv" } | null> {
+  const types: Array<"movie" | "tv"> = preferredType === "tv" ? ["tv", "movie"] : ["movie", "tv"];
+  let best: { hit: TmdbResult; type: "movie" | "tv" } | null = null;
+  let bestScore = 0;
+
+  for (const type of types) {
+    const results = await tmdbSearch(query, type, year);
+    const hit = selectTmdbMatch(results, query, type, year);
+    if (hit) {
+      const score = scoreTmdbTitle(query, hit);
+      if (score > bestScore) {
+        best = { hit, type };
+        bestScore = score;
+      }
+    }
+  }
+  return best;
 }
 
 function extractYear(raw: string | undefined): number | undefined {
@@ -182,6 +199,10 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
   }
 
   const { url, tmdbId: hintTmdbId, mediaType, quality: hintQuality, language, force } = parsed.data;
+  if (!TMDB_KEY) {
+    res.status(503).json({ error: "TMDB_API_KEY is required to approve catalog entries." });
+    return;
+  }
 
   try {
     await assertPublicDestination(url);
@@ -221,98 +242,81 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
 
   // ── 2. Auto-detect TMDB ───────────────────────────────────────────────────
   let tmdb: TmdbResult | null = null;
+  let tmdbType: "movie" | "tv" = mediaType;
 
-  if (hintTmdbId) {
-    tmdb = await tmdbById(hintTmdbId, mediaType);
-  }
+  try {
+    if (hintTmdbId) {
+      tmdb = await tmdbById(hintTmdbId, mediaType);
+    }
 
-  if (!tmdb) {
-    // Try title from bypass result
-    const rawTitle = bypassResult.fileName ?? bypassResult.title;
-    const searchTitle = extractSearchTitle(rawTitle);
-
-    if (searchTitle) {
-      // Try the stated mediaType first, then the other
-      tmdb = await tmdbSearch(searchTitle, mediaType);
-      if (!tmdb && mediaType === "movie") {
-        tmdb = await tmdbSearch(searchTitle, "tv");
-      } else if (!tmdb && mediaType === "tv") {
-        tmdb = await tmdbSearch(searchTitle, "movie");
+    if (!tmdb) {
+      const rawTitle = bypassResult.fileName ?? bypassResult.title;
+      const searchTitle = extractSearchTitle(rawTitle);
+      if (searchTitle) {
+        const looksLikeSeries = /\b(?:s\d{1,2}|season\s*\d|e\d{1,2}|\d+x\d+)\b/i.test(rawTitle || "");
+        tmdbType = looksLikeSeries ? "tv" : mediaType;
+        const match = await findTmdbMatch(searchTitle, tmdbType, extractYear(rawTitle));
+        if (match) {
+          tmdb = match.hit;
+          tmdbType = match.type;
+        }
       }
     }
+  } catch (err) {
+    res.status(503).json({
+      error: `TMDB verification is unavailable: ${err instanceof Error ? err.message : String(err)}`,
+    });
+    return;
+  }
+
+  if (!tmdb?.id) {
+    res.status(422).json({
+      error: "No confident TMDB match was found; this link was not added to the catalog.",
+    });
+    return;
   }
 
   // ── 3. Build mediaItem fields ──────────────────────────────────────────────
-  const resolvedType: "movie" | "tv" =
-    tmdb && !tmdb.title && tmdb.name ? "tv" :
-    tmdb && tmdb.title ? "movie" :
-    mediaType;
+  const resolvedType = tmdbType;
 
   const title =
-    tmdb?.title ?? tmdb?.name ?? tmdb?.original_title ?? tmdb?.original_name ??
-    extractSearchTitle(bypassResult.fileName ?? bypassResult.title) ??
-    "Unknown Title";
+    tmdb.title ?? tmdb.name ?? tmdb.original_title ?? tmdb.original_name;
+  if (!title) {
+    res.status(422).json({
+      error: "TMDB returned a match without a usable title; this link was not added to the catalog.",
+    });
+    return;
+  }
 
-  const releaseYear = tmdb
-    ? Number((tmdb.release_date ?? tmdb.first_air_date ?? "").slice(0, 4)) || undefined
-    : extractYear(bypassResult.fileName ?? bypassResult.title);
+  const releaseYear =
+    Number((tmdb.release_date ?? tmdb.first_air_date ?? "").slice(0, 4)) ||
+    extractYear(bypassResult.fileName ?? bypassResult.title);
 
   const posterPath = tmdb?.poster_path ? `${TMDB_IMG}${tmdb.poster_path}` : null;
 
   // ── 4. Upsert mediaItem ───────────────────────────────────────────────────
-  let mediaItem;
-  if (tmdb?.id) {
-    mediaItem = await getMediaItemByTmdbId(tmdb.id, resolvedType);
-  }
-
+  let mediaItem = await getMediaItemByTmdbId(tmdb.id, resolvedType);
   if (!mediaItem) {
-    if (tmdb?.id) {
-      // Known TMDB title — safe to upsert on the unique (tmdbId, mediaType) index
-      try {
-        mediaItem = await upsertMediaItem({
-          tmdbId: tmdb.id,
-          mediaType: resolvedType,
-          title,
-          releaseYear,
-          posterPath,
-          metadata: {
-            overview: tmdb?.overview ?? "",
-            voteAverage: tmdb?.vote_average ?? null,
-            genreIds: tmdb?.genre_ids ?? [],
-            bypassService: bypassResult.service,
-            ingestedAt: new Date().toISOString(),
-          },
-        });
-      } catch (err) {
-        if (isDuplicateKeyError(err)) {
-          mediaItem = await getMediaItemByTmdbId(tmdb.id, resolvedType);
-        } else {
-          throw err;
-        }
-      }
-    } else {
-      // No TMDB match — query by title+type first, then insert fresh
-      // (never pass tmdbId: null to upsertMediaItem — hits the unique index)
-      const db = await getMongoDb();
-      const existing = await db.collection("mediaItems").findOne({
-        title: String(title),
+    try {
+      mediaItem = await upsertMediaItem({
+        tmdbId: tmdb.id,
         mediaType: resolvedType,
-        tmdbId: { $exists: false },
-      }) as Record<string, unknown> | null;
-      if (existing) {
-        mediaItem = { ...existing, id: String(existing._id), _id: undefined };
+        title,
+        releaseYear,
+        posterPath,
+        metadata: {
+          overview: tmdb.overview ?? "",
+          voteAverage: tmdb.vote_average ?? null,
+          genreIds: tmdb.genre_ids ?? [],
+          bypassService: bypassResult.service,
+          ingestedAt: new Date().toISOString(),
+        },
+      });
+    } catch (err) {
+      if (isDuplicateKeyError(err)) {
+        mediaItem = await getMediaItemByTmdbId(tmdb.id, resolvedType);
       } else {
-        mediaItem = await createMediaItem({
-          mediaType: resolvedType,
-          title,
-          releaseYear,
-          posterPath: posterPath ?? null,
-          metadata: {
-            overview: "",
-            bypassService: bypassResult.service,
-            ingestedAt: new Date().toISOString(),
-          },
-        });
+        throw err;
       }
     }
   }

@@ -20,6 +20,8 @@ The indexer automatically syncs only channels explicitly approved with `/addchan
 
 For approved channels, the indexer also extracts up to five external HTTP(S) links per post and sends them to `/api/bot/ingest`; successful bypass results are saved to the catalog. `BOT_INGEST_KEY` must be available to the API and indexer processes (the Render Blueprint generates it). Unsupported links are skipped. A temporary ingest/API failure leaves the channel checkpoint unchanged so links can be retried on the next sync.
 
+`TMDB_API_KEY` is required for catalog additions from channel media and links. The bot saves an item only when TMDB returns a confident title match (including a compatible release year when one is present); unverified titles are skipped. TMDB outages leave the channel checkpoint unchanged for retry.
+
 Channel records created by older versions of `/channels` are not automatically approved. Re-add each desired channel with `/addchannel` after deploying.
 
 The Render free web service can sleep when idle. Because all processes now share it, the bot and indexer also stop while it sleeps; use an always-on service for continuous polling.
