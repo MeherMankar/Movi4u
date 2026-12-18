@@ -52,6 +52,8 @@ export interface WatchDetailMeta {
 
 export interface SourceSummary {
   id: string;
+  provider?: string | null;
+  sourceType?: string | null;
   label?: string | null;
   quality?: string | null;
   resolution?: string | null;
@@ -119,6 +121,39 @@ function formatLanguageLabel(code: string): string {
   };
   const key = code.trim().toLowerCase();
   return map[key] || (key.length <= 3 ? code.toUpperCase() : code.trim());
+}
+
+function formatSourceSize(bytes: number | null | undefined): string | null {
+  if (!Number.isFinite(bytes) || !bytes || bytes < 0) return null;
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let value = bytes;
+  let unitIndex = 0;
+  while (value >= 1024 && unitIndex < units.length - 1) {
+    value /= 1024;
+    unitIndex += 1;
+  }
+  const digits = unitIndex === 0 || value >= 10 ? 0 : 1;
+  return `${value.toFixed(digits)} ${units[unitIndex]}`;
+}
+
+function sourceDescription(source: SourceSummary): string {
+  const label = source.label?.trim();
+  if (label) {
+    const humanized = label.replace(/[_-]+/g, " ").replace(/\s+/g, " ");
+    return humanized.charAt(0).toUpperCase() + humanized.slice(1);
+  }
+
+  const kind = (source.sourceType || source.provider || "").toLowerCase();
+  if (kind.includes("telegram")) return "Telegram";
+  if (kind.startsWith("direct")) return "Direct download";
+  if (kind.includes("cloud")) return "Cloud download";
+  return kind ? kind.replace(/[_-]+/g, " ") : "Available source";
+}
+
+function sourceOptionLabel(source: SourceSummary, index: number): string {
+  const quality = source.resolution || source.quality || "Quality unknown";
+  const size = formatSourceSize(source.fileSize) || "Size not reported";
+  return `Source ${index + 1} · ${sourceDescription(source)} · ${quality} · ${size}`;
 }
 
 export default function WatchDetailsSection({
@@ -256,25 +291,24 @@ export default function WatchDetailsSection({
                   if (source) onSelectSource(source);
                 }}
               >
-                {availableSources.map((source, index) => {
-                  const details = [
-                    source.quality,
-                    source.resolution,
-                    source.language,
-                    source.container,
-                    source.fileSize && source.fileSize > 0
-                      ? `${(source.fileSize / 1024 ** 3).toFixed(1)} GB`
-                      : null,
-                  ].filter(Boolean);
-                  const fallback = source.label || "Available source";
-                  return (
-                    <option key={source.id} value={source.id}>
-                      {`Source ${index + 1} · ${details.length ? details.join(" · ") : fallback}`}
-                    </option>
-                  );
-                })}
+                {availableSources.map((source, index) => (
+                  <option key={source.id} value={source.id}>
+                    {sourceOptionLabel(source, index)}
+                  </option>
+                ))}
               </select>
             </label>
+          ) : null}
+
+          {activeSource ? (
+            <div className="watch-source-facts" aria-live="polite">
+              <span><strong>Quality:</strong>{" "}{activeSource.resolution || activeSource.quality || "Unknown"}</span>
+              <span><strong>File size:</strong>{" "}{formatSourceSize(activeSource.fileSize) || "Not reported"}</span>
+              {activeSource.language ? (
+                <span><strong>Language:</strong>{" "}{formatLanguageLabel(activeSource.language)}</span>
+              ) : null}
+              <span><strong>Source:</strong>{" "}{sourceDescription(activeSource)}</span>
+            </div>
           ) : null}
 
           <div className="watch-cta-row">

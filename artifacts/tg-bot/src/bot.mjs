@@ -11,6 +11,7 @@ import { parsePrivateMessageLink, videoExtensionFor } from './importSupport.mjs'
 import { getTelegramChatId, parseChannelInput } from './channelInput.mjs';
 import { loadUserbotSession, persistUserbotSession } from './userbotSession.mjs';
 import { parseFileName } from './fileParser.mjs';
+import { parseReportedFileSize } from './sourceMetadata.mjs';
 import { findTmdbApproval } from './tmdbApproval.mjs';
 import { makeSignedCallback, parseSignedCallback, verifyCallbackPayload } from './callbackSecurity.mjs';
 import {
@@ -1643,17 +1644,22 @@ async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, 
       skipped.push({ url: link.url, reason: 'not HTTP(S)' }); continue;
     }
 
+    const qualityLabel = quality || link.quality || extractSaveQuality(link.name) ||
+      extractSaveQuality(bypass.fileName) || null;
+    const fileSize = parseReportedFileSize(link.size) ??
+      (bypass.links.length === 1 ? parseReportedFileSize(bypass.fileSize) : null);
     const existing = await findMediaSourceByReference('direct', link.url);
     if (existing) {
-      // Backfill originUrl on sources saved before this feature existed
-      if (!existing.originUrl && inputUrl) {
-        await updateMediaSource(String(existing.id), { originUrl: inputUrl });
-      }
+      const changes = {};
+      if (!existing.originUrl && inputUrl) changes.originUrl = inputUrl;
+      if (!existing.quality && qualityLabel) changes.quality = qualityLabel;
+      if ((!Number(existing.fileSize) || Number(existing.fileSize) <= 0) && fileSize) changes.fileSize = fileSize;
+      if (!existing.label && link.name) changes.label = link.name;
+      if (Object.keys(changes).length) await updateMediaSource(String(existing.id), changes);
       const streamUrl = await generateDirectStreamUrl(mediaId, String(existing.id));
       saved.push({ id: existing.id, url: link.url, streamUrl, duplicate: true }); continue;
     }
 
-    const qualityLabel = quality ?? link.quality ?? extractSaveQuality(link.name) ?? null;
     try {
       const source = await createMediaSource({
         mediaId,
@@ -1666,7 +1672,7 @@ async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, 
         language: language ?? null,
         container: null,
         mimeType: null,
-        fileSize: null,
+        fileSize,
         duration: null,
         isActive: true,
         isAvailable: true,

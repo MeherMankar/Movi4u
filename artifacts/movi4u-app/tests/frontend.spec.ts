@@ -352,7 +352,7 @@ test("source selector exposes multiple indexed quality variants", async ({ page 
     body: JSON.stringify({
       media: { id: "media-453395" },
       sources: [
-        { id: "source-1080", provider: "telegram", sourceType: "telegram", quality: "1080p", language: "Hindi", label: "Ramayan" },
+        { id: "source-1080", provider: "direct", sourceType: "direct_https", quality: "1080p", language: "Hindi", label: "cloud_download", fileSize: 1610612736 },
         { id: "source-720", provider: "telegram", sourceType: "telegram", quality: "720p", language: "English", label: "Ramayan" },
       ],
     }),
@@ -419,11 +419,19 @@ test("source selector exposes multiple indexed quality variants", async ({ page 
   const downloadSourceSelect = page.getByRole("combobox", { name: "Playback and download source" });
   await expect(downloadSourceSelect).toBeVisible();
   await expect(downloadSourceSelect.locator("option")).toHaveCount(2);
+  await expect(downloadSourceSelect.locator("option").nth(0)).toContainText("Cloud download");
+  await expect(downloadSourceSelect.locator("option").nth(0)).toContainText("1.5 GB");
+  await expect(downloadSourceSelect.locator("option").nth(1)).toContainText("Size not reported");
+  const sourceFacts = page.locator(".watch-source-facts");
+  await expect(sourceFacts).toContainText("Quality: 1080p");
+  await expect(sourceFacts).toContainText("File size: 1.5 GB");
   await expect(page.getByText("Hindi, English")).toBeVisible();
   await expect(page.getByRole("complementary", { name: "More like this" })).toBeVisible();
   await sourceSelect.selectOption("source-720");
   await expect(sourceSelect).toHaveValue("source-720");
   await expect(downloadSourceSelect).toHaveValue("source-720");
+  await expect(sourceFacts).toContainText("Quality: 720p");
+  await expect(sourceFacts).toContainText("File size: Not reported");
   await expect(page.getByRole("heading", { name: "Ramayan" })).toBeVisible();
   await expect(page.getByText("Ranbir Kapoor")).toBeVisible();
   const titleInfo = page.getByRole("region", { name: "Title information" });

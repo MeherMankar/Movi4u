@@ -23,6 +23,7 @@
 import { Router, type IRouter, type Request, type Response } from "express";
 import { z } from "zod";
 import { bypassUrl } from "../lib/bypassClient";
+import { parseReportedFileSize } from "../lib/sourceMetadata";
 import {
   upsertMediaItem,
   createMediaSource,
@@ -357,20 +358,30 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
       continue;
     }
 
+    const qualityLabel =
+      hintQuality ||
+      link.quality ||
+      extractQuality(link.name) ||
+      extractQuality(bypassResult.fileName) ||
+      null;
+    const fileSize =
+      parseReportedFileSize(link.size) ??
+      (bypassResult.links.length === 1 ? parseReportedFileSize(bypassResult.fileSize) : null);
+
     // Avoid duplicate sources
     const existing = await findMediaSourceByReference("direct", link.url);
     if (existing) {
-      // Backfill originUrl if it was saved before this feature existed
-      if (!existing.originUrl && url) {
-        await updateMediaSource(String(existing.id), { originUrl: url });
-      }
+      const changes: Record<string, unknown> = {};
+      if (!existing.originUrl && url) changes.originUrl = url;
+      if (!existing.quality && qualityLabel) changes.quality = qualityLabel;
+      if ((!Number(existing.fileSize) || Number(existing.fileSize) <= 0) && fileSize) changes.fileSize = fileSize;
+      if (!existing.label && link.name) changes.label = link.name;
+      if (Object.keys(changes).length) await updateMediaSource(String(existing.id), changes);
       const stream = await createSourceStreamUrl(String(existing.id)).catch(() => null);
       skippedSources.push({ url: link.url, reason: "already saved" });
       savedSources.push({ id: existing.id, url: link.url, ...stream, duplicate: true });
       continue;
     }
-
-    const qualityLabel = hintQuality ?? link.quality ?? extractQuality(link.name) ?? null;
 
     try {
       const source = await createMediaSource({
@@ -384,7 +395,7 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
         language: language ?? null,
         container: null,
         mimeType: null,
-        fileSize: null,
+        fileSize,
         duration: null,
         isActive: true,
         isAvailable: true,

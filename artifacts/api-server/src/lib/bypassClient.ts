@@ -85,7 +85,11 @@ function normaliseLinks(data: Record<string, unknown> | null | undefined, root: 
           return {
             url,
             name: typeof o.name === "string" ? o.name : typeof o.label === "string" ? o.label : undefined,
-            size: typeof o.size === "string" ? o.size : undefined,
+            size: typeof o.size === "string"
+              ? o.size
+              : typeof o.size === "number" && Number.isFinite(o.size)
+              ? String(o.size)
+              : undefined,
             quality: typeof o.quality === "string" ? o.quality : undefined,
           };
         }
@@ -146,7 +150,11 @@ export async function bypassUrl(url: string, opts: { force?: boolean } = {}): Pr
     service: typeof raw.service === "string" ? raw.service : "unknown",
     title: typeof raw.title === "string" ? raw.title : undefined,
     fileName,
-    fileSize: typeof data?.file_size === "string" ? data.file_size as string : undefined,
+    fileSize: typeof data?.file_size === "string"
+      ? data.file_size
+      : typeof data?.file_size === "number" && Number.isFinite(data.file_size)
+      ? String(data.file_size)
+      : undefined,
     links: normaliseLinks(data, raw),
     executionTime: typeof raw.execution_time === "string" ? raw.execution_time : "",
   };

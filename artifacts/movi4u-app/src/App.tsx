@@ -124,6 +124,8 @@ function videoProxyUrl(url: string) {
 
 interface RegisteredSourceOption {
   id: string;
+  provider?: string | null;
+  sourceType?: string | null;
   label?: string | null;
   quality?: string | null;
   resolution?: string | null;
