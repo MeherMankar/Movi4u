@@ -21,6 +21,9 @@ export function validateProductionConfig() {
   if (!["development", "staging", "production", "test"].includes(deploymentEnvironment)) {
     throw new Error("DEPLOYMENT_ENV must be development, staging, production, or test.");
   }
+  if (!process.env.PUBLIC_APP_URL && process.env.RENDER_EXTERNAL_URL) {
+    process.env.PUBLIC_APP_URL = process.env.RENDER_EXTERNAL_URL;
+  }
   if (!process.env.MONGO_URI) throw new Error("MONGO_URI is required.");
   if ((deploymentEnvironment === "staging" || deploymentEnvironment === "production") && !process.env.MONGO_DB_NAME) {
     throw new Error(`MONGO_DB_NAME is required for ${deploymentEnvironment}.`);

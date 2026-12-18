@@ -24,3 +24,24 @@ test("CORS origins are exact, valid, and support multiples", () => {
 test("development CORS behavior permits explicitly configured local origins", () => {
   assert.deepEqual(validateCorsOrigins("http://localhost:8080", "development"), ["http://localhost:8080"]);
 });
+
+test("production derives PUBLIC_APP_URL from Render external URL", () => {
+  const previous = { ...process.env };
+  process.env = {
+    ...previous,
+    NODE_ENV: "production",
+    DEPLOYMENT_ENV: "production",
+    RENDER_EXTERNAL_URL: "https://movi4u-test.onrender.com",
+    MONGO_URI: "mongodb://127.0.0.1/test",
+    MONGO_DB_NAME: "movi4u_test",
+    AUTH_SESSION_SECRET: "x".repeat(32),
+    MEDIA_STREAM_SECRET: "y".repeat(32),
+    AUTH_OWNER_EMAIL: "owner@example.com",
+    AUTH_OWNER_PASSWORD_HASH: "$2a$10$test",
+    PORT: "10000",
+  };
+  delete process.env.PUBLIC_APP_URL;
+  assert.doesNotThrow(() => validateProductionConfig());
+  assert.equal(process.env.PUBLIC_APP_URL, "https://movi4u-test.onrender.com");
+  process.env = previous;
+});
