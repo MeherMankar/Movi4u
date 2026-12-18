@@ -130,6 +130,7 @@ interface RegisteredSourceOption {
   language?: string | null;
   audioLanguages?: string[];
   container?: string | null;
+  fileSize?: number | null;
   format?: string | null;
 }
 
@@ -1489,6 +1490,7 @@ export default function App() {
             detail={detailMeta}
             activeSource={activeRegisteredSource}
             availableSources={registeredSources}
+            onSelectSource={selectRegisteredSource}
             directSrc={directSrc || undefined}
             onOpenEpisodes={isTV ? () => setShowEpisodePanel(true) : undefined}
             onSwitchPlayer={() => switchPlayer(currentSeason, currentEpisode)}

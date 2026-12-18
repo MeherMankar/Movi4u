@@ -380,15 +380,23 @@ test("source selector exposes multiple indexed quality variants", async ({ page 
   await expect(sourceSelect).toBeVisible();
   await expect(sourceSelect.locator("option")).toHaveCount(2);
   await expect(sourceSelect.locator("option")).toContainText(["1080p", "720p"]);
+  const downloadSourceSelect = page.getByRole("combobox", { name: "Playback and download source" });
+  await expect(downloadSourceSelect).toBeVisible();
+  await expect(downloadSourceSelect.locator("option")).toHaveCount(2);
   await expect(page.getByText("Hindi, English")).toBeVisible();
   await expect(page.getByRole("complementary", { name: "More like this" })).toBeVisible();
   await sourceSelect.selectOption("source-720");
   await expect(sourceSelect).toHaveValue("source-720");
+  await expect(downloadSourceSelect).toHaveValue("source-720");
   await expect(page.getByRole("heading", { name: "Ramayan" })).toBeVisible();
   await expect(page.getByText("Ranbir Kapoor")).toBeVisible();
   const titleInfo = page.getByRole("region", { name: "Title information" });
   await expect(titleInfo.getByText("Hindi", { exact: true })).toBeVisible();
   await expect(titleInfo.getByText("English", { exact: true })).toBeVisible();
+  await downloadSourceSelect.selectOption("source-1080");
+  await expect(sourceSelect).toHaveValue("source-1080");
+  await expect(titleInfo.getByRole("link", { name: "Download" }))
+    .toHaveAttribute("href", /source-1080/);
   const recommendation = page.getByRole("link", { name: /The Odyssey/ }).first();
   await expect(recommendation).toHaveAttribute("href", /type=movie.*id=999/);
 

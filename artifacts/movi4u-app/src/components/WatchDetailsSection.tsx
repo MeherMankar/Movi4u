@@ -58,6 +58,7 @@ export interface SourceSummary {
   language?: string | null;
   audioLanguages?: string[];
   container?: string | null;
+  fileSize?: number | null;
 }
 
 interface WatchDetailsSectionProps {
@@ -76,6 +77,7 @@ interface WatchDetailsSectionProps {
   detail: WatchDetailMeta | null;
   activeSource: SourceSummary | null;
   availableSources?: SourceSummary[];
+  onSelectSource?: (source: SourceSummary) => void;
   directSrc?: string;
   onOpenEpisodes?: () => void;
   onSwitchPlayer?: () => void;
@@ -135,6 +137,7 @@ export default function WatchDetailsSection({
   detail,
   activeSource,
   availableSources = [],
+  onSelectSource,
   directSrc,
   onOpenEpisodes,
   onSwitchPlayer,
@@ -241,6 +244,38 @@ export default function WatchDetailsSection({
               </span>
             ) : null}
           </div>
+
+          {availableSources.length > 1 && onSelectSource ? (
+            <label className="watch-source-picker">
+              <span>Playback and download source</span>
+              <select
+                aria-label="Playback and download source"
+                value={activeSource?.id || availableSources[0]?.id || ""}
+                onChange={(event) => {
+                  const source = availableSources.find((item) => item.id === event.target.value);
+                  if (source) onSelectSource(source);
+                }}
+              >
+                {availableSources.map((source, index) => {
+                  const details = [
+                    source.quality,
+                    source.resolution,
+                    source.language,
+                    source.container,
+                    source.fileSize && source.fileSize > 0
+                      ? `${(source.fileSize / 1024 ** 3).toFixed(1)} GB`
+                      : null,
+                  ].filter(Boolean);
+                  const fallback = source.label || "Available source";
+                  return (
+                    <option key={source.id} value={source.id}>
+                      {`Source ${index + 1} · ${details.length ? details.join(" · ") : fallback}`}
+                    </option>
+                  );
+                })}
+              </select>
+            </label>
+          ) : null}
 
           <div className="watch-cta-row">
             {trailerKey ? (
