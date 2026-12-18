@@ -16,6 +16,7 @@ import indexingRouter from "./indexing";
 import directStreamRouter from "./directStream";
 import botIngestRouter from "./botIngest";
 import indexedMediaRouter from "./indexedMedia";
+import subtitlesRouter from "./subtitles";
 import ownerDashboardRouter from "./ownerDashboard";
 
 const router: IRouter = Router();
@@ -37,6 +38,7 @@ router.use(sourcesRouter);
 router.use(telegramStreamRouter);
 router.use(botIngestRouter);
 router.use(indexedMediaRouter);
+router.use(subtitlesRouter);
 router.use(ownerDashboardRouter);
 
 export default router;

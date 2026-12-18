@@ -211,7 +211,7 @@ import { bypassUrl } from "../lib/bypassClient";
 
 router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: AuthenticatedRequest, res) => {
   const mediaId = typeof req.params.id === "string" ? req.params.id : "";
-  const sourceId = typeof req.body?.sourceId === "string" ? req.body.sourceId : "";
+  let sourceId = typeof req.body?.sourceId === "string" ? req.body.sourceId : "";
   if (!sourceId) {
     res.status(400).json({ error: "sourceId is required." });
     return;
@@ -221,13 +221,13 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
     res.status(404).json({ error: "Media item not found." });
     return;
   }
-  const source = await getMediaSourceById(sourceId);
+  let source = await getMediaSourceById(sourceId);
   if (!source || String(source.mediaId) !== mediaId) {
     res.status(404).json({ error: "Authorized source not found for this media item." });
     return;
   }
 
-  const provider = String(source.provider);
+  let provider = String(source.provider);
 
   let reference = String(source.sourceReference);
   const adapter = findSourceAdapter(provider, reference);
@@ -277,6 +277,41 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
       } catch (refreshErr) {
         console.warn(`[playback] auto-refresh failed for source ${sourceId}:`, (refreshErr as Error).message);
         // Fall through to return the original error
+      }
+    }
+
+    if (result.status !== "available") {
+      const candidates = (await getMediaSourcesByMediaId(mediaId))
+        .filter((candidate) =>
+          String(candidate.id) !== sourceId &&
+          candidate.isActive !== false &&
+          candidate.isAvailable !== false &&
+          (!candidate.expiresAt || new Date(String(candidate.expiresAt)).getTime() > Date.now()))
+        .sort((a, b) => String(a.quality || "").localeCompare(String(b.quality || "")))
+        .slice(0, 3);
+      for (const candidate of candidates) {
+        const candidateProvider = String(candidate.provider);
+        const candidateReference = String(candidate.sourceReference);
+        const candidateAdapter = findSourceAdapter(candidateProvider, candidateReference);
+        if (!candidateAdapter) continue;
+        try {
+          const candidateResolved = await candidateAdapter.resolve(candidateReference);
+          const candidateResult = await candidateAdapter.validate(candidateResolved);
+          if (candidateResult.status === "unauthorized") {
+            result = candidateResult;
+            break;
+          }
+          if (candidateResult.status === "available") {
+            source = candidate;
+            provider = candidateProvider;
+            reference = candidateReference;
+            sourceId = String(candidate.id);
+            result = candidateResult;
+            break;
+          }
+        } catch (error) {
+          logger.warn({ err: error instanceof Error ? error.message : String(error), sourceId: candidate.id }, "fallback source validation failed");
+        }
       }
     }
 

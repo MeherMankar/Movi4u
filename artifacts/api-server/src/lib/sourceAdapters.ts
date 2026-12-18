@@ -4,18 +4,50 @@ import { isIP } from "node:net";
 export type SourceStatus = "available" | "expired" | "unsupported" | "unavailable" | "unauthorized" | "invalid";
 export type PlaybackType = "direct" | "telegram" | "hls";
 
+export type SourceErrorCode =
+  | "SOURCE_NOT_FOUND"
+  | "SOURCE_UNAVAILABLE"
+  | "SOURCE_TIMEOUT"
+  | "SOURCE_UNAUTHORIZED"
+  | "INVALID_MEDIA"
+  | "UNSUPPORTED_FORMAT"
+  | "RANGE_NOT_SUPPORTED"
+  | "PROVIDER_ERROR"
+  | "NETWORK_ERROR"
+  | "STREAM_INTERRUPTED";
+
+export class SourceAdapterError extends Error {
+  constructor(public code: SourceErrorCode, message = code) {
+    super(message);
+    this.name = "SourceAdapterError";
+  }
+}
+
+export interface SourceCapabilities {
+  supportsRange: boolean;
+  supportsSeeking: boolean;
+  supportsHead: boolean;
+  supportsKnownContentLength: boolean;
+  supportsContentTypeDiscovery: boolean;
+  supportsCancellation: boolean;
+  supportsStreaming: boolean;
+  supportsSubtitles: boolean;
+}
+
 export interface ResolvedSource {
   provider: string;
   playbackType: PlaybackType;
   resolvedUrl?: string;
   mimeType?: string;
   supportsRange: boolean;
+  capabilities?: Partial<SourceCapabilities>;
   expiresAt?: string;
   metadata: Record<string, unknown>;
 }
 
 export interface MediaSourceAdapter {
   provider: string;
+  capabilities: SourceCapabilities;
   canResolve(reference: string): boolean;
   resolve(reference: string): Promise<ResolvedSource>;
   validate(source: ResolvedSource): Promise<{ status: SourceStatus; source: ResolvedSource }>;
@@ -77,6 +109,16 @@ export async function assertPublicDestination(rawUrl: string): Promise<URL> {
 
 export class DirectMediaAdapter implements MediaSourceAdapter {
   provider = "direct";
+  capabilities: SourceCapabilities = {
+    supportsRange: false,
+    supportsSeeking: false,
+    supportsHead: true,
+    supportsKnownContentLength: true,
+    supportsContentTypeDiscovery: true,
+    supportsCancellation: true,
+    supportsStreaming: true,
+    supportsSubtitles: false,
+  };
 
   canResolve(reference: string): boolean {
     try {
@@ -177,6 +219,16 @@ export class DirectMediaAdapter implements MediaSourceAdapter {
 
 export class TelegramMediaAdapter implements MediaSourceAdapter {
   provider = "telegram";
+  capabilities: SourceCapabilities = {
+    supportsRange: true,
+    supportsSeeking: true,
+    supportsHead: true,
+    supportsKnownContentLength: true,
+    supportsContentTypeDiscovery: true,
+    supportsCancellation: true,
+    supportsStreaming: true,
+    supportsSubtitles: false,
+  };
 
   canResolve(reference: string): boolean {
     return /^telegram:(?:channel|chat):-?\d+:\d+$/.test(reference);
