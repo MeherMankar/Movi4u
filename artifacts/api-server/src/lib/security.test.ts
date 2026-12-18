@@ -36,3 +36,13 @@ test("keeps valid ranges usable with playback authorization", () => {
   assert.deepEqual(parseByteRange("bytes=0-2047", 10000), { start: 0, end: 2047 });
   assert.equal(parseByteRange("bytes=10000-", 10000), null);
 });
+
+test("bypassed direct source uses opaque source ID in stream URL", () => {
+  process.env.MEDIA_STREAM_SECRET = "test-secret-long-enough-for-hmac-signing-123456";
+  const mediaId = "media-123";
+  const sourceId = "source-456";
+  const token = createPlaybackToken(mediaId, sourceId, "anonymous", 300);
+  const streamUrl = `/api/playback/${encodeURIComponent(mediaId)}/stream/${encodeURIComponent(sourceId)}?token=${encodeURIComponent(token)}`;
+  assert.doesNotMatch(streamUrl, /https?:\/\/|sourceReference|telegram:channel/);
+  assert.equal(verifyPlaybackToken(token, mediaId, sourceId)?.sourceId, sourceId);
+});

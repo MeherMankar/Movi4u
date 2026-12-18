@@ -70,6 +70,7 @@ const PLAYER_URL = process.env.PLAYER_URL ||
     return d ? `https://${d}/movi4u-app/` : '';
   })();
 const MINI_APP_BASE = PLAYER_URL;
+const API_BASE_URL = process.env.API_BASE_URL?.replace(/\/$/, '') || '';
 const USERBOT_API_ID = Number(process.env.TELEGRAM_API_ID);
 const USERBOT_API_HASH = process.env.TELEGRAM_API_HASH || '';
 const USERBOT_SESSION = process.env.TELEGRAM_USERBOT_SESSION || '';
@@ -1480,6 +1481,23 @@ async function tmdbSaveSearch(title, preferredType, year) {
   return null;
 }
 
+async function generateDirectStreamUrl(mediaId, sourceId) {
+  if (!API_BASE_URL) return null;
+  try {
+    const response = await fetch(`${API_BASE_URL}/media/${encodeURIComponent(mediaId)}/playback`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sourceId }),
+      signal: AbortSignal.timeout(30000),
+    });
+    if (!response.ok) return null;
+    const playback = await response.json();
+    return typeof playback.streamUrl === 'string' ? playback.streamUrl : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Save bypass results directly to MongoDB (same process as the API server).
  * Does NOT require API_BASE_URL — calls DB functions directly.
@@ -1599,7 +1617,8 @@ async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, 
       if (!existing.originUrl && inputUrl) {
         await updateMediaSource(String(existing.id), { originUrl: inputUrl });
       }
-      saved.push({ id: existing.id, url: link.url, duplicate: true }); continue;
+      const streamUrl = await generateDirectStreamUrl(mediaId, String(existing.id));
+      saved.push({ id: existing.id, url: link.url, streamUrl, duplicate: true }); continue;
     }
 
     const qualityLabel = quality ?? link.quality ?? extractSaveQuality(link.name) ?? null;
@@ -1627,7 +1646,10 @@ async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, 
         format: null,
         resolution: null,
       });
-      if (source) saved.push({ id: source.id, url: link.url, quality: qualityLabel, duplicate: false });
+      if (source) {
+        const streamUrl = await generateDirectStreamUrl(mediaId, String(source.id));
+        saved.push({ id: source.id, url: link.url, streamUrl, quality: qualityLabel, duplicate: false });
+      }
     } catch (err) {
       if (isDuplicateKeyError(err)) {
         const dup = await findMediaSourceByReference('direct', link.url);
@@ -1702,6 +1724,13 @@ bot.command('save', async (ctx) => {
     msg += `💾 <b>Saved:</b> ${savedCount} new source(s)`;
     if (dupCount) msg += ` · ${dupCount} already existed`;
     if (skippedCount) msg += ` · ${skippedCount} skipped`;
+    const streamLinks = sources.saved.filter((source) => source.streamUrl).slice(0, 5);
+    if (streamLinks.length) {
+      msg += `\n\n<b>Streaming links:</b>`;
+      streamLinks.forEach((source, index) => {
+        msg += `\n${index + 1}. ${h(source.quality || 'Available')} — <code>${h(source.streamUrl)}</code>`;
+      });
+    }
 
     const keyboard = [];
     if (media.tmdbId) {

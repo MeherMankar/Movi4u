@@ -34,6 +34,9 @@ import {
   isDuplicateKeyError,
 } from "@workspace/db/mongo";
 import { DirectMediaAdapter } from "../lib/sourceAdapters";
+import { createPlaybackToken } from "../lib/playbackToken";
+import { createPlaybackSession } from "@workspace/db/mongo";
+import { createHash } from "node:crypto";
 
 const router: IRouter = Router();
 
@@ -313,6 +316,23 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
   const mediaId = String(mediaItem.id);
   const adapter = new DirectMediaAdapter();
 
+  async function createSourceStreamUrl(sourceId: string) {
+    const ttlSeconds = Number(process.env.PLAYBACK_SESSION_TTL_SECONDS || 300);
+    const expiresAt = new Date(Date.now() + ttlSeconds * 1000);
+    const token = createPlaybackToken(mediaId, sourceId, "anonymous", ttlSeconds);
+    await createPlaybackSession({
+      tokenHash: createHash("sha256").update(token).digest("hex"),
+      userId: "anonymous",
+      mediaId,
+      sourceId,
+      expiresAt,
+    });
+    return {
+      playbackToken: token,
+      streamUrl: `/api/playback/${encodeURIComponent(mediaId)}/stream/${encodeURIComponent(sourceId)}?token=${encodeURIComponent(token)}`,
+    };
+  }
+
   // ── 5. Save each resolved link as a mediaSource ───────────────────────────
   const savedSources: Record<string, unknown>[] = [];
   const skippedSources: { url: string; reason: string }[] = [];
@@ -331,8 +351,9 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
       if (!existing.originUrl && url) {
         await updateMediaSource(String(existing.id), { originUrl: url });
       }
+      const stream = await createSourceStreamUrl(String(existing.id)).catch(() => null);
       skippedSources.push({ url: link.url, reason: "already saved" });
-      savedSources.push({ id: existing.id, url: link.url, duplicate: true });
+      savedSources.push({ id: existing.id, url: link.url, ...stream, duplicate: true });
       continue;
     }
 
@@ -362,7 +383,10 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
         format: null,
         resolution: null,
       });
-      if (source) savedSources.push({ id: source.id, url: link.url, quality: qualityLabel });
+      if (source) {
+        const stream = await createSourceStreamUrl(String(source.id)).catch(() => null);
+        savedSources.push({ id: source.id, url: link.url, quality: qualityLabel, ...stream });
+      }
     } catch (err) {
       skippedSources.push({ url: link.url, reason: err instanceof Error ? err.message : "db error" });
     }
