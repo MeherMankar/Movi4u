@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { extractVideoContainer, extractVideoQuality, parseReportedFileSize } from "./sourceMetadata";
+import {
+  extractVideoContainer,
+  extractVideoQuality,
+  isCamOrTheaterPrint,
+  parseReportedFileSize,
+} from "./sourceMetadata";
 
 test("parses reported byte and unit-based file sizes", () => {
   assert.equal(parseReportedFileSize("1610612736"), 1610612736);
@@ -20,4 +25,36 @@ test("ignores unavailable or unsafe file-size descriptions", () => {
   assert.equal(parseReportedFileSize("unknown"), null);
   assert.equal(parseReportedFileSize("Infinity GB"), null);
   assert.equal(parseReportedFileSize("999999999999999999 TB"), null);
+});
+
+test("detects common cam and theatrical-print release tags", () => {
+  for (const filename of [
+    "Movie.2026.CAMRip.mkv",
+    "Movie.2026.HD-CAM.1080p.mp4",
+    "Movie.2026.HDTS.x264.mkv",
+    "Movie.2026.HDTC.x264.mkv",
+    "Movie.2026.HQ-CAM.avi",
+    "Movie.2026.CAM-HQ.mkv",
+    "Movie.2026.TS.x264.mkv",
+    "Movie.2026.Telesync.avi",
+    "Movie.2026.TeleCine.mkv",
+    "Movie.2026.DVDScreener.mkv",
+    "Movie.2026.BDSCR.mkv",
+    "Movie.2026.WEB-SCR.mkv",
+    "Movie.2026.Workprint.mkv",
+    "Movie.2026.Pre-DVD.mkv",
+    "Movie.2026.DCP",
+    "Movie.2026.Theater.Print.mkv",
+    "Movie.2026.Theatrical.Release",
+    "Movie.2026.Cinema.Print.mkv",
+    "Movie.2026.Line.Audio.mkv",
+  ]) {
+    assert.equal(isCamOrTheaterPrint(filename), true, filename);
+  }
+});
+
+test("does not mistake ordinary titles or a transport-stream extension for release tags", () => {
+  assert.equal(isCamOrTheaterPrint("The.Cameraman.2026.1080p.WEB-DL.mkv"), false);
+  assert.equal(isCamOrTheaterPrint("Scream.2026.1080p.WEB-DL.ts"), false);
+  assert.equal(isCamOrTheaterPrint("Theatre.Kid.2026.720p.WEBRip.mkv"), false);
 });

@@ -13,6 +13,10 @@ const SIZE_UNITS = {
   tib: 1024 ** 4,
 };
 
+const CAM_OR_THEATER_PRINT_RE =
+  /\b(?:cam(?:[\s._-]*(?:rip|hq))?|hd[\s._-]*(?:cam(?:[\s._-]*rip)?|ts|tc)|hq[\s._-]*cam|telesync|telecine|tc|ts|(?:dvd|bd|blu[\s._-]*ray|web)[\s._-]*scr(?:eener)?|scr|screener|work[\s._-]*print|wp|pdvd|pre[\s._-]*dvd(?:[\s._-]*rip)?|pre[\s._-]*release[\s._-]*print|theat(?:er|re)[\s._-]*(?:print|rip|release|recording)|theatrical[\s._-]*(?:print|rip|release)|cinema[\s._-]*(?:print|rip|recording)|dcp|line[\s._-]*audio)\b/i;
+const VIDEO_FILE_EXTENSION_RE = /\.(?:mkv|mp4|avi|mov|wmv|flv|webm|ts)(?=$|[?#\s])/i;
+
 export function parseReportedFileSize(value) {
   if (!value) return null;
   const cleaned = String(value).trim().replace(/^[*_`]+|[*_`]+$/g, "");
@@ -20,6 +24,14 @@ export function parseReportedFileSize(value) {
   if (!match) return null;
   const bytes = Math.round(Number(match[1]) * SIZE_UNITS[(match[2] || "").toLowerCase()]);
   return Number.isSafeInteger(bytes) && bytes > 0 ? bytes : null;
+}
+
+export function isCamOrTheaterPrint(...values) {
+  const text = values
+    .filter((value) => typeof value === "string")
+    .map((value) => value.replace(VIDEO_FILE_EXTENSION_RE, " "))
+    .join(" ");
+  return CAM_OR_THEATER_PRINT_RE.test(text);
 }
 
 export function extractVideoQuality(...values) {

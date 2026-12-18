@@ -23,7 +23,12 @@
 import { Router, type IRouter, type Request, type Response } from "express";
 import { z } from "zod";
 import { bypassUrl } from "../lib/bypassClient";
-import { extractVideoContainer, extractVideoQuality, parseReportedFileSize } from "../lib/sourceMetadata";
+import {
+  extractVideoContainer,
+  extractVideoQuality,
+  isCamOrTheaterPrint,
+  parseReportedFileSize,
+} from "../lib/sourceMetadata";
 import {
   upsertMediaItem,
   createMediaSource,
@@ -232,6 +237,18 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
       error: "Bypass API returned no downloadable links for this URL.",
       service: bypassResult.service,
       title: bypassResult.title,
+    });
+    return;
+  }
+
+  const releaseMetadata = [
+    bypassResult.fileName,
+    bypassResult.title,
+    ...bypassResult.links.flatMap((link) => [link.fileName, link.name, link.quality]),
+  ];
+  if (isCamOrTheaterPrint(...releaseMetadata)) {
+    res.status(422).json({
+      error: "Cam and theatrical-print releases are not added to the catalog.",
     });
     return;
   }

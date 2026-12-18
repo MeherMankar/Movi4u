@@ -12,7 +12,12 @@ import { getTelegramChatId, parseChannelInput } from './channelInput.mjs';
 import { extractMessageUrls, ingestMessageLinks } from './channelLinks.mjs';
 import { loadUserbotSession, persistUserbotSession } from './userbotSession.mjs';
 import { parseFileName } from './fileParser.mjs';
-import { extractVideoContainer, extractVideoQuality, parseReportedFileSize } from './sourceMetadata.mjs';
+import {
+  extractVideoContainer,
+  extractVideoQuality,
+  isCamOrTheaterPrint,
+  parseReportedFileSize,
+} from './sourceMetadata.mjs';
 import { findTmdbApproval } from './tmdbApproval.mjs';
 import { makeSignedCallback, parseSignedCallback, verifyCallbackPayload } from './callbackSecurity.mjs';
 import {
@@ -781,6 +786,9 @@ async function importPrivateChannelVideo(link, titleOverride) {
   const parsedName = parseFileName(originalName, {
     channelNames: [channel.title, entity.title, entity.username],
   });
+  if (isCamOrTheaterPrint(originalName, message.message, titleOverride)) {
+    throw new Error('Cam and theatrical-print releases are not imported.');
+  }
   const defaultTitle = parsedName.title || path.parse(originalName).name.replace(/[._]+/g, ' ').trim() || 'Imported movie';
   const searchTitle = String(titleOverride || defaultTitle).trim().slice(0, 120);
   if (!searchTitle) throw new Error('Enter a title for this movie.');
@@ -1580,6 +1588,15 @@ async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, 
   }
   if (!bypass.links.length) {
     throw new Error(`Bypass returned no links for this URL (service: ${bypass.service}).`);
+  }
+
+  const releaseMetadata = [
+    bypass.fileName,
+    bypass.title,
+    ...bypass.links.flatMap((link) => [link.fileName, link.name, link.quality]),
+  ];
+  if (isCamOrTheaterPrint(...releaseMetadata)) {
+    throw new Error('Cam and theatrical-print releases are not added to the catalog.');
   }
 
   // ── 2. Auto-detect TMDB ───────────────────────────────────────────────────

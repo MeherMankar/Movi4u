@@ -7,6 +7,7 @@ import { videoExtensionFor } from "./importSupport.mjs";
 import { extractMessageUrls, ingestChannelLink } from "./channelLinks.mjs";
 import { parseFileName, semanticKey } from "./fileParser.mjs";
 import { findTmdbApproval, TmdbLookupError } from "./tmdbApproval.mjs";
+import { isCamOrTheaterPrint } from "./sourceMetadata.mjs";
 import { createAutoScanJob, getAutoScanCandidates } from "./indexingScheduler.mjs";
 import { loadUserbotSession } from "./userbotSession.mjs";
 import {
@@ -124,35 +125,43 @@ async function scanJob(job) {
       const messageId = Number(message.id);
       if (messageId > checkpoint) checkpoint = messageId;
 
-      for (const url of extractMessageUrls(message)) {
-        try {
-          const result = await ingestChannelLink(url, { apiBaseUrl, botIngestKey });
-          if (result.skipped) {
-            console.warn(`[indexer] skipped unapproved link in ${chatId}:${messageId}: ${result.reason}`);
-          } else {
-            discovered++;
-            console.log(
-              `[indexer] sent channel link from ${chatId}:${messageId} to bypass (${result.bypassService}; ${result.title})`,
+      const document = message?.media?.document;
+      const filenameAttribute = document?.attributes?.find(
+        (attribute) => attribute.className === "DocumentAttributeFilename",
+      );
+      const hasBlockedReleaseTag = isCamOrTheaterPrint(
+        message.message,
+        filenameAttribute?.fileName,
+      );
+      if (hasBlockedReleaseTag) {
+        console.log(`[indexer] skipped cam/theatrical-print release in ${chatId}:${messageId}`);
+      } else {
+        for (const url of extractMessageUrls(message)) {
+          try {
+            const result = await ingestChannelLink(url, { apiBaseUrl, botIngestKey });
+            if (result.skipped) {
+              console.warn(`[indexer] skipped unapproved link in ${chatId}:${messageId}: ${result.reason}`);
+            } else {
+              discovered++;
+              console.log(
+                `[indexer] sent channel link from ${chatId}:${messageId} to bypass (${result.bypassService}; ${result.title})`,
+              );
+            }
+          } catch (error) {
+            failed++;
+            retryableLinkFailures++;
+            console.error(
+              `[indexer] link ingest failed for ${chatId}:${messageId}: ${error?.message || "Unknown error"}`,
             );
           }
-        } catch (error) {
-          failed++;
-          retryableLinkFailures++;
-          console.error(
-            `[indexer] link ingest failed for ${chatId}:${messageId}: ${error?.message || "Unknown error"}`,
-          );
         }
       }
 
-      const document = message?.media?.document;
       const extension = videoExtensionFor(document);
-      if (!document || !extension) continue;
+      if (!document || !extension || hasBlockedReleaseTag) continue;
 
       try {
         if (await findByTelegramMessage(chatId, messageId)) duplicates++;
-        const filenameAttribute = document.attributes?.find(
-          (attribute) => attribute.className === "DocumentAttributeFilename",
-        );
         const videoAttribute = document.attributes?.find(
           (attribute) => attribute.className === "DocumentAttributeVideo",
         );

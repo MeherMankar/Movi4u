@@ -29,6 +29,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { createRateLimiter } from "../lib/rateLimit";
 import { z } from "zod";
 import { DirectMediaAdapter, TelegramMediaAdapter } from "../lib/sourceAdapters";
+import { isCamOrTheaterPrint } from "../lib/sourceMetadata";
 import { logger } from "../lib/logger";
 
 const router: IRouter = Router();
@@ -555,6 +556,10 @@ router.post("/media/:mediaId/sources", requireAuth, requireOwner, async (req: Au
     return;
   }
   const data = parsed.data;
+  if (isCamOrTheaterPrint(data.label, data.originalFilename, data.quality)) {
+    res.status(422).json({ error: "Cam and theatrical-print sources are not accepted." });
+    return;
+  }
   if (data.provider === "telegram") {
     if (!new TelegramMediaAdapter().canResolve(data.sourceReference)) {
       res.status(400).json({ error: "Invalid Telegram source reference." });
@@ -632,6 +637,22 @@ router.patch("/sources/:sourceId", requireAuth, requireOwner, async (req, res) =
   }).safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: "Invalid source update." });
+    return;
+  }
+  const existingSource = await getMediaSourceById(sourceId);
+  if (!existingSource) {
+    res.status(404).json({ error: "Source not found." });
+    return;
+  }
+  const releaseMetadata = [
+    parsed.data.label !== undefined ? parsed.data.label : existingSource.label,
+    parsed.data.originalFilename !== undefined
+      ? parsed.data.originalFilename
+      : existingSource.originalFilename,
+    parsed.data.quality !== undefined ? parsed.data.quality : existingSource.quality,
+  ];
+  if (isCamOrTheaterPrint(...releaseMetadata)) {
+    res.status(422).json({ error: "Cam and theatrical-print sources are not accepted." });
     return;
   }
   const changes: Record<string, unknown> = { ...parsed.data };
