@@ -126,6 +126,13 @@ function safeSource(source: Record<string, unknown>) {
       : typeof source.supportsStreaming === "boolean"
       ? source.supportsStreaming
       : null,
+    streamable: source.streamable === true
+      ? true
+      : source.streamable === false
+      ? false
+      : source.provider === "telegram"
+      ? false           // telegram has its own stream endpoint, not direct
+      : null,           // unknown — let the player try
     expiresAt: source.expiresAt ?? null,
   };
 }
@@ -143,12 +150,22 @@ router.get("/media/by-tmdb/:tmdbId/:mediaType", async (req, res) => {
     return;
   }
   const sources = await getMediaSourcesByMediaId(String(media.id));
+
+  function streamableScore(s: Record<string, unknown>): number {
+    if (s.streamable === true) return 2;
+    if (s.streamable === false) return 0;
+    if (s.supportsStreaming === true) return 2;
+    if (s.supportsStreaming === false) return 0;
+    return 1; // unknown — middle priority
+  }
+
   res.json({
     media: { id: media.id, tmdbId: media.tmdbId, mediaType: media.mediaType, title: media.title },
     sources: sources
       .filter((source) => source.isActive !== false)
       .filter((source) => source.isAvailable !== false)
       .filter((source) => !source.expiresAt || new Date(String(source.expiresAt)).getTime() > Date.now())
+      .sort((a, b) => streamableScore(b) - streamableScore(a))
       .map(safeSource),
   });
 });
@@ -394,8 +411,13 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
           candidate.isAvailable !== false &&
           candidate.supportsStreaming !== false &&
           (!candidate.expiresAt || new Date(String(candidate.expiresAt)).getTime() > Date.now()))
-        .sort((a, b) => String(a.quality || "").localeCompare(String(b.quality || "")))
-        .slice(0, 3);
+        .sort((a, b) => {
+          // Prefer streamable:true, then unknown (null/undefined), then streamable:false
+          const scoreA = a.streamable === true ? 2 : a.streamable === false ? 0 : 1;
+          const scoreB = b.streamable === true ? 2 : b.streamable === false ? 0 : 1;
+          return scoreB - scoreA;
+        })
+        .slice(0, 10);
       for (const candidate of candidates) {
         const candidateProvider = String(candidate.provider);
         const candidateReference = String(candidate.sourceReference);
