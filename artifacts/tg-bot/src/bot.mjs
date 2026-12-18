@@ -1640,93 +1640,79 @@ async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, 
   const skipped = [];
 
   /**
-   * Returns true if a URL can be streamed directly in a browser.
-   * Filters out hosting page URLs, auth-gated CDN links, and non-video links.
+   * Returns true if a URL can be streamed directly in a browser video player.
    */
-  function isBrowserPlayable(url) {
+  function isDirectlyStreamable(url) {
     let parsed;
     try { parsed = new URL(url); } catch { return false; }
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
     const host = parsed.hostname.toLowerCase();
-    // Google Drive signed CDN — requires auth headers the browser can't send
     if (host.includes('googleusercontent.com') || host === 'drive.google.com') return false;
-    // Telegram links — not video streams
     if (host === 't.me' || host === 'telegram.me' || host === 'telegram.dog') return false;
-    // gofile.io/d/ — page URL, not a direct video
     if (host.includes('gofile.io') && parsed.pathname.startsWith('/d/')) return false;
-    // pixeldrain page URLs (/u/) — need further bypass; CDN (/api/file/ or cdn.pixeldrain) are OK
     if (host.includes('pixeldrain') && parsed.pathname.startsWith('/u/')) return false;
     return true;
   }
 
   /**
-   * For links that need a second bypass step (pixeldrain pages, gofile pages etc.),
-   * call the bypass API again to get the real CDN URL.
-   * Returns the resolved CDN URL string, or null if bypass fails.
+   * Returns true if a URL is an indirect hosting page that may resolve to a direct CDN URL.
+   */
+  function needsDeepResolve(url) {
+    try {
+      const parsed = new URL(url);
+      const host = parsed.hostname.toLowerCase();
+      if (host.includes('pixeldrain') && parsed.pathname.startsWith('/u/')) return true;
+      if (host.includes('gofile.io') && parsed.pathname.startsWith('/d/')) return true;
+      if (host.includes('buzzheavier.com') || host.includes('vikingfile.com') || host.includes('nexdrive.fit')) return true;
+    } catch { /* ignore */ }
+    return false;
+  }
+
+  /**
+   * Second bypass pass to resolve an indirect page URL to a direct CDN URL.
+   * Returns the first browser-streamable link found, or null.
    */
   async function deepResolve(url) {
     try {
       const secondPass = await callBypassApi(url, false);
       if (!secondPass.success || !secondPass.links.length) return null;
-      const direct = secondPass.links.find(l => isBrowserPlayable(l.url));
+      const direct = secondPass.links.find(l => isDirectlyStreamable(l.url));
       return direct ? { ...direct, deepResolved: true } : null;
     } catch {
       return null;
     }
   }
 
-  /**
-   * Returns true if a URL should be further bypassed rather than saved directly.
-   */
-  function needsDeepResolve(url) {
-    try {
-      const parsed = new URL(url);
-      const host = parsed.hostname.toLowerCase();
-      // pixeldrain page URL
-      if (host.includes('pixeldrain') && parsed.pathname.startsWith('/u/')) return true;
-      // gofile page URL
-      if (host.includes('gofile.io') && parsed.pathname.startsWith('/d/')) return true;
-      // buzzheavier, vikingfile, nexdrive page URLs
-      if (host.includes('buzzheavier.com') || host.includes('vikingfile.com') || host.includes('nexdrive.fit')) return true;
-    } catch { /* ignore */ }
-    return false;
-  }
-
   for (const link of bypass.links) {
-    // Basic URL validation — must be http(s), no private IPs
+    // Basic URL validation — must be http(s)
     let parsed;
     try { parsed = new URL(link.url); } catch { skipped.push({ url: link.url, reason: 'invalid URL' }); continue; }
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
       skipped.push({ url: link.url, reason: 'not HTTP(S)' }); continue;
     }
 
-    // For indirect hoster pages (pixeldrain /u/, gofile /d/ etc.) — do a second bypass pass
-    let resolvedLink = link;
+    // For indirect hoster pages, attempt to also save a direct CDN source for streaming.
+    // We ALWAYS save the original link too (useful as a download link).
     if (needsDeepResolve(link.url)) {
       const deep = await deepResolve(link.url);
       if (deep) {
-        resolvedLink = { ...link, ...deep, url: deep.url };
-        try { parsed = new URL(resolvedLink.url); } catch { skipped.push({ url: link.url, reason: 'deep resolve gave invalid URL' }); continue; }
-      } else {
-        skipped.push({ url: link.url, reason: 'could not resolve indirect link' }); continue;
+        // Queue the resolved CDN URL as an additional link to save (for streaming)
+        bypass.links.push({ ...link, ...deep, url: deep.url, name: (link.name || '') + ' [stream]', _deepResolved: true });
       }
+      // Fall through — save the original page URL as well (for download)
     }
 
-    // Skip URLs that cannot be played directly in a browser
-    if (!isBrowserPlayable(resolvedLink.url)) {
-      skipped.push({ url: resolvedLink.url, reason: 'not browser-playable' }); continue;
-    }
-
-    const resolution = extractVideoQuality(resolvedLink.quality, resolvedLink.fileName, resolvedLink.name, bypass.fileName);
-    const qualityLabel = resolvedLink.quality || resolution || quality || null;
-    const fileSize = parseReportedFileSize(resolvedLink.size) ??
+    const streamable = isDirectlyStreamable(link.url);
+    const resolution = extractVideoQuality(link.quality, link.fileName, link.name, bypass.fileName);
+    const qualityLabel = link.quality || resolution || quality || null;
+    const fileSize = parseReportedFileSize(link.size) ??
       parseReportedFileSize(bypass.fileSize);
-    const originalFilename = resolvedLink.fileName ||
-      (resolvedLink.name && extractVideoContainer(resolvedLink.name) ? resolvedLink.name : undefined) ||
+    const originalFilename = link.fileName ||
+      (link.name && extractVideoContainer(link.name) ? link.name : undefined) ||
       (bypass.fileName && extractVideoContainer(bypass.fileName) ? bypass.fileName : undefined) ||
       null;
-    const container = extractVideoContainer(originalFilename, resolvedLink.name);
-    const existing = await findMediaSourceByReference('direct', resolvedLink.url);
+    const container = extractVideoContainer(originalFilename, link.name);
+    const existing = await findMediaSourceByReference('direct', link.url);
     if (existing) {
       const changes = {};
       if (!existing.originUrl && inputUrl) changes.originUrl = inputUrl;
@@ -1735,10 +1721,11 @@ async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, 
       if (fileSize && Number(existing.fileSize) !== fileSize) changes.fileSize = fileSize;
       if (container && existing.container !== container) changes.container = container;
       if (originalFilename && existing.originalFilename !== originalFilename) changes.originalFilename = originalFilename;
-      if (!existing.label && resolvedLink.name) changes.label = resolvedLink.name;
+      if (!existing.label && link.name) changes.label = link.name;
+      if (streamable !== undefined && existing.streamable !== streamable) changes.streamable = streamable;
       if (Object.keys(changes).length) await updateMediaSource(String(existing.id), changes);
       const streamUrl = await generateDirectStreamUrl(mediaId, String(existing.id));
-      saved.push({ id: existing.id, url: resolvedLink.url, streamUrl, quality: qualityLabel, resolution, container, originalFilename, fileSize, duplicate: true }); continue;
+      saved.push({ id: existing.id, url: link.url, streamUrl, quality: qualityLabel, resolution, container, originalFilename, fileSize, duplicate: true }); continue;
     }
 
     try {
@@ -1746,9 +1733,9 @@ async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, 
         mediaId,
         provider: 'direct',
         sourceType: parsed.protocol === 'https:' ? 'direct_https' : 'direct_http',
-        sourceReference: resolvedLink.url,
+        sourceReference: link.url,
         originUrl: inputUrl,                          // original bypass page URL for auto-refresh
-        label: resolvedLink.name ?? qualityLabel ?? null,
+        label: link.name ?? qualityLabel ?? null,
         quality: qualityLabel,
         resolution,
         language: language ?? null,
@@ -1761,6 +1748,7 @@ async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, 
         isAvailable: true,
         status: 'available',
         supportsRange: false,
+        streamable,                                   // false for download-only links like gofile pages
         expiresAt: null,
         audioLanguages: [],
         subtitleLanguages: [],
