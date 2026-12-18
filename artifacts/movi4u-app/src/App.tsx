@@ -837,6 +837,8 @@ function CinePlayer(props: PlayerProps) {
   const [playbackError, setPlaybackError] = useState(false);
   const [subtitleTracks, setSubtitleTracks] = useState<Array<{ id: string; language: string; label: string; default?: boolean }>>([]);
   const [selectedSubtitle, setSelectedSubtitle] = useState<string | "off">("off");
+  const [recommendations, setRecommendations] = useState<Array<{ id: number; title: string; posterPath: string | null; releaseYear?: number }>>([]);
+  const [searchQuery, setSearchQuery] = useState("");
 
   useEffect(() => {
     setSubtitleTracks([]);
@@ -854,6 +856,29 @@ function CinePlayer(props: PlayerProps) {
   }, [mediaId, playbackToken]);
 
   useEffect(() => { setPlaybackError(false); }, [hlsSrc, directSrc]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(`${API_BASE}/catalog?type=${isTV ? 'tv' : 'movie'}&category=popular&page=1`, {
+      signal: controller.signal,
+    })
+      .then((response) => response.ok ? response.json() : { results: [] })
+      .then((data) => {
+        const items = Array.isArray(data.results) ? data.results : [];
+        setRecommendations(items.slice(0, 8).map((item: Record<string, unknown>) => ({
+          id: Number(item.id),
+          title: String(item.title || item.name || 'Untitled'),
+          posterPath: typeof item.posterPath === 'string' ? item.posterPath : null,
+          releaseYear: typeof item.releaseDate === 'string' && item.releaseDate
+            ? Number(String(item.releaseDate).slice(0, 4)) || undefined
+            : typeof item.firstAirDate === 'string' && item.firstAirDate
+              ? Number(String(item.firstAirDate).slice(0, 4)) || undefined
+              : undefined,
+        })).filter((item: { id: number }) => Number.isSafeInteger(item.id)));
+      })
+      .catch(() => setRecommendations([]));
+    return () => controller.abort();
+  }, [isTV]);
 
   // Update the autoFullscreen ref on every render so the one-shot effect below
   // always reads the latest value without being a dependency.
@@ -994,6 +1019,29 @@ function CinePlayer(props: PlayerProps) {
       {fallbackNotice && (
         <div className="cine-fallback-notice" role="status">{fallbackNotice}</div>
       )}
+      {recommendations.length > 0 && (
+        <aside className="cine-recommendations" aria-label="More like this">
+          <div className="cine-recommendations-title">More like this</div>
+          <div className="cine-recommendations-list">
+            {recommendations.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className="cine-recommendation"
+                onClick={() => window.location.assign(`${import.meta.env.BASE_URL}${isTV ? 'tv' : 'movie'}/${item.id}`)}
+              >
+                <div className="cine-recommendation-poster">
+                  {item.posterPath ? <img src={posterUrl(item.posterPath, 'w185')} alt="" /> : <span />}
+                </div>
+                <div className="cine-recommendation-meta">
+                  <strong>{item.title}</strong>
+                  <span>{item.releaseYear ? `${item.releaseYear} · ` : ''}Video</span>
+                </div>
+              </button>
+            ))}
+          </div>
+        </aside>
+      )}
 
       {/* Video + Vidstack's DefaultVideoLayout (controls, center play, progress, settings) */}
       <MediaProvider />
@@ -1011,6 +1059,25 @@ function CinePlayer(props: PlayerProps) {
       {/* ── Top bar overlay ─────────────────────────────────────────── */}
       {/* Starts hidden; opacity/pointer-events synced to Vidstack controlsVisible */}
       <div ref={topBarRef} className="cine-top-bar" style={{ opacity: 0, pointerEvents: 'none', zIndex: 50 }}>
+        <button type="button" className="cine-brand" onClick={() => window.location.assign(import.meta.env.BASE_URL)} aria-label="Movi4u home">
+          <span className="cine-brand-mark" />
+          <span>Movi4u</span>
+        </button>
+        <form
+          className="cine-search"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const query = searchQuery.trim();
+            if (query) window.location.assign(`${import.meta.env.BASE_URL}?query=${encodeURIComponent(query)}`);
+          }}
+        >
+          <input
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+            placeholder="Title, year, IMDb, TMDB"
+            aria-label="Search movies"
+          />
+        </form>
         {poster && (
           <div className="cine-mini-poster">
             <img src={posterUrl(poster, 'w92')} alt="" />

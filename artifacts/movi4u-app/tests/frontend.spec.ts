@@ -339,6 +339,13 @@ test("source selector exposes multiple indexed quality variants", async ({ page 
     contentType: "application/json",
     body: JSON.stringify({ tracks: [] }),
   }));
+  await page.route("**/api/catalog?*", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ results: [
+      { id: 1, title: "The Odyssey", releaseDate: "2026-01-01", posterPath: null },
+      { id: 2, title: "Mortal Kombat II", releaseDate: "2025-01-01", posterPath: null },
+    ] }),
+  }));
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto("/?type=movie&id=453395&title=Ramayan");
   const sourceSelect = page.getByRole("combobox", { name: "Select video source" });
@@ -346,6 +353,7 @@ test("source selector exposes multiple indexed quality variants", async ({ page 
   await expect(sourceSelect.locator("option")).toHaveCount(2);
   await expect(sourceSelect.locator("option")).toContainText(["1080p", "720p"]);
   await expect(page.getByText("Languages: Hindi, English")).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "More like this" })).toBeVisible();
   await sourceSelect.selectOption("source-720");
   await expect(sourceSelect).toHaveValue("source-720");
 });
