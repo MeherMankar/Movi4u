@@ -416,9 +416,35 @@ test("source selector exposes multiple indexed quality variants", async ({ page 
   expect(playerLayout.width).toBeLessThan(playerLayout.viewportWidth);
   expect(Math.abs(playerLayout.width / playerLayout.height - 16 / 9)).toBeLessThan(0.03);
 
-  for (const viewport of [{ width: 768, height: 1024 }, { width: 375, height: 812 }]) {
+  for (const viewport of [
+    { width: 1912, height: 972 },
+    { width: 1536, height: 768 },
+    { width: 768, height: 1024 },
+    { width: 375, height: 812 },
+  ]) {
     await page.setViewportSize(viewport);
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-    expect(overflow, `Watch page should not overflow at ${viewport.width}px`).toBeLessThanOrEqual(1);
+    const layout = await page.evaluate(() => {
+      const primary = document.querySelector(".watch-primary")!.getBoundingClientRect();
+      const sidebar = document.querySelector(".watch-sidebar")!.getBoundingClientRect();
+      const details = document.querySelector(".watch-info-card")!.getBoundingClientRect();
+      return {
+        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        primaryRight: primary.right,
+        primaryBottom: primary.bottom,
+        sidebarLeft: sidebar.left,
+        sidebarTop: sidebar.top,
+        detailsRight: details.right,
+      };
+    });
+    expect(layout.overflow, `Watch page should not overflow at ${viewport.width}px`).toBeLessThanOrEqual(1);
+    if (viewport.width > 1000) {
+      expect(layout.primaryRight, `Columns should not overlap at ${viewport.width}px`)
+        .toBeLessThanOrEqual(layout.sidebarLeft + 1);
+      expect(layout.detailsRight, `Details should stay within the main column at ${viewport.width}px`)
+        .toBeLessThanOrEqual(layout.sidebarLeft + 1);
+    } else {
+      expect(layout.sidebarTop, `Sidebar should stack after the main column at ${viewport.width}px`)
+        .toBeGreaterThanOrEqual(layout.primaryBottom);
+    }
   }
 });
