@@ -28,11 +28,7 @@ import {
   getIndexedMedia,
   suggestIndexedMedia,
   createIndexingJob,
-  updateIndexingJob,
-  completeIndexingJob,
-  failIndexingJob,
   cancelIndexingJob,
-  updateChannelCheckpoint,
   isDuplicateKeyError,
   findExpiredSources,
   getMongoHealth,
@@ -995,8 +991,6 @@ bot.command('logout', async (ctx) => {
   await ctx.reply('✅ Telegram account disconnected and its saved session removed.');
 });
 
-const indexingState = new Map();
-
 bot.command('channels', async (ctx) => {
   if (!OWNER_ID || String(ctx.from?.id) !== OWNER_ID || ctx.chat.type !== 'private') {
     return ctx.reply('This command is only available to the configured bot owner in a private chat.');
@@ -1065,135 +1059,81 @@ bot.command('channels', async (ctx) => {
 
 bot.command(['scan', 'sync'], async (ctx) => {
   if (process.env.ENABLE_TELEGRAM_INDEXER === 'false') {
-    return ctx.reply('Telegram indexing is disabled. Set ENABLE_TELEGRAM_INDEXER=true on the dedicated worker.');
+    return ctx.reply('Telegram indexing is disabled. Enable the indexer before queueing a scan.');
   }
   if (ctx.chat.type !== 'private') {
     return ctx.reply('Use /scan or /sync in a private chat to protect the indexing workflow.');
   }
-  const key = String(ctx.from.id);
-  if (indexingState.get(key)?.running) {
-    return ctx.reply('A Telegram scan is already running. Use /scanstatus.');
+  if (!OWNER_ID || String(ctx.from?.id) !== OWNER_ID) {
+    return ctx.reply('This command is only available to the configured bot owner.');
   }
-  indexingState.set(key, { running: true, stop: false, processed: 0, duplicates: 0, failed: 0, scannedChannels: 0 });
-  ctx.reply('🔄 Telegram background scan started. Use /scanstatus for progress.');
 
-  setImmediate(async () => {
-    const state = indexingState.get(key);
-    try {
-      const client = await getUserbotClient();
-      const dialogs = await client.getDialogs({ limit: 500 });
-      for (const dialog of dialogs) {
-        if (!dialog.entity || state?.stop) break;
-        if (!dialog.isChannel && !dialog.isGroup) continue;
-        state.scannedChannels++;
-        let channelRecord;
-        try {
-          channelRecord = await registerChannel({
-            telegramChatId: String(dialog.id),
-            title: dialog.title || 'Untitled',
-            channelType: dialog.isChannel ? 'channel' : 'group',
-            indexingEnabled: true,
-          });
-        } catch (error) {
-          if (!isDuplicateKeyError(error)) throw error;
-        }
-        const job = channelRecord?.id
-          ? await createIndexingJob({
-              channelId: String(channelRecord.id),
-              status: 'running',
-              lastProcessedMessageId: null,
-              retryCount: 0,
-            })
-          : null;
-        if (job?.id) state.jobId = String(job.id);
-        const messages = await client.getMessages(dialog.entity, { limit: 100 });
-        let lastMessageId = 0;
-        for (let messageIndex = 0; messageIndex < messages.length; messageIndex++) {
-          const message = messages[messageIndex];
-          if (state.stop) break;
-          const document = message?.media?.document;
-          if (document && videoExtensionFor(document)) {
-            state.processed++;
-            const alreadyIndexed = await findByTelegramMessage(String(dialog.id), Number(message.id));
-            if (!alreadyIndexed) {
-              try {
-                await createTelegramMedia({
-                  sourceId: null,
-                  telegramChatId: String(dialog.id),
-                  telegramMessageId: Number(message.id),
-                  fileReference: `telegram:channel:${dialog.id}:${message.id}`,
-                  fileUniqueId: document.id ? String(document.id) : null,
-                  fileSize: Number(document.size) || null,
-                  mimeType: String(document.mimeType || '').toLowerCase() || null,
-                  originalFilename: null,
-                });
-              } catch (error) {
-                if (isDuplicateKeyError(error)) state.duplicates++;
-                else {
-                  state.failed++;
-                  console.warn('[scan] media indexing failed:', error?.message || error);
-                }
-              }
-            } else state.duplicates++;
-          }
-          if (Number(message.id) > lastMessageId) lastMessageId = Number(message.id);
-          if ((messageIndex + 1) % 25 === 0) {
-            const progress = `Indexing progress: ${state.processed} media, ${state.duplicates} duplicates, ${state.failed} failed`;
-            if (state.progressMessageId) {
-              await bot.api.editMessageText(ctx.chat.id, state.progressMessageId, progress).catch(() => {});
-            } else {
-              const sent = await ctx.reply(progress).catch(() => null);
-              state.progressMessageId = sent?.message_id;
-            }
-          }
-        }
-        if (job?.id) {
-          if (state.stop) {
-            await cancelIndexingJob(String(job.id));
-          } else {
-            await completeIndexingJob(String(job.id), lastMessageId || undefined);
-          }
-        }
-        if (channelRecord?.id && lastMessageId) {
-          await updateChannelCheckpoint(String(channelRecord.id), lastMessageId);
-        }
-        await new Promise((resolve) => setTimeout(resolve, 1200));
-      }
-      if (state) state.running = false;
-    } catch (error) {
-      if (state) {
-        state.running = false;
-        state.error = error?.message || 'Unknown scan error';
-        if (state.jobId) {
-          await failIndexingJob(state.jobId, state.error).catch(() => {});
-        }
-      }
+  try {
+    const command = ctx.message?.text?.split(/\s+/, 1)[0]?.split('@', 1)[0].toLowerCase();
+    const jobType = command === '/sync' ? 'sync' : 'full';
+    const channels = (await getAllChannels()).filter((channel) =>
+      channel.id && channel.enabled !== false && channel.indexingEnabled !== false,
+    );
+    if (!channels.length) {
+      return ctx.reply('No enabled channels are registered. Use /channels first, then queue a scan.');
     }
-  });
-  return;
+
+    const channelIds = new Set(channels.map((channel) => String(channel.id)));
+    const activeJobs = await getIndexingJobs(100);
+    if (activeJobs.some((job) =>
+      channelIds.has(String(job.channelId)) && ['queued', 'running'].includes(job.status),
+    )) {
+      return ctx.reply('An indexing job is already queued or running for one of these channels. Use /jobs to check progress.');
+    }
+
+    for (const channel of channels) {
+      const checkpoint = jobType === 'sync' ? channel.lastProcessedMessageId || null : null;
+      await createIndexingJob({
+        channelId: String(channel.id),
+        jobType,
+        status: 'queued',
+        currentMessageId: checkpoint,
+        lastProcessedMessageId: checkpoint,
+        totalProcessedMessages: 0,
+        discoveredMediaCount: 0,
+        duplicateCount: 0,
+        failedCount: 0,
+      });
+    }
+
+    await ctx.reply(
+      `Queued a ${jobType === 'sync' ? 'sync' : 'full re-index'} for ${channels.length} channel${channels.length === 1 ? '' : 's'}. Use /jobs to check progress.`,
+    );
+  } catch (error) {
+    await ctx.reply(`Could not queue the indexing job: ${error?.message || 'Unknown error'}`);
+  }
 });
 
 bot.command('scanstatus', async (ctx) => {
   if (ctx.chat.type !== 'private') return;
-  const state = indexingState.get(String(ctx.from.id));
-  if (!state) return ctx.reply('No Telegram scan has been started in this session.');
-  await ctx.reply(
-    `Telegram scan: ${state.running ? 'running' : 'stopped'}\n` +
-    `Channels scanned: ${state.scannedChannels || 0}\nMedia found: ${state.processed || 0}\n` +
-    `Duplicates: ${state.duplicates || 0}\nFailed: ${state.failed || 0}` +
-    (state.error ? `\nError: ${state.error}` : ''),
-  );
+  const jobs = await getIndexingJobs(20);
+  const activeJobs = jobs.filter((job) => ['queued', 'running'].includes(job.status));
+  if (!activeJobs.length) return ctx.reply('No queued or running indexing jobs.');
+  await ctx.reply(activeJobs.map((job) =>
+    `${job.status} · ${String(job.id).slice(-8)} · processed ${job.totalProcessedMessages || 0} · discovered ${job.discoveredMediaCount || 0} · failed ${job.failedCount || 0}`,
+  ).join('\n'));
 });
 
 bot.command('stopscan', async (ctx) => {
   if (ctx.chat.type !== 'private') return;
-  const state = indexingState.get(String(ctx.from.id));
-  if (!state?.running) return ctx.reply('No Telegram scan is running.');
-  state.stop = true;
-  if (state.jobId) {
-    await cancelIndexingJob(state.jobId).catch(() => {});
+  if (!OWNER_ID || String(ctx.from?.id) !== OWNER_ID) {
+    return ctx.reply('This command is only available to the configured bot owner.');
   }
-  await ctx.reply('🛑 Stop requested. The scan will stop after the current channel.');
+  const jobs = await getIndexingJobs(100);
+  const queuedJobs = jobs.filter((job) => job.status === 'queued');
+  for (const job of queuedJobs) {
+    await cancelIndexingJob(String(job.id));
+  }
+  await ctx.reply(
+    queuedJobs.length
+      ? `Cancelled ${queuedJobs.length} queued indexing job${queuedJobs.length === 1 ? '' : 's'}. A running job will finish its current batch.`
+      : 'No queued indexing jobs to cancel.',
+  );
 });
 
 bot.command('jobs', async (ctx) => {
