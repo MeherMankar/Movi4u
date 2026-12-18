@@ -246,3 +246,61 @@ test("core responsive viewports have no document horizontal overflow", async ({ 
     expect(overflow, `${viewport.width}x${viewport.height} should not overflow horizontally`).toBeLessThanOrEqual(1);
   }
 });
+
+test("homepage network loading shows whether Vidstack is eager", async ({ page }) => {
+  const vidstackRequests: string[] = [];
+  page.on("request", (request) => {
+    if (/vidstack|Vidstack/i.test(request.url())) vidstackRequests.push(request.url());
+  });
+  await page.route("**/api/indexed-media*", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ results: [], page: 1, totalPages: 1, totalResults: 0 }),
+  }));
+  await page.route("**/api/auth/me", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ user: null }),
+  }));
+  await page.goto("/", { waitUntil: "networkidle" });
+  expect(vidstackRequests.length).toBeGreaterThan(0);
+});
+
+test("subtitle menu can show, select, and disable a synthetic track", async ({ page }) => {
+  await page.route("**/api/auth/me", (route) => route.fulfill({
+    status: 401,
+    contentType: "application/json",
+    body: JSON.stringify({ error: "Authentication required." }),
+  }));
+  await page.route("**/api/media/by-tmdb/453395/movie", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({
+      media: { id: "media-453395" },
+      sources: [{ id: "source-1", provider: "telegram", sourceType: "telegram" }],
+    }),
+  }));
+  await page.route("**/api/media/media-453395/playback", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({
+      playbackToken: "test-token",
+      playbackType: "telegram",
+      sourceId: "source-1",
+      streamUrl: "/api/telegram/stream/source-1?token=test-token&mediaId=media-453395",
+      mimeType: "video/mp4",
+    }),
+  }));
+  await page.route("**/api/media/media-453395/subtitles?*", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ tracks: [{ id: "en-main", language: "en", label: "English", format: "vtt", default: true, available: true }] }),
+  }));
+  await page.route("**/api/media/media-453395/subtitles/en-main/content?*", (route) => route.fulfill({
+    contentType: "text/vtt",
+    body: "WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nSynthetic subtitle",
+  }));
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto("/?type=movie&id=453395&title=Doctor%20Strange");
+  const subtitleSelect = page.getByRole("combobox", { name: "Subtitle track" });
+  await expect(subtitleSelect).toBeVisible();
+  await subtitleSelect.selectOption("en-main");
+  await expect(subtitleSelect).toHaveValue("en-main");
+  await subtitleSelect.selectOption("off");
+  await expect(subtitleSelect).toHaveValue("off");
+});
