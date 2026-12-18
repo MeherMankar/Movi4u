@@ -41,3 +41,7 @@ test("validates role credentials", () => {
   assert.throws(() => resolveServiceRole({ MOVI4U_SERVICE_ROLE: "indexer", MONGO_URI: "mongo" }), /MTProto indexer credentials/);
   assert.throws(() => resolveServiceRole({ MOVI4U_SERVICE_ROLE: "api", MONGO_URI: "mongo" }), /PORT/);
 });
+
+test("Render web service can infer API role from external URL", () => {
+  assert.equal(resolveServiceRole(credentials({ RENDER_EXTERNAL_URL: "https://example.onrender.com" })), "api");
+});

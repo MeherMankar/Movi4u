@@ -72,6 +72,10 @@ export function resolveServiceRole(env = process.env) {
       return "indexer";
     }
   }
+  if (isSet(env.RENDER_EXTERNAL_URL)) {
+    validateRoleCredentials("api", env);
+    return "api";
+  }
   throw new Error("No service role configured. Set MOVI4U_SERVICE_ROLE or explicit legacy RUN_* variables.");
 }
 
