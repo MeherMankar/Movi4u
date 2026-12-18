@@ -1,5 +1,4 @@
 const URL_PATTERN = /\bhttps?:\/\/[^\s<>"']+/giu;
-const MAX_URLS_PER_MESSAGE = 5;
 const TELEGRAM_HOSTS = new Set(["t.me", "telegram.me", "telegram.dog"]);
 
 function trimUrlCandidate(value) {
@@ -36,7 +35,7 @@ function normalizePublicWebUrl(value) {
   }
 }
 
-export function extractMessageUrls(message, limit = MAX_URLS_PER_MESSAGE) {
+export function extractMessageUrls(message) {
   const text = String(message?.message ?? message?.text ?? "");
   const candidates = [];
 
@@ -67,7 +66,6 @@ export function extractMessageUrls(message, limit = MAX_URLS_PER_MESSAGE) {
     if (!url || seen.has(url)) continue;
     seen.add(url);
     urls.push(url);
-    if (urls.length >= limit) break;
   }
   return urls;
 }

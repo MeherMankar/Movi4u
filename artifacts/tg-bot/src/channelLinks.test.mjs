@@ -24,10 +24,42 @@ test("extracts hidden text-URL entity targets and excludes Telegram links", () =
   }), ["https://files.example/movie"]);
 });
 
-test("limits the number of URLs extracted from one message", () => {
-  assert.deepEqual(extractMessageUrls({
-    text: "https://one.example https://two.example https://three.example",
-  }, 2), ["https://one.example/", "https://two.example/"]);
+test("extracts every URL from a message without an artificial count limit", () => {
+  const urls = Array.from(
+    { length: 25 },
+    (_, index) => `https://host.example/file/${index + 1}`,
+  );
+  assert.deepEqual(extractMessageUrls({ text: urls.join("\n") }), urls);
+});
+
+test("extracts all mirror links from a multi-link post", () => {
+  const text = [
+    "[Ray Gunn (2026)](https://e15.extraflix.mobi/ray-gunn-2026/)",
+    "[DriveHub](https://new3.drivehub.dad/file/2514719)",
+    "[HubDrive](https://hubdrive.blog/file/2077529412)",
+    "[DriveHub](https://new3.drivehub.dad/file/6896572)",
+    "[HubDrive](https://hubdrive.blog/file/2205151092)",
+    "[DriveHub](https://new3.drivehub.dad/file/6069347)",
+    "[HubDrive](https://hubdrive.blog/file/2812422703)",
+    "[DriveHub](https://new3.drivehub.dad/file/1676925)",
+    "[HubDrive](https://hubdrive.blog/file/2398222611)",
+    "[DriveHub](https://new3.drivehub.dad/file/9671926)",
+    "[HubDrive](https://hubdrive.blog/file/5172979154)",
+  ].join("\n");
+
+  assert.deepEqual(extractMessageUrls({ text }), [
+    "https://e15.extraflix.mobi/ray-gunn-2026/",
+    "https://new3.drivehub.dad/file/2514719",
+    "https://hubdrive.blog/file/2077529412",
+    "https://new3.drivehub.dad/file/6896572",
+    "https://hubdrive.blog/file/2205151092",
+    "https://new3.drivehub.dad/file/6069347",
+    "https://hubdrive.blog/file/2812422703",
+    "https://new3.drivehub.dad/file/1676925",
+    "https://hubdrive.blog/file/2398222611",
+    "https://new3.drivehub.dad/file/9671926",
+    "https://hubdrive.blog/file/5172979154",
+  ]);
 });
 
 test("posts channel links to the authenticated API ingest endpoint", async () => {
