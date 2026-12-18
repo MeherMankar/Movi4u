@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { TelegramClient } from "telegram";
 import { StringSession } from "telegram/sessions/index.js";
 import { videoExtensionFor } from "./importSupport.mjs";
+import { extractMessageUrls, ingestChannelLink } from "./channelLinks.mjs";
 import { parseFileName, semanticKey } from "./fileParser.mjs";
 import { createAutoScanJob, getAutoScanCandidates } from "./indexingScheduler.mjs";
 import { loadUserbotSession } from "./userbotSession.mjs";
@@ -36,6 +37,11 @@ const apiHash = process.env.TELEGRAM_API_HASH || "";
 const configuredSession = process.env.TELEGRAM_USERBOT_SESSION || "";
 const pollInterval = Number(process.env.INDEXER_POLL_INTERVAL_MS || 5000);
 const autoScanIntervalMs = Number(process.env.INDEXER_AUTO_SCAN_INTERVAL_MS || 15 * 60 * 1000);
+const apiBaseUrl = (
+  process.env.API_BASE_URL ||
+  `http://127.0.0.1:${process.env.PORT || 8080}/api`
+).replace(/\/+$/, "");
+const botIngestKey = process.env.BOT_INGEST_KEY || "";
 const leaseTtlMs = Number(process.env.INDEXER_LEASE_TTL_MS || 60000);
 const heartbeatMs = Number(process.env.INDEXER_HEARTBEAT_INTERVAL_MS || 15000);
 const workerId = process.env.INDEXER_WORKER_ID || `indexer-${randomUUID()}`;
@@ -90,6 +96,7 @@ async function scanJob(job) {
   let discovered = 0;
   let duplicates = 0;
   let failed = 0;
+  let retryableLinkFailures = 0;
   const isSync = job.jobType === "sync";
   const limit = Math.max(1, Math.min(100, Number(process.env.INDEXER_BATCH_SIZE || 100)));
   const messages = await client.getMessages(entity, {
@@ -107,6 +114,26 @@ async function scanJob(job) {
       processed++;
       const messageId = Number(message.id);
       if (messageId > checkpoint) checkpoint = messageId;
+
+      for (const url of extractMessageUrls(message)) {
+        try {
+          const result = await ingestChannelLink(url, { apiBaseUrl, botIngestKey });
+          if (result.skipped) {
+            console.warn(`[indexer] skipped unsupported link in ${chatId}:${messageId}: ${result.reason}`);
+          } else {
+            discovered++;
+            console.log(
+              `[indexer] sent channel link from ${chatId}:${messageId} to bypass (${result.bypassService}; ${result.title})`,
+            );
+          }
+        } catch (error) {
+          failed++;
+          retryableLinkFailures++;
+          console.error(
+            `[indexer] link ingest failed for ${chatId}:${messageId}: ${error?.message || "Unknown error"}`,
+          );
+        }
+      }
 
       const document = message?.media?.document;
       const extension = videoExtensionFor(document);
@@ -223,6 +250,20 @@ async function scanJob(job) {
       activeJobLease = null;
       await setChannelIndexingStatus(String(channel.id), "stopped").catch(() => {});
       return;
+    }
+
+    if (retryableLinkFailures > 0) {
+      await updateIndexingProgress(String(job.id), leaseToken, {
+        currentMessageId: checkpoint,
+        lastProcessedMessageId: checkpoint,
+        totalProcessedMessages: processed,
+        discoveredMediaCount: discovered,
+        duplicateCount: duplicates,
+        failedCount: failed,
+      });
+      throw new Error(
+        `${retryableLinkFailures} channel link(s) could not be ingested; the channel checkpoint was not advanced.`,
+      );
     }
 
     await updateIndexingProgress(String(job.id), leaseToken, {

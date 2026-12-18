@@ -33,7 +33,7 @@ import {
   getMongoDb,
   isDuplicateKeyError,
 } from "@workspace/db/mongo";
-import { DirectMediaAdapter } from "../lib/sourceAdapters";
+import { assertPublicDestination, DirectMediaAdapter } from "../lib/sourceAdapters";
 import { createPlaybackToken } from "../lib/playbackToken";
 import { createPlaybackSession } from "@workspace/db/mongo";
 import { createHash } from "node:crypto";
@@ -182,6 +182,15 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
   }
 
   const { url, tmdbId: hintTmdbId, mediaType, quality: hintQuality, language, force } = parsed.data;
+
+  try {
+    await assertPublicDestination(url);
+  } catch (err) {
+    res.status(422).json({
+      error: err instanceof Error ? err.message : "URL is not a public HTTP(S) destination.",
+    });
+    return;
+  }
 
   // ── 1. Call bypass API ────────────────────────────────────────────────────
   let bypassResult;

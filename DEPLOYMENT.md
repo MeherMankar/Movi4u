@@ -18,6 +18,8 @@ Sign in to the user account through the bot's `/login` command; the indexer read
 
 The indexer automatically syncs only channels explicitly approved with `/addchannel` (or added by the owner through the API) every 15 minutes by default. In the bot's private chat, use `/addchannel`, then forward a post from the channel or send its `t.me` link, username, or numeric ID. `/channels` lists accessible chats without approving them; use `/removechannel` to remove one from the scan list. Set `INDEXER_AUTO_SCAN_INTERVAL_MS` to change the interval in milliseconds.
 
+For approved channels, the indexer also extracts up to five external HTTP(S) links per post and sends them to `/api/bot/ingest`; successful bypass results are saved to the catalog. `BOT_INGEST_KEY` must be available to the API and indexer processes (the Render Blueprint generates it). Unsupported links are skipped. A temporary ingest/API failure leaves the channel checkpoint unchanged so links can be retried on the next sync.
+
 Channel records created by older versions of `/channels` are not automatically approved. Re-add each desired channel with `/addchannel` after deploying.
 
 The Render free web service can sleep when idle. Because all processes now share it, the bot and indexer also stop while it sleeps; use an always-on service for continuous polling.

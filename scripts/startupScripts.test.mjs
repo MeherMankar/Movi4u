@@ -43,10 +43,10 @@ test("Render manifest runs the complete app in one web service", async () => {
   assert.match(render, /key: AUTH_SESSION_SECRET\s+generateValue: true/);
   assert.match(render, /key: MEDIA_STREAM_SECRET\s+generateValue: true/);
   assert.match(render, /key: CALLBACK_SIGNING_SECRET\s+generateValue: true/);
+  assert.match(render, /key: BOT_INGEST_KEY\s+generateValue: true/);
   assert.match(render, /key: TELEGRAM_BOT_TOKEN/);
   assert.match(render, /key: TELEGRAM_API_ID/);
   assert.match(render, /key: TELEGRAM_API_HASH/);
   assert.doesNotMatch(render, /key: TELEGRAM_USERBOT_SESSION/);
-  assert.doesNotMatch(render, /key: BOT_INGEST_KEY/);
   assert.doesNotMatch(render, /BYPASS_API_URL|BYPASS_TIMEOUT_MS|MOVI4U_SERVICE_ROLE/);
 });
