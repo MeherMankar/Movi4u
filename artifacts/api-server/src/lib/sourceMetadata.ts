@@ -14,7 +14,9 @@ const SIZE_UNITS: Record<string, number> = {
 };
 
 const CAM_OR_THEATER_PRINT_RE =
-  /\b(?:cam(?:[\s._-]*(?:rip|hq))?|hd[\s._-]*(?:cam(?:[\s._-]*rip)?|ts|tc)|hq[\s._-]*cam|telesync|telecine|tc|ts|(?:dvd|bd|blu[\s._-]*ray|web)[\s._-]*scr(?:eener)?|scr|screener|work[\s._-]*print|wp|pdvd|pre[\s._-]*dvd(?:[\s._-]*rip)?|pre[\s._-]*release[\s._-]*print|theat(?:er|re)[\s._-]*(?:print|rip|release|recording)|theatrical[\s._-]*(?:print|rip|release)|cinema[\s._-]*(?:print|rip|recording)|dcp|line[\s._-]*audio)\b/i;
+  /\b(?:cam[\s._-]*rip|hd[\s._-]*cam(?:[\s._-]*rip)?|hq[\s._-]*cam|hd[\s._-]*(?:ts|tc)|telesync|telecine|(?:dvd|bd|blu[\s._-]*ray|web)[\s._-]*scr(?:eener)?|screener|work[\s._-]*print|pdvd|pre[\s._-]*dvd(?:[\s._-]*rip)?|pre[\s._-]*release[\s._-]*print|theat(?:er|re)[\s._-]*(?:print|rip|release|recording)|theatrical[\s._-]*(?:print|rip|release)|cinema[\s._-]*(?:print|rip|recording)|dcp|line[\s._-]*audio)\b/i;
+const AMBIGUOUS_PRINT_TAG_RE =
+  /\b(?:cam|ts|tc|scr|wp)\b(?=[\s._-]*(?:2160p|1440p|1080p|720p|480p|360p|4k|hq|x265|x264|hevc|av1|h\.?265|h\.?264|mkv|mp4|avi|webm))|\b(?:19|20)\d{2}[\s._-]+\b(?:cam|ts|tc|scr|wp)\b|\bs\d{1,2}e\d{1,3}[\s._-]+\b(?:cam|ts|tc|scr|wp)\b/i;
 const VIDEO_FILE_EXTENSION_RE = /\.(?:mkv|mp4|avi|mov|wmv|flv|webm|ts)(?=$|[?#\s])/i;
 
 export function parseReportedFileSize(value: string | undefined): number | null {
@@ -31,7 +33,7 @@ export function isCamOrTheaterPrint(...values: unknown[]): boolean {
     .filter((value): value is string => typeof value === "string")
     .map((value) => value.replace(VIDEO_FILE_EXTENSION_RE, " "))
     .join(" ");
-  return CAM_OR_THEATER_PRINT_RE.test(text);
+  return CAM_OR_THEATER_PRINT_RE.test(text) || AMBIGUOUS_PRINT_TAG_RE.test(text);
 }
 
 export function extractVideoQuality(...values: Array<string | undefined>): string | null {

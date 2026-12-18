@@ -57,4 +57,12 @@ test("does not mistake ordinary titles or a transport-stream extension for relea
   assert.equal(isCamOrTheaterPrint("The.Cameraman.2026.1080p.WEB-DL.mkv"), false);
   assert.equal(isCamOrTheaterPrint("Scream.2026.1080p.WEB-DL.ts"), false);
   assert.equal(isCamOrTheaterPrint("Theatre.Kid.2026.720p.WEBRip.mkv"), false);
+  assert.equal(isCamOrTheaterPrint("The.TS.Project.2026.1080p.WEB-DL.mkv"), false);
+  assert.equal(isCamOrTheaterPrint("The.TC.Story.2026.1080p.BluRay.mkv"), false);
+  assert.equal(isCamOrTheaterPrint("Cam.2018.1080p.WEB-DL.mkv"), false);
+  assert.equal(isCamOrTheaterPrint("Movie.2026.1080p.WEB-DL.x265.mkv"), false);
+  assert.equal(isCamOrTheaterPrint("Show.S01E02.720p.WEBRip.x264.mkv"), false);
+  assert.equal(isCamOrTheaterPrint("Movie.2026.1080p.BluRay.x265.mkv"), false);
+  assert.equal(isCamOrTheaterPrint("Movie.2026.1080p.BRRip.x264.mkv"), false);
+  assert.equal(isCamOrTheaterPrint("Movie.2026.1080p.HDRip.x264.mkv"), false);
 });
