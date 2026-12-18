@@ -1714,10 +1714,11 @@ async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, 
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
       skipped.push({ url: link.url, reason: 'not HTTP(S)' }); continue;
     }
+    const existing = await findMediaSourceByReference('direct', link.url);
 
     // For indirect hoster pages, attempt to also save a direct CDN source for streaming.
     // We ALWAYS save the original link too (useful as a download link).
-    if (needsDeepResolve(link.url)) {
+    if (!existing && needsDeepResolve(link.url)) {
       const deep = await deepResolve(link.url);
       if (deep) {
         // Queue the resolved CDN URL as an additional link to save (for streaming)
@@ -1736,7 +1737,6 @@ async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, 
       (bypass.fileName && extractVideoContainer(bypass.fileName) ? bypass.fileName : undefined) ||
       null;
     const container = extractVideoContainer(originalFilename, link.name);
-    const existing = await findMediaSourceByReference('direct', link.url);
     if (existing) {
       const changes = {};
       if (!existing.originUrl && inputUrl) changes.originUrl = inputUrl;
@@ -1759,11 +1759,12 @@ async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, 
       resolution,
       language: language ?? null,
       fileSize,
+      container,
       originalFilename,
       isSeries: resolvedType === 'tv',
     });
     if (equivalent) {
-      skipped.push({ url: link.url, reason: 'same media, quality, and file size already indexed' });
+      skipped.push({ url: link.url, reason: 'matching media metadata already indexed' });
       const streamUrl = await generateDirectStreamUrl(mediaId, String(equivalent.id));
       saved.push({
         id: equivalent.id,

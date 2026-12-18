@@ -371,6 +371,7 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
       continue;
     }
 
+    const existing = await findMediaSourceByReference("direct", link.url);
     const resolution = extractVideoQuality(link.quality, link.fileName, link.name, bypassResult.fileName);
     const qualityLabel = link.quality || resolution || hintQuality || null;
     const fileSize =
@@ -404,7 +405,6 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
     }
 
     // Avoid duplicate sources
-    const existing = await findMediaSourceByReference("direct", link.url);
     if (existing) {
       const changes: Record<string, unknown> = {};
       if (!existing.originUrl && url) changes.originUrl = url;
@@ -442,11 +442,12 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
       resolution,
       language: language ?? null,
       fileSize,
+      container,
       originalFilename,
       isSeries: resolvedType === "tv",
     });
     if (equivalent) {
-      skippedSources.push({ url: link.url, reason: "same media, quality, and file size already indexed" });
+      skippedSources.push({ url: link.url, reason: "matching media metadata already indexed" });
       savedSources.push({
         id: equivalent.id,
         url: link.url,
