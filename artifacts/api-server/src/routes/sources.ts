@@ -146,25 +146,41 @@ router.get("/media/by-tmdb/:tmdbId/:mediaType", async (req, res) => {
   });
 });
 
+const playbackHistorySchema = z.object({
+  mediaId: z.string().trim().min(1).max(100),
+  episodeId: z.string().trim().max(100).optional(),
+  playbackPosition: z.number().finite().nonnegative().max(86400),
+  duration: z.number().finite().nonnegative().max(86400),
+  sourceId: z.string().trim().max(100).optional(),
+  completed: z.boolean().optional(),
+  seriesId: z.string().trim().max(100).optional(),
+  seasonNumber: z.number().int().min(0).max(1000).optional(),
+  episodeNumber: z.number().int().min(0).max(10000).optional(),
+});
+
 router.post("/playback/history", requireAuth, async (req: AuthenticatedRequest, res) => {
   const userId = String(req.authUser?.id || "");
-  const mediaId = typeof req.body?.mediaId === "string" ? req.body.mediaId : "";
-  if (!userId || !mediaId) {
-    res.status(400).json({ error: "userId and mediaId are required." });
+  const parsed = playbackHistorySchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid playback progress." });
+    return;
+  }
+  if (parsed.data.duration > 0 && parsed.data.playbackPosition > parsed.data.duration) {
+    res.status(400).json({ error: "Playback position exceeds duration." });
     return;
   }
   try {
     const record = await savePlaybackProgress({
       userId,
-      mediaId,
-      episodeId: typeof req.body?.episodeId === "string" ? req.body.episodeId : "",
-      playbackPosition: Number(req.body?.playbackPosition || 0),
-      duration: Number(req.body?.duration || 0),
-      sourceId: typeof req.body?.sourceId === "string" ? req.body.sourceId : undefined,
-      completed: req.body?.completed === true,
-      seriesId: typeof req.body?.seriesId === "string" ? req.body.seriesId : undefined,
-      seasonNumber: Number.isInteger(req.body?.seasonNumber) ? Number(req.body.seasonNumber) : undefined,
-      episodeNumber: Number.isInteger(req.body?.episodeNumber) ? Number(req.body.episodeNumber) : undefined,
+      mediaId: parsed.data.mediaId,
+      episodeId: parsed.data.episodeId || "",
+      playbackPosition: parsed.data.playbackPosition,
+      duration: parsed.data.duration,
+      sourceId: parsed.data.sourceId,
+      completed: parsed.data.completed === true,
+      seriesId: parsed.data.seriesId,
+      seasonNumber: parsed.data.seasonNumber,
+      episodeNumber: parsed.data.episodeNumber,
     });
     res.json(record);
   } catch (error) {

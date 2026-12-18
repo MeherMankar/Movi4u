@@ -78,4 +78,12 @@ for (const concurrency of [1, 5, 10]) {
   console.log(`concurrency=${concurrency}|statuses=${statuses.join(",")}|elapsed=${elapsed.toFixed(2)}ms|rss=${Math.round(process.memoryUsage().rss / 1024 / 1024)}MB`);
 }
 
+const controller = new AbortController();
+const cancelledStart = performance.now();
+const cancelled = await fetch(base, { headers: { Range: "bytes=0-" }, signal: controller.signal }).then((response) => {
+  controller.abort();
+  return "cancelled";
+}).catch(() => "cancelled");
+console.log(`client_disconnect|result=${cancelled}|elapsed=${(performance.now() - cancelledStart).toFixed(2)}ms`);
+
 await new Promise((resolve) => server.close(resolve));
