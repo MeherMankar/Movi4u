@@ -955,7 +955,7 @@ bot.command('help', async (ctx) => {
     `/sync — Queue new messages from approved channels\n` +
     `/scanstatus — Show scan progress\n` +
     `/stopscan — Cancel queued scans\n\n` +
-    `${OWNER_ID ? '/login [qr|sms] — Connect your Telegram account (owner only)\n/logout — Disconnect the userbot account\n/save &lt;url&gt; [movie|tv] [quality] [lang] — Bypass a link &amp; add it to the library\n/addmovie &lt;private post link&gt; | &lt;title&gt; — Add an authorized video reference\n/import &lt;private post link&gt; | &lt;title&gt; — Legacy import alias\n/channels — List accessible chats and approval status (owner)\n/addchannel — Start approval; then forward a post or send a channel link, username, or ID\n/removechannel -1001234567890 — Remove a channel from automatic scanning (owner)\n\n' : ''}` +
+    `${OWNER_ID ? '/account — Show the connected Telegram account (owner only)\n/login [qr|sms] — Connect your Telegram account (owner only)\n/logout — Disconnect the userbot account\n/save &lt;url&gt; [movie|tv] [quality] [lang] — Bypass a link &amp; add it to the library\n/addmovie &lt;private post link&gt; | &lt;title&gt; — Add an authorized video reference\n/import &lt;private post link&gt; | &lt;title&gt; — Legacy import alias\n/channels — List accessible chats and approval status (owner)\n/addchannel — Start approval; then forward a post or send a channel link, username, or ID\n/removechannel -1001234567890 — Remove a channel from automatic scanning (owner)\n\n' : ''}` +
     `${OWNER_ID ? '/removeunknown — Preview and confirm removal of catalog items without a valid TMDB ID (owner)\n\n' : ''}` +
     `<i>Public bot interaction is limited to website access and owner indexing workflows.</i>`,
     { parse_mode: 'HTML' }
@@ -990,6 +990,41 @@ bot.command('login', async (ctx) => {
       ? 'Sign-in stopped. Check the previous message, correct the issue, then try /login again.'
       : `Sign-in failed: ${error?.message || 'Unknown error'}`;
     await ctx.reply(`❌ ${message}`);
+  }
+});
+
+bot.command('account', async (ctx) => {
+  if (!OWNER_ID || String(ctx.from?.id) !== OWNER_ID || ctx.chat.type !== 'private') {
+    return ctx.reply('This command is only available to the configured bot owner in a private chat.');
+  }
+
+  try {
+    const savedSession = await loadUserbotSession(USERBOT_SESSION, USERBOT_SESSION_FILE);
+    if (!savedSession) {
+      return ctx.reply('No Telegram userbot account is connected. Use /login to connect one.');
+    }
+
+    const client = await getUserbotClient();
+    const account = await client.getMe();
+    const name = [account.firstName, account.lastName].filter(Boolean).join(' ') || 'Name unavailable';
+    const digits = String(account.phone || '').replace(/\D/g, '');
+    const phone = digits
+      ? `${String(account.phone).trim().startsWith('+') ? '+' : ''}${digits.length > 4 ? `${'*'.repeat(digits.length - 4)}${digits.slice(-4)}` : '*'.repeat(digits.length)}`
+      : 'Not provided by Telegram';
+    const username = account.username ? `@${account.username}` : 'No username';
+    const sessionSource = USERBOT_SESSION ? 'Environment configuration' : 'Saved by /login';
+
+    await ctx.reply(
+      `Connected Telegram userbot account\n` +
+      `Name: ${name}\nUsername: ${username}\nPhone: ${phone}\nTelegram ID: ${account.id}\n` +
+      `Session: ${sessionSource}\n\n` +
+      (USERBOT_SESSION
+        ? 'To disconnect this account, remove TELEGRAM_USERBOT_SESSION from the service environment and restart the service.'
+        : 'To disconnect it, use /logout. To connect a different account, use /logout and then /login. Only one userbot account can be connected at a time.'),
+    );
+  } catch (error) {
+    console.error('[userbot account]', error?.message || error);
+    await ctx.reply(`Could not check the connected Telegram account: ${error?.message || 'Unknown error'}`);
   }
 });
 

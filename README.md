@@ -137,7 +137,7 @@ Render supplies the service port and public URL and generates the signing secret
 
 ## Telegram login and private-channel imports
 
-Start a private chat with the bot and use `/login`; complete the Telegram OTP or 2FA prompts. The bot stores the authorized session for the indexer, which waits for login if no session exists yet. Use `/logout` before signing into a different account. On hosts with ephemeral storage, log in again after a restart unless persistent storage is configured.
+Start a private chat with the bot and use `/login`; complete the Telegram OTP or 2FA prompts. Use `/account` to see the connected Telegram account (phone is masked), `/logout` to disconnect it, and `/login` to connect another account. The bot supports one userbot account at a time. It stores the authorized session for the indexer, which waits for login if no session exists yet. On hosts with ephemeral storage, log in again after a restart unless persistent storage is configured.
 
 `/channels` only lists accessible chats; it does not approve or index them. Use `/addchannel`, then forward a post from the channel or send its `t.me` link, username, or numeric ID to approve it. The direct `/addchannel <id>` form also works. Use `/removechannel <id>` to stop indexing it. `/scan` queues a re-index for approved channels, while `/sync` queues new messages since their last checkpoint. The indexer catalogs Telegram video files and sends up to five external HTTP(S) links from each approved-channel post to the authenticated `/api/bot/ingest` endpoint, which calls the bypass API and saves successful results. A confident TMDB match is required before any bot ingestion creates catalog entries; unmatched titles are skipped. Telegram links, private destinations, and unsupported hosts are skipped, and unapproved channels are never scanned.
 
@@ -156,7 +156,8 @@ The indexer handles authorized private-channel content. Only import content you 
 | `/library` | Open the personal library |
 | `/web` | Open the web catalog |
 | `/import <link> \| <title>` | Import an authorized private-channel video |
-| `/login`, `/login qr`, `/login sms`, `/logout` | Sign in to or disconnect your Telegram account |
+| `/account` | Show the connected Telegram userbot account |
+| `/login`, `/login qr`, `/login sms`, `/logout` | Sign in to, switch, or disconnect your Telegram account |
 | `/removeunknown` | Preview catalog items without a valid TMDB ID; confirm with `/removeunknown confirm` to permanently remove a batch and its linked sources |
 
 ## MongoDB
