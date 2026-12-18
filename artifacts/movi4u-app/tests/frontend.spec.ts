@@ -62,6 +62,42 @@ test("catalog and movie detail route render with mocked API", async ({ page }) =
   await expect(page.getByRole("button", { name: "No authorized source" })).toBeDisabled();
 });
 
+test("catalog filters apply quality, language and year to indexed media search", async ({ page }) => {
+  const requests: string[] = [];
+  await page.route("**/api/indexed-media*", async (route) => {
+    requests.push(route.request().url());
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({ results: [], page: 1, totalPages: 1, totalResults: 0 }),
+    });
+  });
+  await page.route("**/api/auth/me", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ user: null }),
+  }));
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto("/");
+
+  await page.getByLabel("Quality").selectOption("1080p");
+  await page.getByLabel("Language").fill("HINDI");
+  await page.getByLabel("Year").fill("2026");
+  await page.getByRole("button", { name: "Apply filters" }).click();
+  await expect.poll(() => requests.some((request) => {
+    const params = new URL(request).searchParams;
+    return params.get("quality") === "1080p" &&
+      params.get("language") === "hindi" &&
+      params.get("year") === "2026";
+  })).toBe(true);
+
+  const requestCountBeforeClear = requests.length;
+  await page.locator(".m4u-catalog-filters").getByRole("button", { name: "Clear filters" }).click();
+  await expect.poll(() => requests.length).toBeGreaterThan(requestCountBeforeClear);
+  const clearedParams = new URL(requests.at(-1)!).searchParams;
+  expect(clearedParams.has("quality")).toBe(false);
+  expect(clearedParams.has("language")).toBe(false);
+  expect(clearedParams.has("year")).toBe(false);
+});
+
 test("tv detail and season episodes render cleanly", async ({ page }) => {
   await page.route("**/api/auth/me", (route) => route.fulfill({
     contentType: "application/json",

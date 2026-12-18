@@ -896,7 +896,8 @@ button {
 
 .m4u-btn-primary.is-compact,
 .m4u-btn-secondary.is-compact,
-.m4u-btn-danger.is-compact {
+.m4u-btn-danger.is-compact,
+.m4u-btn-ghost.is-compact {
   min-height: 36px;
   padding: 0 14px;
   font-size: 12px;
@@ -977,6 +978,50 @@ button {
   justify-content: space-between;
   gap: 12px;
   padding-bottom: 20px;
+}
+
+.m4u-catalog-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+  margin: -4px 0 24px;
+  padding: 16px;
+  border: 1px solid var(--catalog-line);
+  border-radius: 12px;
+  background: var(--catalog-surface);
+}
+
+.m4u-catalog-filters label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 132px;
+  color: var(--catalog-muted);
+  font-size: 12px;
+}
+
+.m4u-catalog-filters select,
+.m4u-catalog-filters input {
+  min-height: 38px;
+  padding: 0 10px;
+  border: 1px solid var(--catalog-line-hover);
+  border-radius: 8px;
+  background: var(--catalog-raised);
+  color: var(--catalog-ink);
+  font: inherit;
+}
+
+.m4u-catalog-filters select:focus-visible,
+.m4u-catalog-filters input:focus-visible {
+  outline: 2px solid var(--mov-accent);
+  outline-offset: 2px;
+}
+
+.m4u-filter-error {
+  flex-basis: 100%;
+  color: var(--mov-accent-ink);
+  font-size: 12px;
 }
 
 .m4u-pill-tabs {

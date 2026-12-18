@@ -23,6 +23,14 @@ interface IndexedResponse {
   totalResults: number;
 }
 
+interface CatalogFilters {
+  quality: string;
+  language: string;
+  year: string;
+}
+
+const EMPTY_CATALOG_FILTERS: CatalogFilters = { quality: "", language: "", year: "" };
+
 function playerUrl(item: IndexedMedia) {
   const params = new URLSearchParams({
     type: item.mediaType,
@@ -188,6 +196,9 @@ function CatalogCard({ item }: { item: IndexedMedia }) {
 export default function DiscoverHome() {
   const initialQuery = new URLSearchParams(window.location.search).get("query") || "";
   const [type, setType] = useState<CatalogType>("");
+  const [draftFilters, setDraftFilters] = useState<CatalogFilters>(EMPTY_CATALOG_FILTERS);
+  const [filters, setFilters] = useState<CatalogFilters>(EMPTY_CATALOG_FILTERS);
+  const [filterError, setFilterError] = useState("");
   const [term, setTerm] = useState(initialQuery);
   const [query, setQuery] = useState(initialQuery);
   const [page, setPage] = useState(1);
@@ -203,6 +214,9 @@ export default function DiscoverHome() {
       const params = new URLSearchParams({ page: String(page) });
       if (type) params.set("type", type);
       if (query) params.set("query", query);
+      if (filters.quality) params.set("quality", filters.quality);
+      if (filters.language) params.set("language", filters.language);
+      if (filters.year) params.set("year", filters.year);
       try {
         const response = await fetch(`/api/indexed-media?${params.toString()}`, {
           signal: controller.signal,
@@ -220,7 +234,7 @@ export default function DiscoverHome() {
     }
     void loadCatalog();
     return () => controller.abort();
-  }, [type, query, page]);
+  }, [type, query, page, filters]);
 
   function submitSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -234,8 +248,33 @@ export default function DiscoverHome() {
     setPage(1);
   }
 
+  function applyFilters(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const year = draftFilters.year.trim();
+    if (year && !/^\d{4}$/.test(year)) {
+      setFilterError("Enter a four-digit year.");
+      return;
+    }
+    setFilterError("");
+    setFilters({
+      quality: draftFilters.quality,
+      language: draftFilters.language.trim().toLowerCase(),
+      year,
+    });
+    setPage(1);
+  }
+
+  function clearFilters() {
+    setDraftFilters(EMPTY_CATALOG_FILTERS);
+    setFilters(EMPTY_CATALOG_FILTERS);
+    setFilterError("");
+    setPage(1);
+  }
+
+  const hasActiveFilters = Object.values(filters).some(Boolean);
+  const hasDraftFilters = Object.values(draftFilters).some(Boolean);
   const featuredItem =
-    !loading && !error && !query && page === 1 && catalog && catalog.results.length > 0
+    !loading && !error && !query && !hasActiveFilters && page === 1 && catalog && catalog.results.length > 0
       ? catalog.results[0]
       : null;
 
@@ -308,6 +347,56 @@ export default function DiscoverHome() {
           </div>
         </section>
 
+        <form className="m4u-catalog-filters" aria-label="Additional catalog filters" onSubmit={applyFilters}>
+          <label>
+            <span>Quality</span>
+            <select
+              aria-label="Quality"
+              value={draftFilters.quality}
+              onChange={(event) => setDraftFilters((current) => ({ ...current, quality: event.target.value }))}
+            >
+              <option value="">Any quality</option>
+              <option value="2160p">2160p / 4K</option>
+              <option value="1080p">1080p</option>
+              <option value="720p">720p</option>
+              <option value="480p">480p</option>
+              <option value="360p">360p</option>
+              <option value="unknown">Unknown quality</option>
+            </select>
+          </label>
+          <label>
+            <span>Language</span>
+            <input
+              aria-label="Language"
+              type="text"
+              maxLength={32}
+              placeholder="e.g. hindi"
+              value={draftFilters.language}
+              onChange={(event) => setDraftFilters((current) => ({ ...current, language: event.target.value }))}
+            />
+          </label>
+          <label>
+            <span>Year</span>
+            <input
+              aria-label="Year"
+              type="number"
+              min={1880}
+              max={new Date().getFullYear() + 5}
+              step={1}
+              placeholder="e.g. 2026"
+              value={draftFilters.year}
+              onChange={(event) => setDraftFilters((current) => ({ ...current, year: event.target.value }))}
+            />
+          </label>
+          <button type="submit" className="m4u-btn-secondary is-compact">Apply filters</button>
+          {(hasDraftFilters || hasActiveFilters) && (
+            <button type="button" className="m4u-btn-ghost is-compact" onClick={clearFilters}>
+              Clear filters
+            </button>
+          )}
+          {filterError && <span className="m4u-filter-error" role="alert">{filterError}</span>}
+        </form>
+
         {error && (
           <div className="m4u-status-card is-error" role="alert">
             <strong>Indexed catalog unavailable</strong>
@@ -329,15 +418,27 @@ export default function DiscoverHome() {
 
         {!loading && !error && catalog?.totalResults === 0 && (
           <div className="m4u-status-card">
-            <strong>{query ? `No results for "${query}"` : "Nothing available yet"}</strong>
+            <strong>
+              {query
+                ? `No results for "${query}"`
+                : hasActiveFilters
+                ? "No titles match these filters"
+                : "Nothing available yet"}
+            </strong>
             <p>
               {query
                 ? "Try clearing your search or switching between Movies and Series."
+                : hasActiveFilters
+                ? "Try changing or clearing the selected filters."
                 : "Check back soon as new titles are indexed into Movi4u."}
             </p>
-            {query ? (
-              <button type="button" className="m4u-btn-secondary" onClick={clearSearch}>
-                Reset search
+            {query || hasActiveFilters ? (
+              <button
+                type="button"
+                className="m4u-btn-secondary"
+                onClick={query ? clearSearch : clearFilters}
+              >
+                {query ? "Reset search" : "Clear filters"}
               </button>
             ) : null}
           </div>
@@ -349,6 +450,8 @@ export default function DiscoverHome() {
               <h2>
                 {query
                   ? `Results for "${query}"`
+                  : hasActiveFilters
+                  ? "Filtered titles"
                   : type === "movie"
                   ? "Movies"
                   : type === "tv"

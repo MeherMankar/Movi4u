@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { logger } from "../lib/logger";
-import { upsertMediaItem, getIndexedMedia } from "@workspace/db/mongo";
+import { upsertMediaItem } from "@workspace/db/mongo";
 
 const router = Router();
 const TMDB_BASE = "https://api.themoviedb.org/3";
@@ -54,26 +54,6 @@ async function fetchTmdb<T>(path: string, params: URLSearchParams, apiKey: strin
   if (!response.ok) throw new Error(`TMDB returned ${response.status}`);
   return response.json() as Promise<T>;
 }
-
-router.get("/indexed-media", async (req, res) => {
-  const type = typeof req.query.type === "string" ? req.query.type : "";
-  const query = typeof req.query.query === "string" ? req.query.query : "";
-  const page = typeof req.query.page === "string" ? Number(req.query.page) : 1;
-  if (type && type !== "movie" && type !== "tv") {
-    res.status(400).json({ error: "Invalid media type." });
-    return;
-  }
-  if (!Number.isSafeInteger(page) || page < 1) {
-    res.status(400).json({ error: "Invalid page." });
-    return;
-  }
-  try {
-    res.json(await getIndexedMedia({ type, query, page, limit: 20 }));
-  } catch (error) {
-    logger.warn({ err: error instanceof Error ? error.message : String(error) }, "indexed media query failed");
-    res.status(502).json({ error: "Indexed media is unavailable." });
-  }
-});
 
 router.get("/catalog", async (req, res) => {
   const typeValue = req.query.type === undefined ? "movie" : req.query.type;
