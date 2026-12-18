@@ -1,6 +1,6 @@
 # Movi4u
 
-Movi4u is a pnpm monorepo for discovering movies and series, watching selected content in a Telegram Mini App, and using a Telegram bot. It includes a React/Vite web app, an Express API, and a grammY Telegram bot.
+Movi4u is a pnpm monorepo for discovering movies and series, watching selected content in a Telegram Mini App, and using a Telegram bot. It includes a React/Vite web app, an Express API, a grammY Telegram bot, and a Telegram MTProto indexer.
 
 ## Features
 
@@ -27,28 +27,34 @@ lib/
 scripts/            Workspace utility scripts
 ```
 
-The production container serves the compiled web app and API from the Express server, while `start.sh` runs the Telegram bot alongside it.
+The production container serves the compiled web app and API and starts the Telegram bot and indexer as child processes. The container supervisor stops the other processes if any one exits unexpectedly.
 
 ## Requirements
 
 - Node.js 20+
 - pnpm 10+
-- A Telegram bot token
-- A TMDB API key for catalog and trending features
+- MongoDB connection string
+- Telegram bot token
+- Telegram API ID and API hash for the indexer login
 
 ## Environment variables
 
 | Variable | Required | Description |
 | --- | --- | --- |
+| `MONGO_URI` | Yes | MongoDB connection string shared by all processes |
+| `MONGO_DB_NAME` | No | Defaults to `movi4u` in the Render Blueprint |
 | `TELEGRAM_BOT_TOKEN` | Yes | Bot token issued by [BotFather](https://t.me/BotFather) |
-| `TMDB_API_KEY` | For catalog browsing | Server-side TMDB API key |
-| `PLAYER_URL` | Recommended | Public web app URL used to create Watch links |
-| `OWNER_ID` | For imports | Numeric Telegram user ID allowed to import videos |
-| `PORT` | No | API port; defaults to `8080` in the Docker image |
-| `NODE_ENV` | No | Set to `production` for Docker and static frontend serving |
-| `TELEGRAM_API_ID` | For private imports | Telegram API ID from `my.telegram.org` |
-| `TELEGRAM_API_HASH` | For private imports | Telegram API hash from `my.telegram.org` |
-| `TELEGRAM_USERBOT_SESSION` | No | Pre-generated userbot session string |
+| `TELEGRAM_API_ID` | Yes | Telegram API ID from `my.telegram.org` |
+| `TELEGRAM_API_HASH` | Yes | Telegram API hash from `my.telegram.org` |
+| `TELEGRAM_USERBOT_SESSION` | No | Optional pre-generated session; normally sign in through the bot with `/login` |
+| `AUTH_OWNER_EMAIL` | Yes | Owner login for the web app |
+| `AUTH_OWNER_PASSWORD_HASH` | Yes | Bcrypt hash for the owner login |
+| `OWNER_ID` | Yes for owner bot commands | Numeric Telegram user ID |
+| `TMDB_API_KEY` | Recommended | Metadata and catalog search |
+| `BYPASS_API_KEY` | For URL ingestion | Provider key used by the bot and API |
+| `AUTH_SESSION_SECRET`, `MEDIA_STREAM_SECRET`, `CALLBACK_SIGNING_SECRET` | Yes in production | Render generates these automatically |
+| `PUBLIC_APP_URL`, `PLAYER_URL` | No on Render | Render public URL is detected automatically |
+| `PORT` | No on Render | Render supplies the API port |
 | `MOVIE_STORAGE_DIR` | No | Imported video and session directory; defaults to `data/movies` |
 | `MAX_IMPORTED_VIDEO_BYTES` | No | Maximum imported file size; defaults to 4 GiB |
 | `BUY_ME_A_COFFEE_URL` | No | Optional support link shown by the bot |
@@ -93,42 +99,29 @@ pnpm --filter @workspace/tg-bot test
 
 ## Docker
 
-Build and run the complete application:
+Build and run all three processes. Fill the production variables in `.env` first. The indexer waits for you to sign in through `/login` if no session override is configured.
 
 ```bash
 docker build -t movi4u .
-
-docker run --rm \
-  -p 8080:8080 \
-  -e TELEGRAM_BOT_TOKEN=your_bot_token \
-  -e TMDB_API_KEY=your_tmdb_key \
-  -e PLAYER_URL=https://your-domain.example/ \
-  -e OWNER_ID=your_numeric_user_id \
-  movi4u
+docker run --rm --env-file .env -p 8080:8080 movi4u
 ```
 
-The combined service listens on port `8080` and exposes `/api/health` as its health endpoint.
+The API listens on port `8080` and exposes `/api/health`. No service-role variable is needed.
 
 ## Render deployment
 
-The repository includes `render.yaml` for a Docker Blueprint deployment. In Render:
+The repository includes `render.yaml` for one web service running the API, bot, and indexer together. In Render:
 
 1. Create a Blueprint from this repository.
-2. Set `TELEGRAM_BOT_TOKEN`.
-3. Set `TMDB_API_KEY` if catalog browsing is required.
-4. Deploy once, then set `PLAYER_URL` to the public service URL.
-5. Redeploy after changing `PLAYER_URL`.
+2. Set the shared MongoDB URI, bypass-provider key, and TMDB key in the generated environment groups.
+3. Set the Telegram bot token, owner ID, Telegram API ID/hash, plus the web owner email and password hash.
+4. Sync the Blueprint and deploy; Render generates the internal signing secrets and supplies the public service URL.
 
-No persistent media disk is required for new Telegram imports.
+Stop the old separate bot and indexer services before deploying this combined setup, or the bot may poll twice and report a Telegram `409` conflict. A free Render web service can sleep when idle; while it sleeps, the bot and indexer stop too, so use an always-on plan if they must run continuously.
 
 ## Private-channel imports
 
-The optional userbot indexes authorized private-channel references that the logged-in account can access. It is restricted to `OWNER_ID` and private bot chats.
-
-1. Set `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, `TELEGRAM_USERBOT_SESSION`, `OWNER_ID`, `PLAYER_URL`, and `ENABLE_TELEGRAM_STREAMING=true`.
-2. Run `/login` in a private chat with the bot.
-3. Complete the phone, QR, or SMS login flow shown by the bot.
-4. Send `/import https://t.me/c/<channel>/<message> | Movie title`.
+The indexer uses your authorized Telegram account to scan channels. Start a private chat with the bot and use `/login`; complete the OTP/2FA prompts. The bot saves the session in the shared application data directory, and the indexer picks it up automatically. The session file may be lost when an ephemeral host restarts; log in again after that, or configure persistent storage. Never share or commit the session. Private imports also require `ENABLE_TELEGRAM_STREAMING=true`.
 
 Supported references include authorized video documents with common containers. Browser playback still depends on browser codec support; MKV does not guarantee native browser compatibility.
 
@@ -145,7 +138,7 @@ Import only content you are authorized to stream. Telegram watch links require s
 | `/library` | Open the personal library Mini App |
 | `/web` | Open the web catalog |
 | `/import <link> \| <title>` | Import an authorized private-channel video |
-| `/login`, `/login qr`, `/login sms`, `/logout` | Manage the optional userbot session |
+| `/login`, `/login qr`, `/login sms`, `/logout` | Sign in to or disconnect your Telegram user account |
 
 ## Storage and privacy
 
@@ -155,7 +148,7 @@ New Telegram imports store only a refreshable Telegram message reference and met
 
 ## MongoDB setup
 
-Set `MONGO_URI` and `MONGO_DB_NAME` for API and Telegram workers. API startup initializes MongoDB and creates required indexes before listening. Run the index setup separately when needed:
+Set `MONGO_URI` for the combined process and use `MONGO_DB_NAME=movi4u` unless you need another database. API startup initializes MongoDB and creates required indexes before listening. Run the index setup separately when needed:
 
 ```bash
 pnpm --filter @workspace/db run indexes
@@ -169,20 +162,9 @@ MONGO_TEST_URI=mongodb://127.0.0.1:27017 MONGO_TEST_DB_NAME=movi4u_test pnpm --f
 
 ## Telegram indexing worker
 
-The API, grammY bot, and MTProto indexer are separate process roles:
+The Docker container starts the API, bot, and indexer together; no `RUN_*` or service-role variables are needed. The indexer waits for `/login` to create a session if one is not configured. Deploy only one combined container for a given bot token.
 
-```env
-RUN_API=true
-RUN_BOT=false
-RUN_INDEXER=false
-INDEXER_CONCURRENCY=1
-INDEXER_POLL_INTERVAL_MS=5000
-INDEXER_HEARTBEAT_INTERVAL_MS=15000
-INDEXER_LEASE_TTL_MS=60000
-INDEXER_BATCH_SIZE=100
-```
-
-Run only one bot worker for the same Telegram bot token. Run only one or a bounded set of indexers sharing the same authorized MTProto session. Start the indexer with:
+For local development, the indexer can also be started separately:
 
 ```bash
 pnpm --filter @workspace/tg-bot indexer
@@ -192,7 +174,7 @@ pnpm --filter @workspace/tg-bot indexer
 
 The API uses HttpOnly session cookies, a browser-readable CSRF cookie, bcrypt password hashes, MongoDB-backed session revocation, and HMAC-signed short-lived playback sessions.
 
-Production requires:
+Production requires the owner credentials below. Render generates the signing secrets automatically; set them manually only for other hosting providers.
 
 ```env
 AUTH_SESSION_SECRET=<32+ random characters>
@@ -202,6 +184,8 @@ MEDIA_STREAM_SECRET=<32+ random characters>
 SESSION_TTL_SECONDS=28800
 MONGO_URI=<MongoDB URI>
 ```
+
+The Telegram bot also requires `CALLBACK_SIGNING_SECRET`; Render generates it for the combined service.
 
 Generate the owner password hash with a Node.js command that uses bcrypt:
 

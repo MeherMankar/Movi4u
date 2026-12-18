@@ -1,16 +1,11 @@
 # Koyeb deployment
 
-Build and deploy this repository with the existing Dockerfile.
+Deploy one Docker web service from this repository. The container starts the web API, Telegram bot, and indexer together; no service-role flags or separate bot/indexer services are needed.
 
-1. Create a Koyeb app and Docker deployment from `D:\Projects\Mov4u` or the GitHub repository.
-2. Set the instance port to `8080`.
-3. Configure an external MongoDB database and set `MONGO_URI` plus an explicit, isolated `MONGO_DB_NAME`; staging must never use a production database name.
-4. Set `NODE_ENV=production`, `PORT=8080`, `PUBLIC_APP_URL`, `API_BASE_URL`, `TMDB_API_KEY`, and `PLAYER_URL`.
-5. Set `MEDIA_STREAM_SECRET` and Telegram secrets only on the dedicated streaming instance.
-6. Set `ENABLE_TELEGRAM_BOT=false`, `ENABLE_TELEGRAM_INDEXER=false`, and `ENABLE_TELEGRAM_STREAMING=false` on general web/API instances.
-7. Use one dedicated instance only for Telegram bot/indexer polling. Never enable bot or indexer polling on multiple Koyeb services.
-8. Configure a health check for `/api/health`.
-9. Configure a low-memory limit and `MAX_CONCURRENT_STREAMS=4`.
-10. For Telegram indexing, deploy one dedicated indexer service with `RUN_API=false`, `RUN_BOT=false`, `RUN_INDEXER=true`, and the authorized MTProto session. Do not run multiple competing indexers for the same session.
+1. Set the HTTP port to `8080` and configure `/api/health` as the health check.
+2. Configure MongoDB, the Telegram bot token, owner ID, Telegram API ID/hash, API owner login, and bypass provider key.
+3. Configure generated production secrets for API sessions, playback, and bot callbacks.
+4. Use only one combined service for each Telegram bot token and MTProto session. Stop older bot/indexer services before deploying this version.
+5. Use an always-on instance if the bot and indexer must poll continuously.
 
-Koyeb does not provide a persistent media volume requirement for the target architecture. The application stores no complete movie files. Telegram MTProto credentials must use secrets; do not place session strings in source control.
+Sign in through the bot's `/login` command; it saves the userbot session for the indexer. Ephemeral filesystems lose this session on restart, so use persistent storage or sign in again. Do not commit or print the session in logs. `TELEGRAM_USERBOT_SESSION` remains available as an optional secret override.

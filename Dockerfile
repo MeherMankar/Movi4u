@@ -61,11 +61,11 @@ RUN pnpm install --frozen-lockfile --ignore-scripts --prod \
 # Compiled API server bundle (includes frontend static files at dist/public)
 COPY --from=builder /app/artifacts/api-server/dist ./artifacts/api-server/dist
 
-# Bot source (pure ESM, no compile step needed)
+# Bot and indexer source (pure ESM, no compile step needed)
 COPY --from=builder /app/artifacts/tg-bot/src      ./artifacts/tg-bot/src
-COPY --from=builder /app/scripts/serviceRoles.mjs  ./scripts/serviceRoles.mjs
+COPY --from=builder /app/scripts/startServices.mjs ./scripts/startServices.mjs
 
-# Startup script
+# Startup supervisor
 COPY start.sh ./start.sh
 RUN mkdir -p /app/data/movies && chown -R node:node /app/data && chmod +x ./start.sh
 
@@ -80,5 +80,5 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
 # The node user is non-root and owns no application secrets.
 USER node
 
-# Bot/indexer are optional child processes; API server is the foreground process.
+# The supervisor runs the API, bot, and indexer together.
 CMD ["./start.sh"]

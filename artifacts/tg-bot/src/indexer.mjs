@@ -1,8 +1,11 @@
 import { randomUUID } from "node:crypto";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { TelegramClient } from "telegram";
 import { StringSession } from "telegram/sessions/index.js";
 import { videoExtensionFor } from "./importSupport.mjs";
 import { parseFileName, semanticKey } from "./fileParser.mjs";
+import { loadUserbotSession } from "./userbotSession.mjs";
 import {
   initializeMongoDatabase,
   disconnectMongo,
@@ -25,24 +28,25 @@ import {
 
 const apiId = Number(process.env.TELEGRAM_API_ID);
 const apiHash = process.env.TELEGRAM_API_HASH || "";
-const session = process.env.TELEGRAM_USERBOT_SESSION || "";
+const configuredSession = process.env.TELEGRAM_USERBOT_SESSION || "";
 const pollInterval = Number(process.env.INDEXER_POLL_INTERVAL_MS || 5000);
 const leaseTtlMs = Number(process.env.INDEXER_LEASE_TTL_MS || 60000);
 const heartbeatMs = Number(process.env.INDEXER_HEARTBEAT_INTERVAL_MS || 15000);
 const workerId = process.env.INDEXER_WORKER_ID || `indexer-${randomUUID()}`;
+const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
+const storageDir = process.env.MOVIE_STORAGE_DIR
+  ? path.resolve(projectRoot, process.env.MOVIE_STORAGE_DIR)
+  : path.join(projectRoot, "data", "movies");
+const userbotSessionFile = path.join(storageDir, "telegram-userbot.session");
 
-if (!session) throw new Error("TELEGRAM_USERBOT_SESSION is required for the indexer.");
 if (!Number.isSafeInteger(apiId) || apiId <= 0 || !apiHash) {
   throw new Error("TELEGRAM_API_ID and TELEGRAM_API_HASH are required for the indexer.");
 }
 if (!process.env.MONGO_URI) throw new Error("MONGO_URI is required for the indexer.");
 
-const client = new TelegramClient(new StringSession(session), apiId, apiHash, {
-  connectionRetries: 5,
-  retryDelay: 1000,
-});
 let stopping = false;
 let activeJobLease = null;
+let client = null;
 
 async function scanJob(job) {
   const leaseToken = String(job.leaseToken);
@@ -205,9 +209,29 @@ async function scanJob(job) {
   }
 }
 
+async function waitForUserbotSession() {
+  let waitingLogged = false;
+  while (!stopping) {
+    const session = await loadUserbotSession(configuredSession, userbotSessionFile);
+    if (session) return session;
+    if (!waitingLogged) {
+      console.log("[indexer] waiting for owner to sign in with /login");
+      waitingLogged = true;
+    }
+    await new Promise((resolve) => setTimeout(resolve, pollInterval));
+  }
+  return "";
+}
+
 async function main() {
   await initializeMongoDatabase();
   await recoverStaleIndexingJobs();
+  const session = await waitForUserbotSession();
+  if (!session || stopping) return;
+  client = new TelegramClient(new StringSession(session), apiId, apiHash, {
+    connectionRetries: 5,
+    retryDelay: 1000,
+  });
   await client.connect();
   await client.getMe();
   console.log(`[indexer] ${workerId} connected`);
@@ -237,7 +261,7 @@ async function shutdown(signal) {
   if (activeJobLease) {
     await releaseIndexingJob(activeJobLease.jobId, activeJobLease.leaseToken, "queued").catch(() => {});
   }
-  await client.disconnect().catch(() => {});
+  await client?.disconnect().catch(() => {});
   await disconnectMongo();
   console.log(`[indexer] ${signal} shutdown`);
   process.exit(0);

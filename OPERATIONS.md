@@ -2,7 +2,7 @@
 
 ## Startup
 
-The container starts enabled process roles according to `RUN_API`, `RUN_BOT`, and `RUN_INDEXER`.
+The container supervisor starts the API, Telegram bot, and indexer together. No role-selection environment variable is used. If any child exits unexpectedly, the supervisor gracefully stops the others and exits nonzero so the hosting platform can restart the container.
 
 ## Health
 
@@ -11,7 +11,7 @@ The container starts enabled process roles according to `RUN_API`, `RUN_BOT`, an
 
 ## Graceful shutdown
 
-Docker and hosting platforms send `SIGTERM`. `start.sh` propagates it to API, bot and indexer children. Workers release/stop when their child processes receive shutdown signals.
+Docker and hosting platforms send `SIGTERM`. The supervisor forwards it to the API, bot, and indexer and waits up to 15 seconds for graceful shutdown before forcing termination. The indexer releases active job leases when stopping.
 
 ## Indexing recovery
 

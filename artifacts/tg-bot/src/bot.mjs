@@ -1,13 +1,14 @@
 import { Bot, InputFile } from 'grammy';
 import { run } from '@grammyjs/runner';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
 import { TelegramClient } from 'telegram';
 import { StringSession } from 'telegram/sessions/index.js';
 import { parsePrivateMessageLink, videoExtensionFor } from './importSupport.mjs';
+import { loadUserbotSession } from './userbotSession.mjs';
 import { parseFileName } from './fileParser.mjs';
 import { makeSignedCallback, parseSignedCallback, verifyCallbackPayload } from './callbackSecurity.mjs';
 import {
@@ -547,16 +548,6 @@ bot.use(async (ctx, next) => {
   await next();
 });
 
-async function readUserbotSession() {
-  if (USERBOT_SESSION) return USERBOT_SESSION;
-  try {
-    return (await readFile(USERBOT_SESSION_FILE, 'utf8')).trim();
-  } catch (error) {
-    if (error?.code === 'ENOENT') return '';
-    throw error;
-  }
-}
-
 async function getUserbotClient() {
   if (!Number.isSafeInteger(USERBOT_API_ID) || USERBOT_API_ID <= 0 ||
       !USERBOT_API_HASH) {
@@ -567,7 +558,7 @@ async function getUserbotClient() {
   }
   if (!userbotClientPromise) {
     userbotClientPromise = (async () => {
-      const session = await readUserbotSession();
+      const session = await loadUserbotSession(USERBOT_SESSION, USERBOT_SESSION_FILE);
       if (!session) throw new Error('Sign in to your Telegram account first with /login.');
       const client = new TelegramClient(new StringSession(session), USERBOT_API_ID, USERBOT_API_HASH, {
         connectionRetries: 5,
@@ -632,7 +623,7 @@ async function runUserbotLogin(ctx, { forceSMS = false, qrLogin = false } = {}) 
   let rejectQrCancellation;
   try {
     if (USERBOT_SESSION) throw new Error('Unset TELEGRAM_USERBOT_SESSION to sign in through this chat.');
-    if (await readUserbotSession()) throw new Error('A userbot session is already saved. Use /logout first.');
+    if (await loadUserbotSession(USERBOT_SESSION, USERBOT_SESSION_FILE)) throw new Error('A userbot session is already saved. Use /logout first.');
     client = new TelegramClient(new StringSession(''), USERBOT_API_ID, USERBOT_API_HASH, {
       connectionRetries: 5,
     });

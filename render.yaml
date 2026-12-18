@@ -14,7 +14,7 @@ envVarGroups:
         sync: false
 
 services:
-  # ── Web service: API server + player frontend ──────────────────────────────
+  # One container serves the website/API and runs the Telegram bot and indexer.
   - type: web
     name: movi4u-api
     runtime: docker
@@ -38,60 +38,19 @@ services:
         sync: false
       - key: AUTH_OWNER_PASSWORD_HASH
         sync: false
-      - key: BOT_INGEST_KEY
-        generateValue: true
-      - key: SOURCE_CHECK_TIMEOUT_MS
-        value: "10000"
-      - key: MAX_CONCURRENT_STREAMS
-        value: "4"
-      - key: MOVI4U_SERVICE_ROLE
-        value: api
-    healthCheckPath: /api/health
-    autoDeploy: false
-  - type: worker
-    name: movi4u-telegram-bot
-    runtime: docker
-    dockerfilePath: Dockerfile
-    dockerContext: .
-    plan: free
-    envVars:
-      - key: NODE_ENV
-        value: production
-      - key: DEPLOYMENT_ENV
-        value: production
-      - key: PORT
-        value: "10000"
-      - fromGroup: movi4u-database
-      - fromGroup: movi4u-media
       - key: TELEGRAM_BOT_TOKEN
         sync: false
       - key: CALLBACK_SIGNING_SECRET
         generateValue: true
       - key: OWNER_ID
         sync: false
-      - key: PLAYER_URL
-        sync: false
-      - key: MOVI4U_SERVICE_ROLE
-        value: bot
-  - type: worker
-    name: movi4u-telegram-indexer
-    runtime: docker
-    dockerfilePath: Dockerfile
-    dockerContext: .
-    plan: free
-    envVars:
-      - key: NODE_ENV
-        value: production
-      - key: DEPLOYMENT_ENV
-        value: production
-      - key: PORT
-        value: "10000"
-      - fromGroup: movi4u-database
       - key: TELEGRAM_API_ID
         sync: false
       - key: TELEGRAM_API_HASH
         sync: false
-      - key: TELEGRAM_USERBOT_SESSION
-        sync: false
-      - key: MOVI4U_SERVICE_ROLE
-        value: indexer
+      - key: SOURCE_CHECK_TIMEOUT_MS
+        value: "10000"
+      - key: MAX_CONCURRENT_STREAMS
+        value: "4"
+    healthCheckPath: /api/health
+    autoDeploy: false

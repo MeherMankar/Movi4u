@@ -1,24 +1,26 @@
 # Troubleshooting
 
-## API exits during startup
+## Container exits during startup
 
-Check `MONGO_URI`, `PORT`, production secrets, and MongoDB network access.
+The supervisor stops the container if any of the three child processes fails. Check logs for the first child error:
 
-## Readiness returns 503
+- API: MongoDB URI/database name, port, public URL, and owner/signing secrets
+- Bot: `TELEGRAM_BOT_TOKEN` and production `CALLBACK_SIGNING_SECRET`
+- Indexer: `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, and MongoDB connectivity
 
-The API process is alive but MongoDB ping failed. Check Atlas/network credentials and connection logs.
+If the indexer logs that it is waiting for `/login`, sign in to your Telegram account through the bot in a private chat. The indexer will load the session saved by the bot.
 
 ## Bot does not answer
 
-Confirm `RUN_BOT=true`, `TELEGRAM_BOT_TOKEN`, and that no second bot process is polling the same token.
+Confirm the combined container logs `[supervisor] started api, bot, indexer`. Check for an invalid bot token or a Telegram `409` conflict; a `409` means an old or duplicate service is still polling with the same token. Plain URL ingestion is owner-only and only runs in a private chat when the sender ID matches `OWNER_ID`.
 
-## Indexer does not process jobs
+## Readiness returns 503
 
-Confirm `RUN_INDEXER=true`, `TELEGRAM_USERBOT_SESSION`, `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, and MongoDB connectivity.
+The API is alive but MongoDB ping failed. Check Atlas/network credentials and connection logs.
 
 ## Telegram session expired
 
-Generate/reconnect the session with the existing auth workflow or `pnpm --filter @workspace/tg-bot auth:userbot`, then redeploy the session through secrets/persistent storage. Never commit it.
+Use `/logout` and then `/login` in a private chat with the bot to refresh the session. Ephemeral hosting filesystems may lose it on restart; configure persistent storage or sign in again. Never share or commit the session.
 
 ## Docker build fails
 
