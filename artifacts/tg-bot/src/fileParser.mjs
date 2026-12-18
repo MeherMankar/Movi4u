@@ -16,13 +16,32 @@ function cleanTitle(text) {
     .replace(EPISODE_RE, "")
     .replace(PART_RE, "")
     .replace(/\b(2160p|4k|1080p|720p|480p|360p|x265|x264|hevc|av1|web[- ]?dl|web[- ]?rip|bluray|bdrip|dvdrip|hdtv|hdts|camrip|hindi|telugu|tamil|english|malayalam|kannada|marathi|punjabi|gujarati|bengali|korean|japanese|chinese|spanish|french|german|arabic|russian|portuguese)\b.*$/i, "")
+    .replace(/\(\s*\)|\[\s*\]|\{\s*\}/g, "")
     .replace(/[._]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
 }
 
-export function parseFileName(fileName = "") {
-  const text = String(fileName || "");
+function stripChannelPrefix(text, channelNames) {
+  const source = String(text || "").replace(/^\s*#\s*/, "");
+  const names = [...new Set(
+    channelNames
+      .map((name) => String(name || "").trim().replace(/^@+/, ""))
+      .filter(Boolean),
+  )].sort((a, b) => b.length - a.length);
+
+  for (const name of names) {
+    const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const prefix = new RegExp(`^\\s*@?${escapedName}\\s*[-:|·]\\s*`, "i");
+    if (prefix.test(source)) return source.replace(prefix, "");
+  }
+
+  return source.replace(/^\s*@[a-z0-9_]{2,}\s*(?:[-:|·]\s*|\s+)/i, "");
+}
+
+export function parseFileName(fileName = "", { channelNames = [] } = {}) {
+  const originalFilename = String(fileName || "");
+  const text = stripChannelPrefix(originalFilename, channelNames);
   const year = text.match(YEAR_RE)?.[1] || null;
   const rawQuality = text.match(QUALITY_RE)?.[1]?.toLowerCase() || null;
   const quality = rawQuality === "4k" ? "2160p" : rawQuality;
@@ -47,7 +66,7 @@ export function parseFileName(fileName = "") {
   const ambiguous = !title || (!year && season === null && !/[\w]/.test(title));
   return {
     title,
-    originalFilename: text,
+    originalFilename,
     normalizedTitle,
     alternateTitles: [],
     year: year ? Number(year) : null,

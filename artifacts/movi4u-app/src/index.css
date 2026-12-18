@@ -1172,6 +1172,10 @@ button {
   padding-top: 24px;
 }
 
+.m4u-card-media .m4u-poster-fallback-bottom {
+  padding-bottom: 40px;
+}
+
 .m4u-poster-fallback-title {
   display: -webkit-box;
   -webkit-line-clamp: 4;

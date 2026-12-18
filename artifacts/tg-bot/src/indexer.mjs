@@ -24,6 +24,7 @@ import {
   upsertMediaItem,
   createMediaSource,
   findMediaSourceByReference,
+  updateMediaSource,
 } from "@workspace/db/mongo";
 
 const apiId = Number(process.env.TELEGRAM_API_ID);
@@ -93,7 +94,9 @@ async function scanJob(job) {
         const videoAttribute = document.attributes?.find(
           (attribute) => attribute.className === "DocumentAttributeVideo",
         );
-        const parsed = parseFileName(filenameAttribute?.fileName || message.message || "");
+        const parsed = parseFileName(filenameAttribute?.fileName || message.message || "", {
+          channelNames: [channel.title, channel.username, entity.title, entity.username],
+        });
         await upsertTelegramMedia({
           sourceId: null,
           telegramChatId: chatId,
@@ -122,7 +125,7 @@ async function scanJob(job) {
         const mediaItem = await upsertMediaItem({
           mediaType: "movie",
           title,
-          releaseYear: undefined,
+          releaseYear: parsed.releaseYear ?? undefined,
           posterPath: null,
           metadata: {
             telegramChatId: chatId,
@@ -154,6 +157,11 @@ async function scanJob(job) {
             status: "available",
             supportsRange: true,
             expiresAt: null,
+          });
+        } else if (mediaSource?.id && mediaItem?.id) {
+          mediaSource = await updateMediaSource(String(mediaSource.id), {
+            mediaId: String(mediaItem.id),
+            label: title,
           });
         }
         if (mediaSource?.id) {

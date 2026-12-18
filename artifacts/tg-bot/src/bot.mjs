@@ -759,7 +759,9 @@ async function importPrivateChannelVideo(link, titleOverride) {
     (attribute) => attribute.className === 'DocumentAttributeFilename',
   );
   const originalName = filenameAttribute?.fileName || 'Telegram video';
-  const parsedName = parseFileName(originalName);
+  const parsedName = parseFileName(originalName, {
+    channelNames: [channel.title, entity.title, entity.username],
+  });
   const defaultTitle = parsedName.title || path.parse(originalName).name.replace(/[._]+/g, ' ').trim() || 'Imported movie';
   const title = String(titleOverride || defaultTitle).trim().slice(0, 120);
   if (!title) throw new Error('Enter a title for this movie.');
@@ -770,7 +772,7 @@ async function importPrivateChannelVideo(link, titleOverride) {
     mediaItem = await upsertMediaItem({
       mediaType: 'movie',
       title,
-      releaseYear: undefined,
+      releaseYear: parsedName.releaseYear ?? undefined,
       posterPath: null,
       metadata: {
         telegramChatId,
