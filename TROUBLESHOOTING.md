@@ -12,7 +12,7 @@ If the indexer logs that it is waiting for `/login`, sign in to your Telegram ac
 
 ## Bot does not answer
 
-Confirm the combined container logs `[supervisor] started api, bot, indexer`. Check for an invalid bot token or a Telegram `409` conflict; a `409` means an old or duplicate service is still polling with the same token. Plain URL ingestion is owner-only and only runs in a private chat when the sender ID matches `OWNER_ID`.
+Confirm the combined container logs `[supervisor] started api, bot, indexer`. Check for an invalid bot token or a Telegram `409` conflict; a `409` means an old or duplicate service is still polling with the same token. Plain URL and forwarded-link ingestion are owner-only and only run in a private chat when the sender ID matches `OWNER_ID`. If forwarded links fail, verify `BOT_INGEST_KEY` is configured and `API_BASE_URL` points to the API's `/api` base.
 
 ## Readiness returns 503
 

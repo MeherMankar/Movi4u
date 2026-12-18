@@ -36,14 +36,16 @@ function normalizePublicWebUrl(value) {
 }
 
 export function extractMessageUrls(message) {
-  const text = String(message?.message ?? message?.text ?? "");
+  const text = String(message?.message ?? message?.text ?? message?.caption ?? "");
+  const entities = message?.entities ?? message?.caption_entities ?? [];
   const candidates = [];
 
-  for (const entity of message?.entities ?? []) {
-    if (entity.className === "MessageEntityTextUrl" && entity.url) {
+  for (const entity of entities) {
+    const type = entity.className ?? entity.type;
+    if ((type === "MessageEntityTextUrl" || type === "text_link") && entity.url) {
       candidates.push({ offset: Number(entity.offset) || 0, url: entity.url });
     } else if (
-      entity.className === "MessageEntityUrl" &&
+      (type === "MessageEntityUrl" || type === "url") &&
       Number.isInteger(entity.offset) &&
       Number.isInteger(entity.length)
     ) {
@@ -68,6 +70,21 @@ export function extractMessageUrls(message) {
     urls.push(url);
   }
   return urls;
+}
+
+export async function ingestMessageLinks(message, options) {
+  const outcomes = [];
+  for (const url of extractMessageUrls(message)) {
+    try {
+      outcomes.push({ url, result: await ingestChannelLink(url, options) });
+    } catch (error) {
+      outcomes.push({
+        url,
+        error: error instanceof Error ? error.message : String(error || "Unknown error"),
+      });
+    }
+  }
+  return outcomes;
 }
 
 export async function ingestChannelLink(

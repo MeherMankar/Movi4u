@@ -9,6 +9,7 @@ import { TelegramClient } from 'telegram';
 import { StringSession } from 'telegram/sessions/index.js';
 import { parsePrivateMessageLink, videoExtensionFor } from './importSupport.mjs';
 import { getTelegramChatId, parseChannelInput } from './channelInput.mjs';
+import { extractMessageUrls, ingestMessageLinks } from './channelLinks.mjs';
 import { loadUserbotSession, persistUserbotSession } from './userbotSession.mjs';
 import { parseFileName } from './fileParser.mjs';
 import { extractVideoContainer, extractVideoQuality, parseReportedFileSize } from './sourceMetadata.mjs';
@@ -75,6 +76,11 @@ const PLAYER_URL = process.env.PLAYER_URL ||
   })();
 const MINI_APP_BASE = PLAYER_URL;
 const API_BASE_URL = process.env.API_BASE_URL?.replace(/\/$/, '') || '';
+const BOT_INGEST_API_BASE_URL = (
+  process.env.API_BASE_URL ||
+  `http://127.0.0.1:${process.env.PORT || 8080}/api`
+).replace(/\/+$/, '');
+const BOT_INGEST_KEY = process.env.BOT_INGEST_KEY || '';
 const USERBOT_API_ID = Number(process.env.TELEGRAM_API_ID);
 const USERBOT_API_HASH = process.env.TELEGRAM_API_HASH || '';
 const USERBOT_SESSION = process.env.TELEGRAM_USERBOT_SESSION || '';
@@ -966,7 +972,7 @@ bot.command('help', async (ctx) => {
     `/sync — Queue new messages from approved channels\n` +
     `/scanstatus — Show scan progress\n` +
     `/stopscan — Cancel queued scans\n\n` +
-    `${OWNER_ID ? '/account — Show the connected Telegram account (owner only)\n/login [qr|sms] — Connect your Telegram account (owner only)\n/logout — Disconnect the userbot account\n/save &lt;url&gt; [movie|tv] [quality] [lang] — Bypass a link &amp; add it to the library\n/addmovie &lt;private post link&gt; | &lt;title&gt; — Add an authorized video reference\n/import &lt;private post link&gt; | &lt;title&gt; — Legacy import alias\n/channels — List accessible chats and approval status (owner)\n/addchannel — Start approval; then forward a post or send a channel link, username, or ID\n/removechannel -1001234567890 — Remove a channel from automatic scanning (owner)\n\n' : ''}` +
+    `${OWNER_ID ? '/account — Show the connected Telegram account (owner only)\n/login [qr|sms] — Connect your Telegram account (owner only)\n/logout — Disconnect the userbot account\n/save &lt;url&gt; [movie|tv] [quality] [lang] — Bypass a link &amp; add it to the library; forwarded posts with embedded links are also supported\n/addmovie &lt;private post link&gt; | &lt;title&gt; — Add an authorized video reference\n/import &lt;private post link&gt; | &lt;title&gt; — Legacy import alias\n/channels — List accessible chats and approval status (owner)\n/addchannel — Start approval; then forward a post or send a channel link, username, or ID\n/removechannel -1001234567890 — Remove a channel from automatic scanning (owner)\n\n' : ''}` +
     `${OWNER_ID ? '/removeunknown — Preview and confirm removal of catalog items without a valid TMDB ID (owner)\n\n' : ''}` +
     `<i>Public bot interaction is limited to website access and owner indexing workflows.</i>`,
     { parse_mode: 'HTML' }
@@ -2098,6 +2104,62 @@ bot.command('filters', async (ctx) => {
         ],
       ],
     },
+  });
+});
+
+// ── Forwarded links: send embedded or multi-link messages to the ingest API ──
+bot.on('message', async (ctx, next) => {
+  if (!OWNER_ID || String(ctx.from?.id) !== OWNER_ID || ctx.chat?.type !== 'private') {
+    return next();
+  }
+
+  const message = ctx.message;
+  const urls = extractMessageUrls(message);
+  const text = String(message.text ?? message.caption ?? '').trim();
+  const entities = message.entities ?? message.caption_entities ?? [];
+  const containsEmbeddedLink = entities.some((entity) =>
+    entity.type === 'text_link' || entity.className === 'MessageEntityTextUrl',
+  );
+  const startsWithUrl = /^https?:\/\//i.test(text.split(/\s+/, 1)[0] || '');
+  if (!urls.length || (startsWithUrl && urls.length === 1 && !containsEmbeddedLink)) {
+    return next();
+  }
+
+  const status = await ctx.reply(`⏳ Sending ${urls.length} link(s) to the API…`);
+  const outcomes = await ingestMessageLinks(message, {
+    apiBaseUrl: BOT_INGEST_API_BASE_URL,
+    botIngestKey: BOT_INGEST_KEY,
+  });
+
+  const succeeded = outcomes.filter((outcome) => outcome.result && !outcome.result.skipped).length;
+  const skipped = outcomes.filter((outcome) => outcome.result?.skipped).length;
+  const failed = outcomes.filter((outcome) => outcome.error).length;
+  let response =
+    `<b>Link processing complete</b>\n` +
+    `Processed ${outcomes.length}: ${succeeded} succeeded, ${skipped} skipped, ${failed} failed.\n\n`;
+  let shown = 0;
+  for (const outcome of outcomes) {
+    const host = new URL(outcome.url).hostname;
+    let detail;
+    if (outcome.error) {
+      detail = `❌ <b>${h(host)}</b> — ${h(outcome.error.slice(0, 240))}`;
+    } else if (outcome.result.skipped) {
+      detail = `⚠️ <b>${h(host)}</b> — ${h(outcome.result.reason)}`;
+    } else {
+      detail =
+        `✅ <b>${h(host)}</b> — ${h(outcome.result.title)}` +
+        ` (${h(outcome.result.bypassService)})`;
+    }
+    if (response.length + detail.length + 1 > 3800) break;
+    response += `${detail}\n`;
+    shown++;
+  }
+  if (shown < outcomes.length) {
+    response += `…and ${outcomes.length - shown} more result(s).`;
+  }
+
+  await ctx.api.editMessageText(ctx.chat.id, status.message_id, response, {
+    parse_mode: 'HTML',
   });
 });
 

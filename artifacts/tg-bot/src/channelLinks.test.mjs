@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { extractMessageUrls, ingestChannelLink } from "./channelLinks.mjs";
+import {
+  extractMessageUrls,
+  ingestChannelLink,
+  ingestMessageLinks,
+} from "./channelLinks.mjs";
 
 test("extracts and deduplicates URLs from text and Telegram URL entities", () => {
   const text = "Download https://host.example/file?id=1, and https://host.example/file?id=1";
@@ -22,6 +26,30 @@ test("extracts hidden text-URL entity targets and excludes Telegram links", () =
       { className: "MessageEntityTextUrl", offset: 10, url: "https://t.me/channel/42" },
     ],
   }), ["https://files.example/movie"]);
+});
+
+test("extracts embedded Telegram Bot API links from messages and captions", () => {
+  const messageText = "Download: Click Here";
+  const caption = "Mirror: Click Here";
+  assert.deepEqual(extractMessageUrls({
+    text: messageText,
+    entities: [{
+      type: "text_link",
+      offset: messageText.indexOf("Click Here"),
+      length: "Click Here".length,
+      url: "https://files.example/message",
+    }],
+  }), ["https://files.example/message"]);
+
+  assert.deepEqual(extractMessageUrls({
+    caption,
+    caption_entities: [{
+      type: "text_link",
+      offset: caption.indexOf("Click Here"),
+      length: "Click Here".length,
+      url: "https://files.example/caption",
+    }],
+  }), ["https://files.example/caption"]);
 });
 
 test("extracts every URL from a message without an artificial count limit", () => {
@@ -84,6 +112,51 @@ test("posts channel links to the authenticated API ingest endpoint", async () =>
   assert.equal(request.options.headers["X-Bot-Key"], "test-key");
   assert.deepEqual(JSON.parse(request.options.body), { url: "https://files.example/movie" });
   assert.deepEqual(result, { skipped: false, title: "Movie", bypassService: "test-host" });
+});
+
+test("sends every embedded link in a message to the authenticated API", async () => {
+  const text = "DriveHub: Click Here; HubDrive: Click Here";
+  const firstLabelOffset = text.indexOf("Click Here");
+  const message = {
+    text,
+    entities: [
+      {
+        type: "text_link",
+        offset: firstLabelOffset,
+        length: "Click Here".length,
+        url: "https://drivehub.example/one",
+      },
+      {
+        type: "text_link",
+        offset: text.indexOf("Click Here", firstLabelOffset + 1),
+        length: "Click Here".length,
+        url: "https://hubdrive.example/two",
+      },
+    ],
+  };
+  const postedUrls = [];
+  const outcomes = await ingestMessageLinks(message, {
+    apiBaseUrl: "http://127.0.0.1:8080/api",
+    botIngestKey: "test-key",
+    fetchImpl: async (url, options) => {
+      postedUrls.push(JSON.parse(options.body).url);
+      return {
+        ok: true,
+        status: 201,
+        json: async () => ({
+          media: { title: "Movie" },
+          bypass: { service: "test-host" },
+        }),
+      };
+    },
+  });
+
+  assert.deepEqual(postedUrls, [
+    "https://drivehub.example/one",
+    "https://hubdrive.example/two",
+  ]);
+  assert.equal(outcomes.length, 2);
+  assert.ok(outcomes.every((outcome) => outcome.result?.title === "Movie"));
 });
 
 test("treats unsupported links as skipped and retries server failures", async () => {
