@@ -8,6 +8,7 @@ import QRCode from 'qrcode';
 import { TelegramClient } from 'telegram';
 import { StringSession } from 'telegram/sessions/index.js';
 import { parsePrivateMessageLink, videoExtensionFor } from './importSupport.mjs';
+import { getTelegramChatId, parseChannelInput } from './channelInput.mjs';
 import { loadUserbotSession } from './userbotSession.mjs';
 import { parseFileName } from './fileParser.mjs';
 import { makeSignedCallback, parseSignedCallback, verifyCallbackPayload } from './callbackSecurity.mjs';
@@ -81,6 +82,7 @@ let userbotClientPromise;
 const userbotLoginWaiters = new Map();
 const userbotQrLoginCancellers = new Map();
 const activeUserbotLogins = new Set();
+const pendingChannelApprovals = new Map();
 
 if (!TOKEN) throw new Error('TELEGRAM_BOT_TOKEN is not set');
 if (process.env.NODE_ENV === 'production' && !process.env.CALLBACK_SIGNING_SECRET) {
@@ -924,10 +926,11 @@ bot.command('help', async (ctx) => {
   await ctx.reply(
     `🎬 <b>Movi4u — Help</b>\n\n` +
     `/web — Open Movi4u in a browser\n\n` +
-    `/scan, /sync — Start an incremental background scan\n` +
+    `/scan — Re-index approved channels\n` +
+    `/sync — Queue new messages from approved channels\n` +
     `/scanstatus — Show scan progress\n` +
-    `/stopscan — Stop the active scan\n\n` +
-    `${OWNER_ID ? '/login [qr|sms] — Connect your Telegram account (owner only)\n/logout — Disconnect the userbot account\n/save &lt;url&gt; [movie|tv] [quality] [lang] — Bypass a link &amp; add it to the library\n/addmovie &lt;private post link&gt; | &lt;title&gt; — Add an authorized video reference\n/import &lt;private post link&gt; | &lt;title&gt; — Legacy import alias\n/channels — List accessible and registered chats (owner)\n/addchannel -1001234567890 — Register a channel (owner)\n/removechannel -1001234567890 — Remove a registered channel (owner)\n\n' : ''}` +
+    `/stopscan — Cancel queued scans\n\n` +
+    `${OWNER_ID ? '/login [qr|sms] — Connect your Telegram account (owner only)\n/logout — Disconnect the userbot account\n/save &lt;url&gt; [movie|tv] [quality] [lang] — Bypass a link &amp; add it to the library\n/addmovie &lt;private post link&gt; | &lt;title&gt; — Add an authorized video reference\n/import &lt;private post link&gt; | &lt;title&gt; — Legacy import alias\n/channels — List accessible chats and approval status (owner)\n/addchannel — Start approval; then forward a post or send a channel link, username, or ID\n/removechannel -1001234567890 — Remove a channel from automatic scanning (owner)\n\n' : ''}` +
     `<i>Public bot interaction is limited to website access and owner indexing workflows.</i>`,
     { parse_mode: 'HTML' }
   );
@@ -966,7 +969,9 @@ bot.command('login', async (ctx) => {
 
 bot.command('cancel', async (ctx) => {
   if (!OWNER_ID || String(ctx.from?.id) !== OWNER_ID || ctx.chat.type !== 'private') return;
+  const canceledChannelApproval = pendingChannelApprovals.delete(String(ctx.from.id));
   userbotQrLoginCancellers.get(String(ctx.from.id))?.();
+  if (canceledChannelApproval) await ctx.reply('Channel approval canceled.');
 });
 
 bot.command('logout', async (ctx) => {
@@ -998,62 +1003,119 @@ bot.command('channels', async (ctx) => {
   try {
     const client = await getUserbotClient();
     const dialogs = await client.getDialogs({ limit: 500 });
+    const registered = await getAllChannels();
+    const approvedIds = new Set(
+      registered
+        .filter((channel) => channel.enabled === true && channel.indexingEnabled !== false)
+        .map((channel) => String(channel.telegramChannelId || channel.telegramChatId)),
+    );
     const channels = dialogs
       .filter((dialog) => dialog.isChannel || dialog.isGroup)
       .slice(0, 40)
-      .map((dialog) => `• ${dialog.title || 'Untitled'} (${dialog.id})`);
-    for (const dialog of dialogs) {
-      if (!dialog.isChannel && !dialog.isGroup) continue;
-      await registerChannel({
-        telegramChatId: String(dialog.id),
-        title: dialog.title || 'Untitled',
-        channelType: dialog.isChannel ? 'channel' : 'group',
-        indexingEnabled: true,
+      .map((dialog) => {
+        const status = approvedIds.has(String(dialog.id)) ? 'Approved' : 'Not approved';
+        return `${status} · ${dialog.title || 'Untitled'} (${dialog.id})`;
       });
-
-      bot.command('addchannel', async (ctx) => {
-        if (!OWNER_ID || String(ctx.from?.id) !== OWNER_ID || ctx.chat.type !== 'private') {
-          return ctx.reply('This command is only available to the configured bot owner in a private chat.');
-        }
-        const chatId = (ctx.match || '').trim();
-        if (!/^[-]?\d{5,30}$/.test(chatId)) {
-          return ctx.reply('Usage: /addchannel -1001234567890');
-        }
-        try {
-          const channel = await registerChannel({
-            telegramChatId: chatId,
-            telegramChannelId: chatId,
-            title: `Telegram ${chatId}`,
-            channelType: chatId.startsWith('-100') ? 'channel' : 'group',
-            enabled: true,
-            indexingEnabled: true,
-          });
-          await ctx.reply(`✅ Channel registered: ${channel?.telegramChannelId || chatId}`);
-        } catch (error) {
-          await ctx.reply(`❌ Could not register channel: ${error?.message || 'Unknown error'}`);
-        }
-      });
-
-      bot.command('removechannel', async (ctx) => {
-        if (!OWNER_ID || String(ctx.from?.id) !== OWNER_ID || ctx.chat.type !== 'private') {
-          return ctx.reply('This command is only available to the configured bot owner in a private chat.');
-        }
-        const chatId = (ctx.match || '').trim();
-        if (!/^[-]?\d{5,30}$/.test(chatId)) {
-          return ctx.reply('Usage: /removechannel -1001234567890');
-        }
-        const channels = await getAllChannels();
-        const channel = channels.find((item) => String(item.telegramChannelId || item.telegramChatId) === chatId);
-        if (!channel?.id) return ctx.reply('That channel is not registered.');
-        const deleted = await deleteChannel(String(channel.id));
-        await ctx.reply(deleted ? '✅ Channel removed from indexing.' : '❌ Channel could not be removed.');
-      });
-    }
     await ctx.reply(channels.length
-      ? `Accessible channels and groups:\n${channels.join('\n')}`
+      ? `Accessible channels and groups (only approved ones are scanned):\n${channels.join('\n')}\n\nUse /addchannel, then forward a post or send a channel link, username, or ID to approve one.`
       : 'No accessible channels or groups were found.');
   } catch (error) {
     await ctx.reply(`❌ Could not load channels: ${error?.message || 'Unknown error'}`);
+  }
+});
+
+async function approveChannel(ctx, input) {
+  const client = await getUserbotClient();
+  const entity = await client.getEntity(input);
+  const chatId = getTelegramChatId(entity);
+  const title = entity.title || `Telegram ${chatId}`;
+  const channel = await registerChannel({
+    telegramChatId: chatId,
+    telegramChannelId: chatId,
+    username: entity.username || null,
+    title,
+    channelType: chatId.startsWith('-100') ? 'channel' : 'group',
+    enabled: true,
+    indexingEnabled: true,
+  });
+  return { chatId, title: channel?.title || title };
+}
+
+bot.command('addchannel', async (ctx) => {
+  if (!OWNER_ID || String(ctx.from?.id) !== OWNER_ID || ctx.chat.type !== 'private') {
+    return ctx.reply('This command is only available to the configured bot owner in a private chat.');
+  }
+  const input = parseChannelInput({ text: ctx.match || '' });
+  if (!input) {
+    pendingChannelApprovals.set(String(ctx.from.id), {
+      expiresAt: Date.now() + 10 * 60 * 1000,
+    });
+    return ctx.reply(
+      'Forward any post from the channel, or send its t.me link, @username, or numeric ID (for example -1001234567890). Use /cancel to stop.',
+    );
+  }
+  pendingChannelApprovals.delete(String(ctx.from.id));
+  try {
+    const channel = await approveChannel(ctx, input);
+    await ctx.reply(`✅ Approved ${channel.title} (${channel.chatId}) for automatic scanning.`);
+  } catch (error) {
+    await ctx.reply(`❌ Could not approve channel: ${error?.message || 'Unknown error'}`);
+  }
+});
+
+bot.on('message', async (ctx, next) => {
+  const userId = String(ctx.from?.id || '');
+  if (
+    !OWNER_ID ||
+    userId !== OWNER_ID ||
+    ctx.chat?.type !== 'private' ||
+    !pendingChannelApprovals.has(userId)
+  ) {
+    return next();
+  }
+
+  const pending = pendingChannelApprovals.get(userId);
+  if (pending.expiresAt <= Date.now()) {
+    pendingChannelApprovals.delete(userId);
+    return next();
+  }
+
+  if (ctx.message.text?.startsWith('/')) return next();
+
+  const input = parseChannelInput(ctx.message);
+  if (!input) {
+    return ctx.reply(
+      'I could not identify a channel. Forward a post from it, or send its t.me link, @username, or numeric ID. Use /cancel to stop.',
+    );
+  }
+
+  try {
+    const channel = await approveChannel(ctx, input);
+    pendingChannelApprovals.delete(userId);
+    await ctx.reply(`✅ Approved ${channel.title} (${channel.chatId}) for automatic scanning.`);
+  } catch (error) {
+    await ctx.reply(
+      `❌ Could not approve that channel: ${error?.message || 'Unknown error'}\nTry another post, link, username, or ID, or use /cancel.`,
+    );
+  }
+});
+
+bot.command('removechannel', async (ctx) => {
+  if (!OWNER_ID || String(ctx.from?.id) !== OWNER_ID || ctx.chat.type !== 'private') {
+    return ctx.reply('This command is only available to the configured bot owner in a private chat.');
+  }
+  const chatId = (ctx.match || '').trim();
+  if (!/^[-]?\d{5,30}$/.test(chatId)) {
+    return ctx.reply('Usage: /removechannel -1001234567890');
+  }
+  try {
+    const channels = await getAllChannels();
+    const channel = channels.find((item) => String(item.telegramChannelId || item.telegramChatId) === chatId);
+    if (!channel?.id) return ctx.reply('That channel is not approved for indexing.');
+    const deleted = await deleteChannel(String(channel.id));
+    await ctx.reply(deleted ? '✅ Channel removed from automatic scanning.' : '❌ Channel could not be removed.');
+  } catch (error) {
+    await ctx.reply(`❌ Could not remove channel: ${error?.message || 'Unknown error'}`);
   }
 });
 
@@ -1072,10 +1134,10 @@ bot.command(['scan', 'sync'], async (ctx) => {
     const command = ctx.message?.text?.split(/\s+/, 1)[0]?.split('@', 1)[0].toLowerCase();
     const jobType = command === '/sync' ? 'sync' : 'full';
     const channels = (await getAllChannels()).filter((channel) =>
-      channel.id && channel.enabled !== false && channel.indexingEnabled !== false,
+      channel.id && channel.enabled === true && channel.indexingEnabled !== false,
     );
     if (!channels.length) {
-      return ctx.reply('No enabled channels are registered. Use /channels first, then queue a scan.');
+      return ctx.reply('No channels are approved for scanning. Use /channels to find one, then /addchannel and forward a post or send its link, username, or ID.');
     }
 
     const channelIds = new Set(channels.map((channel) => String(channel.id)));

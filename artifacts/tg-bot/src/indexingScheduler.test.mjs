@@ -1,0 +1,34 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createAutoScanJob, getAutoScanCandidates } from "./indexingScheduler.mjs";
+
+test("automatic scans include only enabled registered channels without active jobs", () => {
+  const channels = [
+    { id: "approved", enabled: true },
+    { id: "legacy-unapproved", indexingEnabled: true },
+    { id: "disabled", enabled: false },
+    { id: "indexing-disabled", indexingEnabled: false },
+    { id: "already-queued" },
+  ];
+  const jobs = [
+    { channelId: "already-queued", status: "queued" },
+    { channelId: "completed", status: "completed" },
+  ];
+
+  assert.deepEqual(getAutoScanCandidates(channels, jobs), [{ id: "approved", enabled: true }]);
+});
+
+test("automatic sync jobs resume from each channel checkpoint", () => {
+  assert.deepEqual(createAutoScanJob({ id: "channel-1", lastProcessedMessageId: 42 }), {
+    channelId: "channel-1",
+    jobType: "sync",
+    status: "queued",
+    currentMessageId: 42,
+    lastProcessedMessageId: 42,
+    totalProcessedMessages: 0,
+    discoveredMediaCount: 0,
+    duplicateCount: 0,
+    failedCount: 0,
+  });
+  assert.equal(createAutoScanJob({ id: "new-channel" }).lastProcessedMessageId, null);
+});

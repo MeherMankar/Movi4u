@@ -16,6 +16,10 @@ Render also supplies the API port and public URL. Its shared environment groups 
 
 Sign in to the user account through the bot's `/login` command; the indexer reads the session file the bot saves. On an ephemeral host, sign in again after a restart unless persistent storage is configured. Run only one combined deployment for a Telegram bot token. Stop any previous separate bot/indexer services before deploying this configuration, or Telegram polling can conflict.
 
+The indexer automatically syncs only channels explicitly approved with `/addchannel` (or added by the owner through the API) every 15 minutes by default. In the bot's private chat, use `/addchannel`, then forward a post from the channel or send its `t.me` link, username, or numeric ID. `/channels` lists accessible chats without approving them; use `/removechannel` to remove one from the scan list. Set `INDEXER_AUTO_SCAN_INTERVAL_MS` to change the interval in milliseconds.
+
+Channel records created by older versions of `/channels` are not automatically approved. Re-add each desired channel with `/addchannel` after deploying.
+
 The Render free web service can sleep when idle. Because all processes now share it, the bot and indexer also stop while it sleeps; use an always-on service for continuous polling.
 
 The API readiness endpoint is `/api/ready`; liveness is `/api/health`.

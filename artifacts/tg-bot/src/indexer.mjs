@@ -5,6 +5,7 @@ import { TelegramClient } from "telegram";
 import { StringSession } from "telegram/sessions/index.js";
 import { videoExtensionFor } from "./importSupport.mjs";
 import { parseFileName, semanticKey } from "./fileParser.mjs";
+import { createAutoScanJob, getAutoScanCandidates } from "./indexingScheduler.mjs";
 import { loadUserbotSession } from "./userbotSession.mjs";
 import {
   initializeMongoDatabase,
@@ -25,12 +26,16 @@ import {
   createMediaSource,
   findMediaSourceByReference,
   updateMediaSource,
+  createIndexingJob,
+  getAllChannels,
+  getIndexingJobs,
 } from "@workspace/db/mongo";
 
 const apiId = Number(process.env.TELEGRAM_API_ID);
 const apiHash = process.env.TELEGRAM_API_HASH || "";
 const configuredSession = process.env.TELEGRAM_USERBOT_SESSION || "";
 const pollInterval = Number(process.env.INDEXER_POLL_INTERVAL_MS || 5000);
+const autoScanIntervalMs = Number(process.env.INDEXER_AUTO_SCAN_INTERVAL_MS || 15 * 60 * 1000);
 const leaseTtlMs = Number(process.env.INDEXER_LEASE_TTL_MS || 60000);
 const heartbeatMs = Number(process.env.INDEXER_HEARTBEAT_INTERVAL_MS || 15000);
 const workerId = process.env.INDEXER_WORKER_ID || `indexer-${randomUUID()}`;
@@ -44,10 +49,24 @@ if (!Number.isSafeInteger(apiId) || apiId <= 0 || !apiHash) {
   throw new Error("TELEGRAM_API_ID and TELEGRAM_API_HASH are required for the indexer.");
 }
 if (!process.env.MONGO_URI) throw new Error("MONGO_URI is required for the indexer.");
+if (!Number.isSafeInteger(autoScanIntervalMs) || autoScanIntervalMs < 1000) {
+  throw new Error("INDEXER_AUTO_SCAN_INTERVAL_MS must be an integer of at least 1000.");
+}
 
 let stopping = false;
 let activeJobLease = null;
 let client = null;
+
+async function queueAutomaticScans() {
+  const [channels, jobs] = await Promise.all([getAllChannels(), getIndexingJobs(500)]);
+  const candidates = getAutoScanCandidates(channels, jobs);
+  for (const channel of candidates) {
+    await createIndexingJob(createAutoScanJob(channel));
+  }
+  if (candidates.length) {
+    console.log(`[indexer] queued automatic sync for ${candidates.length} approved channel(s)`);
+  }
+}
 
 async function scanJob(job) {
   const leaseToken = String(job.leaseToken);
@@ -56,6 +75,13 @@ async function scanJob(job) {
   if (!channel) throw new Error("Indexing channel no longer exists.");
   const chatId = String(channel.telegramChannelId || channel.telegramChatId);
   if (!/^[-]?\d+$/.test(chatId)) throw new Error("Invalid Telegram channel identifier.");
+  if (channel.enabled !== true || channel.indexingEnabled === false) {
+    console.log(`[indexer] skipped unapproved or disabled channel ${chatId}`);
+    await completeIndexingJob(String(job.id), job.lastProcessedMessageId ?? null);
+    await releaseIndexingJob(String(job.id), leaseToken, "completed");
+    activeJobLease = null;
+    return;
+  }
 
   await setChannelIndexingStatus(String(channel.id), "running");
   const entity = await client.getEntity(chatId);
@@ -244,8 +270,17 @@ async function main() {
   await client.getMe();
   console.log(`[indexer] ${workerId} connected`);
 
+  let nextAutoScanAt = 0;
   while (!stopping) {
     await recoverStaleIndexingJobs();
+    if (Date.now() >= nextAutoScanAt) {
+      nextAutoScanAt = Date.now() + autoScanIntervalMs;
+      try {
+        await queueAutomaticScans();
+      } catch (error) {
+        console.error("[indexer] automatic scan scheduling failed:", error);
+      }
+    }
     const job = await claimNextIndexingJob(workerId, randomUUID(), leaseTtlMs);
     if (!job) {
       await new Promise((resolve) => setTimeout(resolve, pollInterval));

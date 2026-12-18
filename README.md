@@ -66,6 +66,8 @@ For private Telegram source playback, the API's optional streaming feature is se
 
 Optional tuning variables include `MOVIE_STORAGE_DIR`, `MAX_IMPORTED_VIDEO_BYTES`, `BUY_ME_A_COFFEE_URL`, and the API/indexer rate and timeout settings. See `.env.example` for their defaults.
 
+After `/login`, the indexer automatically checks approved channels every 15 minutes by default. Change `INDEXER_AUTO_SCAN_INTERVAL_MS` to adjust the interval in milliseconds.
+
 ## Local development
 
 Install dependencies:
@@ -136,6 +138,10 @@ Render supplies the service port and public URL and generates the signing secret
 ## Telegram login and private-channel imports
 
 Start a private chat with the bot and use `/login`; complete the Telegram OTP or 2FA prompts. The bot stores the authorized session for the indexer, which waits for login if no session exists yet. Use `/logout` before signing into a different account. On hosts with ephemeral storage, log in again after a restart unless persistent storage is configured.
+
+`/channels` only lists accessible chats; it does not approve or index them. Use `/addchannel`, then forward a post from the channel or send its `t.me` link, username, or numeric ID to approve it. The direct `/addchannel <id>` form also works. Use `/removechannel <id>` to stop indexing it. `/scan` queues a re-index for approved channels, while `/sync` queues new messages since their last checkpoint. The background indexer never scans unapproved channels.
+
+Channels automatically registered by older bot versions are not treated as approved unless `enabled` is explicitly true. Re-add the channels you want with `/addchannel` after deploying this change.
 
 The indexer handles authorized private-channel content. Only import content you have permission to access and stream. Browser playback depends on the source's codecs and the browser's support; a file extension alone does not guarantee playback.
 

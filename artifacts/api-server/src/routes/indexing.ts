@@ -112,8 +112,8 @@ router.post(["/scan", "/sync"], requireAuth, requireOwner, async (req, res) => {
     res.status(404).json({ error: "Channel not found." });
     return;
   }
-  if (channel.enabled === false || channel.indexingEnabled === false) {
-    res.status(409).json({ error: "Channel indexing is disabled." });
+  if (channel.enabled !== true || channel.indexingEnabled === false) {
+    res.status(409).json({ error: "Channel is not approved or is disabled for indexing." });
     return;
   }
   const job = await createIndexingJob({
