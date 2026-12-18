@@ -304,3 +304,47 @@ test("subtitle menu can show, select, and disable a synthetic track", async ({ p
   await subtitleSelect.selectOption("off");
   await expect(subtitleSelect).toHaveValue("off");
 });
+
+test("source selector exposes multiple indexed quality variants", async ({ page }) => {
+  await page.route("**/api/auth/me", (route) => route.fulfill({
+    status: 401,
+    contentType: "application/json",
+    body: JSON.stringify({ error: "Authentication required." }),
+  }));
+  await page.route("**/api/media/by-tmdb/453395/movie", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({
+      media: { id: "media-453395" },
+      sources: [
+        { id: "source-1080", provider: "telegram", sourceType: "telegram", quality: "1080p", label: "Ramayan" },
+        { id: "source-720", provider: "telegram", sourceType: "telegram", quality: "720p", label: "Ramayan" },
+      ],
+    }),
+  }));
+  await page.route("**/api/media/media-453395/playback", async (route) => {
+    const body = route.request().postDataJSON();
+    const sourceId = body?.sourceId;
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        playbackToken: `test-${sourceId}`,
+        playbackType: "telegram",
+        sourceId,
+        streamUrl: `/api/telegram/stream/${sourceId}?token=test&mediaId=media-453395`,
+        mimeType: "video/mp4",
+      }),
+    });
+  });
+  await page.route("**/api/media/media-453395/subtitles?*", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ tracks: [] }),
+  }));
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto("/?type=movie&id=453395&title=Ramayan");
+  const sourceSelect = page.getByRole("combobox", { name: "Select video source" });
+  await expect(sourceSelect).toBeVisible();
+  await expect(sourceSelect.locator("option")).toHaveCount(2);
+  await expect(sourceSelect.locator("option")).toContainText(["1080p", "720p"]);
+  await sourceSelect.selectOption("source-720");
+  await expect(sourceSelect).toHaveValue("source-720");
+});
