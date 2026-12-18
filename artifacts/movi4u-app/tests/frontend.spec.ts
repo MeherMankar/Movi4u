@@ -426,6 +426,7 @@ test("source selector exposes multiple indexed quality variants", async ({ page 
     const layout = await page.evaluate(() => {
       const primary = document.querySelector(".watch-primary")!.getBoundingClientRect();
       const sidebar = document.querySelector(".watch-sidebar")!.getBoundingClientRect();
+      const stage = document.querySelector(".watch-stage")!.getBoundingClientRect();
       const details = document.querySelector(".watch-info-card")!.getBoundingClientRect();
       return {
         overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
@@ -433,14 +434,17 @@ test("source selector exposes multiple indexed quality variants", async ({ page 
         primaryBottom: primary.bottom,
         sidebarLeft: sidebar.left,
         sidebarTop: sidebar.top,
+        stageRight: stage.right,
         detailsRight: details.right,
       };
     });
     expect(layout.overflow, `Watch page should not overflow at ${viewport.width}px`).toBeLessThanOrEqual(1);
+    expect(layout.stageRight, `Player should stay inside the main column at ${viewport.width}px`)
+      .toBeLessThanOrEqual(layout.primaryRight + 1);
+    expect(layout.detailsRight, `Details should stay inside the main column at ${viewport.width}px`)
+      .toBeLessThanOrEqual(layout.primaryRight + 1);
     if (viewport.width > 1000) {
       expect(layout.primaryRight, `Columns should not overlap at ${viewport.width}px`)
-        .toBeLessThanOrEqual(layout.sidebarLeft + 1);
-      expect(layout.detailsRight, `Details should stay within the main column at ${viewport.width}px`)
         .toBeLessThanOrEqual(layout.sidebarLeft + 1);
     } else {
       expect(layout.sidebarTop, `Sidebar should stack after the main column at ${viewport.width}px`)
