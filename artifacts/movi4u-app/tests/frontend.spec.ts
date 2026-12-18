@@ -166,7 +166,7 @@ test("unauthenticated player can use a signed anonymous playback session", async
     contentType: "application/json",
     body: JSON.stringify({
       media: { id: "media-453395" },
-      sources: [{ id: "source-1", provider: "telegram", sourceType: "telegram" }],
+      sources: [{ id: "source-1", provider: "telegram", sourceType: "telegram", supportsStreaming: true }],
     }),
   }));
   await page.route("**/api/media/media-453395/playback", (route) => route.fulfill({
@@ -200,7 +200,7 @@ test("unavailable registered source does not fall back to external providers", a
     contentType: "application/json",
     body: JSON.stringify({
       media: { id: "media-453395" },
-      sources: [{ id: "source-1", provider: "direct", sourceType: "direct_https" }],
+      sources: [{ id: "source-1", provider: "direct", sourceType: "direct_https", supportsStreaming: true }],
     }),
   }));
   await page.route("**/api/media/media-453395/playback", (route) => route.fulfill({
@@ -310,7 +310,7 @@ test("subtitle menu can show, select, and disable a synthetic track", async ({ p
     contentType: "application/json",
     body: JSON.stringify({
       media: { id: "media-453395" },
-      sources: [{ id: "source-1", provider: "telegram", sourceType: "telegram" }],
+      sources: [{ id: "source-1", provider: "telegram", sourceType: "telegram", supportsStreaming: true }],
     }),
   }));
   await page.route("**/api/media/media-453395/playback", (route) => route.fulfill({
@@ -342,6 +342,7 @@ test("subtitle menu can show, select, and disable a synthetic track", async ({ p
 });
 
 test("source selector exposes multiple indexed quality variants", async ({ page }) => {
+  let downloadSourceId = "";
   await page.route("**/api/auth/me", (route) => route.fulfill({
     status: 401,
     contentType: "application/json",
@@ -352,8 +353,9 @@ test("source selector exposes multiple indexed quality variants", async ({ page 
     body: JSON.stringify({
       media: { id: "media-453395" },
       sources: [
-        { id: "source-1080", provider: "direct", sourceType: "direct_https", quality: "1080p", language: "Hindi", label: "cloud_download", fileSize: 1610612736 },
-        { id: "source-720", provider: "telegram", sourceType: "telegram", quality: "720p", language: "English", label: "Ramayan" },
+        { id: "source-1080", provider: "direct", sourceType: "direct_https", quality: "1080p", language: "Hindi", label: "cloud_download", fileSize: 1610612736, supportsStreaming: false },
+        { id: "source-720", provider: "telegram", sourceType: "telegram", quality: "720p", language: "English", label: "Ramayan", supportsStreaming: true },
+        { id: "source-480", provider: "direct", sourceType: "direct_https", quality: "480p", language: "Hindi", label: "mobile", supportsStreaming: true },
       ],
     }),
   }));
@@ -374,6 +376,21 @@ test("source selector exposes multiple indexed quality variants", async ({ page 
   await page.route("**/api/media/media-453395/subtitles?*", (route) => route.fulfill({
     contentType: "application/json",
     body: JSON.stringify({ tracks: [] }),
+  }));
+  await page.route("**/api/media/media-453395/download", async (route) => {
+    downloadSourceId = route.request().postDataJSON()?.sourceId || "";
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        downloadUrl: "/api/playback/media-453395/stream/source-1080?token=download-token&download=1",
+      }),
+    });
+  });
+  await page.route("**/api/playback/media-453395/stream/source-1080?*", (route) => route.fulfill({
+    status: 200,
+    contentType: "video/mp4",
+    headers: { "Content-Disposition": 'attachment; filename="Ramayan.mp4"' },
+    body: Buffer.from([0]),
   }));
   await page.route("**/api/catalog?*", (route) => route.fulfill({
     contentType: "application/json",
@@ -415,22 +432,28 @@ test("source selector exposes multiple indexed quality variants", async ({ page 
   const sourceSelect = page.getByRole("combobox", { name: "Select video source" });
   await expect(sourceSelect).toBeVisible();
   await expect(sourceSelect.locator("option")).toHaveCount(2);
-  await expect(sourceSelect.locator("option")).toContainText(["1080p", "720p"]);
-  const downloadSourceSelect = page.getByRole("combobox", { name: "Playback and download source" });
+  await expect(sourceSelect.locator("option")).toContainText(["720p", "480p"]);
+  const playbackSourceSelect = page.getByRole("combobox", { name: "Playback source" });
+  await expect(playbackSourceSelect.locator("option")).toHaveCount(2);
+  const downloadSourceSelect = page.getByRole("combobox", { name: "Download source" });
   await expect(downloadSourceSelect).toBeVisible();
-  await expect(downloadSourceSelect.locator("option")).toHaveCount(2);
+  await expect(downloadSourceSelect.locator("option")).toHaveCount(3);
   await expect(downloadSourceSelect.locator("option").nth(0)).toContainText("Cloud download");
   await expect(downloadSourceSelect.locator("option").nth(0)).toContainText("1.5 GB");
-  await expect(downloadSourceSelect.locator("option").nth(1)).toContainText("Size not reported");
+  await expect(downloadSourceSelect.locator("option").nth(1)).toContainText("Ramayan");
+  await expect(downloadSourceSelect.locator("option").nth(2)).toContainText("Size not reported");
   const sourceFacts = page.locator(".watch-source-facts");
-  await expect(sourceFacts).toContainText("Quality: 1080p");
+  await expect(sourceFacts).toContainText("Download quality: 1080p");
   await expect(sourceFacts).toContainText("File size: 1.5 GB");
   await expect(page.getByText("Hindi, English")).toBeVisible();
   await expect(page.getByRole("complementary", { name: "More like this" })).toBeVisible();
-  await sourceSelect.selectOption("source-720");
-  await expect(sourceSelect).toHaveValue("source-720");
-  await expect(downloadSourceSelect).toHaveValue("source-720");
-  await expect(sourceFacts).toContainText("Quality: 720p");
+  await sourceSelect.selectOption("source-480");
+  await expect(sourceSelect).toHaveValue("source-480");
+  await expect(playbackSourceSelect).toHaveValue("source-480");
+  await expect(downloadSourceSelect).toHaveValue("source-1080");
+  await expect(sourceFacts).toContainText("Download quality: 1080p");
+  await downloadSourceSelect.selectOption("source-720");
+  await expect(sourceFacts).toContainText("Download quality: 720p");
   await expect(sourceFacts).toContainText("File size: Not reported");
   await expect(page.getByRole("heading", { name: "Ramayan" })).toBeVisible();
   await expect(page.getByText("Ranbir Kapoor")).toBeVisible();
@@ -438,9 +461,8 @@ test("source selector exposes multiple indexed quality variants", async ({ page 
   await expect(titleInfo.getByText("Hindi", { exact: true })).toBeVisible();
   await expect(titleInfo.getByText("English", { exact: true })).toBeVisible();
   await downloadSourceSelect.selectOption("source-1080");
-  await expect(sourceSelect).toHaveValue("source-1080");
-  await expect(titleInfo.getByRole("link", { name: "Download" }))
-    .toHaveAttribute("href", /source-1080/);
+  await expect(sourceSelect).toHaveValue("source-480");
+  await expect(titleInfo.getByRole("button", { name: "Download" })).toBeVisible();
   const recommendation = page.getByRole("link", { name: /The Odyssey/ }).first();
   await expect(recommendation).toHaveAttribute("href", /type=movie.*id=999/);
 
@@ -567,4 +589,12 @@ test("source selector exposes multiple indexed quality variants", async ({ page 
   expect(mobileRecommendations.display).toBe("grid");
   expect(mobileRecommendations.columns).toBe(4);
   expect(mobileRecommendations.posterRatio).toBe("2 / 3");
+
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.getByRole("combobox", { name: "Download source" }).selectOption("source-1080");
+  const downloadEvent = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download" }).click();
+  const download = await downloadEvent;
+  expect(download.suggestedFilename()).toBe("Ramayan.mp4");
+  expect(downloadSourceId).toBe("source-1080");
 });

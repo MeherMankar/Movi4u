@@ -43,7 +43,8 @@ async function handleStream(req: AuthenticatedRequest, res: Response, headOnly: 
   const sourceId = typeof req.params.sourceId === "string" ? req.params.sourceId : "";
   const token = typeof req.query.token === "string" ? req.query.token : "";
   const mediaId = typeof req.query.mediaId === "string" ? req.query.mediaId : undefined;
-  const claims = token ? verifyPlaybackToken(token, mediaId, sourceId) : null;
+  const download = req.query.download === "1";
+  const claims = token ? verifyPlaybackToken(token, mediaId, sourceId, download ? "download" : "playback") : null;
   const playbackUserId = req.authUser?.id || "anonymous";
   if (!claims || claims.userId !== playbackUserId) {
     res.status(401).json({ error: "Valid playback authorization is required." });
@@ -59,6 +60,11 @@ async function handleStream(req: AuthenticatedRequest, res: Response, headOnly: 
   if (!source || source.provider !== "telegram" ||
       (mediaId && String(source.mediaId) !== mediaId)) {
     res.status(403).json({ error: "Telegram source is not authorized for this media item." });
+    return;
+  }
+  if (source.isActive === false || source.isAvailable === false ||
+      (source.expiresAt && new Date(String(source.expiresAt)).getTime() <= Date.now())) {
+    res.status(410).json({ error: "Telegram source is disabled, unavailable, or expired." });
     return;
   }
   const reference = parseTelegramReference(String(source.sourceReference));
@@ -88,6 +94,18 @@ async function handleStream(req: AuthenticatedRequest, res: Response, headOnly: 
     res.setHeader("Content-Type", mimeType);
     res.setHeader("Content-Length", String(length));
     if (parsedRange) res.setHeader("Content-Range", `bytes ${start}-${end}/${media.size}`);
+    if (download) {
+      const extension = ({
+        "video/mp4": "mp4",
+        "video/webm": "webm",
+        "video/x-matroska": "mkv",
+        "video/quicktime": "mov",
+        "video/x-msvideo": "avi",
+        "video/mpeg": "mpeg",
+      } as Record<string, string>)[mimeType] || "bin";
+      const fileName = `movi4u-${sourceId}.${extension}`;
+      res.setHeader("Content-Disposition", `attachment; filename="${fileName}"`);
+    }
     res.status(parsedRange ? 206 : 200);
 
     if (headOnly) {

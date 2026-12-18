@@ -42,7 +42,7 @@ async function authorizeSubtitleRequest(req: AuthenticatedRequest, res: import("
     return null;
   }
   const playbackUserId = req.authUser?.id || "anonymous";
-  const claims = verifyPlaybackToken(token, mediaId, undefined);
+  const claims = verifyPlaybackToken(token, mediaId, undefined, "playback");
   if (!claims || claims.userId !== playbackUserId) {
     res.status(401).json({ error: "Invalid playback authorization." });
     return null;

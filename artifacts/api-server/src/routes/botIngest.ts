@@ -37,6 +37,7 @@ import { scoreTmdbTitle, selectTmdbMatch } from "../lib/tmdbMatch";
 import { createPlaybackToken } from "../lib/playbackToken";
 import { createPlaybackSession } from "@workspace/db/mongo";
 import { createHash } from "node:crypto";
+import { logger } from "../lib/logger";
 
 const router: IRouter = Router();
 
@@ -367,6 +368,27 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
     const fileSize =
       parseReportedFileSize(link.size) ??
       (bypassResult.links.length === 1 ? parseReportedFileSize(bypassResult.fileSize) : null);
+    let streamCheck = {
+      status: "unknown",
+      supportsStreaming: null as boolean | null,
+      mimeType: null as string | null,
+      supportsRange: false,
+    };
+    try {
+      const resolved = await adapter.resolve(link.url);
+      const checked = await adapter.validate(resolved);
+      streamCheck = {
+        status: checked.status,
+        supportsStreaming: checked.status === "available",
+        mimeType: checked.source.mimeType ?? null,
+        supportsRange: checked.source.supportsRange,
+      };
+    } catch (error) {
+      logger.warn(
+        { err: error instanceof Error ? error.message : String(error) },
+        "could not verify whether bypassed link supports streaming",
+      );
+    }
 
     // Avoid duplicate sources
     const existing = await findMediaSourceByReference("direct", link.url);
@@ -376,10 +398,24 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
       if (!existing.quality && qualityLabel) changes.quality = qualityLabel;
       if ((!Number(existing.fileSize) || Number(existing.fileSize) <= 0) && fileSize) changes.fileSize = fileSize;
       if (!existing.label && link.name) changes.label = link.name;
+      if (streamCheck.supportsStreaming !== null) {
+        changes.supportsStreaming = streamCheck.supportsStreaming;
+        changes.status = streamCheck.status;
+        changes.supportsRange = streamCheck.supportsRange;
+      }
+      if (streamCheck.mimeType) changes.mimeType = streamCheck.mimeType;
       if (Object.keys(changes).length) await updateMediaSource(String(existing.id), changes);
-      const stream = await createSourceStreamUrl(String(existing.id)).catch(() => null);
+      const stream = streamCheck.supportsStreaming
+        ? await createSourceStreamUrl(String(existing.id)).catch(() => null)
+        : null;
       skippedSources.push({ url: link.url, reason: "already saved" });
-      savedSources.push({ id: existing.id, url: link.url, ...stream, duplicate: true });
+      savedSources.push({
+        id: existing.id,
+        url: link.url,
+        supportsStreaming: streamCheck.supportsStreaming,
+        ...stream,
+        duplicate: true,
+      });
       continue;
     }
 
@@ -394,13 +430,14 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
         quality: qualityLabel,
         language: language ?? null,
         container: null,
-        mimeType: null,
+        mimeType: streamCheck.mimeType,
         fileSize,
         duration: null,
         isActive: true,
         isAvailable: true,
-        status: "available",
-        supportsRange: false,
+        status: streamCheck.status,
+        supportsRange: streamCheck.supportsRange,
+        supportsStreaming: streamCheck.supportsStreaming,
         expiresAt: null,
         audioLanguages: [],
         subtitleLanguages: [],
@@ -408,8 +445,16 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
         resolution: null,
       });
       if (source) {
-        const stream = await createSourceStreamUrl(String(source.id)).catch(() => null);
-        savedSources.push({ id: source.id, url: link.url, quality: qualityLabel, ...stream });
+        const stream = streamCheck.supportsStreaming
+          ? await createSourceStreamUrl(String(source.id)).catch(() => null)
+          : null;
+        savedSources.push({
+          id: source.id,
+          url: link.url,
+          quality: qualityLabel,
+          supportsStreaming: streamCheck.supportsStreaming,
+          ...stream,
+        });
       }
     } catch (err) {
       skippedSources.push({ url: link.url, reason: err instanceof Error ? err.message : "db error" });

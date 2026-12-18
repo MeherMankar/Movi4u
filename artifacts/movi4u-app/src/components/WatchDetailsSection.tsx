@@ -61,6 +61,7 @@ export interface SourceSummary {
   audioLanguages?: string[];
   container?: string | null;
   fileSize?: number | null;
+  supportsStreaming?: boolean | null;
 }
 
 interface WatchDetailsSectionProps {
@@ -80,7 +81,7 @@ interface WatchDetailsSectionProps {
   activeSource: SourceSummary | null;
   availableSources?: SourceSummary[];
   onSelectSource?: (source: SourceSummary) => void;
-  directSrc?: string;
+  onDownloadSource?: (source: SourceSummary) => Promise<void>;
   onOpenEpisodes?: () => void;
   onSwitchPlayer?: () => void;
   canSwitchPlayer?: boolean;
@@ -173,12 +174,15 @@ export default function WatchDetailsSection({
   activeSource,
   availableSources = [],
   onSelectSource,
-  directSrc,
+  onDownloadSource,
   onOpenEpisodes,
   onSwitchPlayer,
   canSwitchPlayer,
 }: WatchDetailsSectionProps) {
   const [trailerOpen, setTrailerOpen] = useState(false);
+  const [downloadSourceId, setDownloadSourceId] = useState("");
+  const [downloadPending, setDownloadPending] = useState(false);
+  const [downloadError, setDownloadError] = useState("");
 
   useEffect(() => {
     setTrailerOpen(false);
@@ -202,6 +206,11 @@ export default function WatchDetailsSection({
   const formattedDate = formatReleaseDate(resolvedReleaseRaw);
   const numericTmdbId = /^\d+$/.test(tmdbId) ? Number(tmdbId) : null;
   const qualityBadge = activeSource?.resolution || activeSource?.quality || "";
+  const streamSources = availableSources.filter((source) => source.supportsStreaming === true);
+  const downloadSource = availableSources.find((source) => source.id === downloadSourceId)
+    || availableSources[0]
+    || activeSource
+    || null;
 
   const audioList = (() => {
     const list: string[] = [];
@@ -221,6 +230,25 @@ export default function WatchDetailsSection({
   const genres = detail?.genres ?? [];
   const cast = detail?.cast ?? [];
   const trailerKey = detail?.trailerKey ?? null;
+
+  useEffect(() => {
+    if (!availableSources.some((source) => source.id === downloadSourceId)) {
+      setDownloadSourceId(availableSources[0]?.id || "");
+    }
+  }, [availableSources, downloadSourceId]);
+
+  const handleDownload = async () => {
+    if (!downloadSource || !onDownloadSource) return;
+    setDownloadPending(true);
+    setDownloadError("");
+    try {
+      await onDownloadSource(downloadSource);
+    } catch (error) {
+      setDownloadError(error instanceof Error ? error.message : "Could not prepare this download.");
+    } finally {
+      setDownloadPending(false);
+    }
+  };
 
   return (
     <>
@@ -280,16 +308,33 @@ export default function WatchDetailsSection({
             ) : null}
           </div>
 
-          {availableSources.length > 1 && onSelectSource ? (
+          {streamSources.length > 1 && onSelectSource ? (
             <label className="watch-source-picker">
-              <span>Playback and download source</span>
+              <span>Playback source</span>
               <select
-                aria-label="Playback and download source"
-                value={activeSource?.id || availableSources[0]?.id || ""}
+                aria-label="Playback source"
+                value={activeSource?.id || streamSources[0]?.id || ""}
                 onChange={(event) => {
-                  const source = availableSources.find((item) => item.id === event.target.value);
+                  const source = streamSources.find((item) => item.id === event.target.value);
                   if (source) onSelectSource(source);
                 }}
+              >
+                {streamSources.map((source, index) => (
+                  <option key={source.id} value={source.id}>
+                    {sourceOptionLabel(source, index)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
+
+          {downloadSource && availableSources.length > 1 ? (
+            <label className="watch-source-picker">
+              <span>Download source</span>
+              <select
+                aria-label="Download source"
+                value={downloadSource.id}
+                onChange={(event) => setDownloadSourceId(event.target.value)}
               >
                 {availableSources.map((source, index) => (
                   <option key={source.id} value={source.id}>
@@ -300,14 +345,14 @@ export default function WatchDetailsSection({
             </label>
           ) : null}
 
-          {activeSource ? (
+          {downloadSource ? (
             <div className="watch-source-facts" aria-live="polite">
-              <span><strong>Quality:</strong>{" "}{activeSource.resolution || activeSource.quality || "Unknown"}</span>
-              <span><strong>File size:</strong>{" "}{formatSourceSize(activeSource.fileSize) || "Not reported"}</span>
-              {activeSource.language ? (
-                <span><strong>Language:</strong>{" "}{formatLanguageLabel(activeSource.language)}</span>
+              <span><strong>Download quality:</strong>{" "}{downloadSource.resolution || downloadSource.quality || "Unknown"}</span>
+              <span><strong>File size:</strong>{" "}{formatSourceSize(downloadSource.fileSize) || "Not reported"}</span>
+              {downloadSource.language ? (
+                <span><strong>Language:</strong>{" "}{formatLanguageLabel(downloadSource.language)}</span>
               ) : null}
-              <span><strong>Source:</strong>{" "}{sourceDescription(activeSource)}</span>
+              <span><strong>Source:</strong>{" "}{sourceDescription(downloadSource)}</span>
             </div>
           ) : null}
 
@@ -341,14 +386,20 @@ export default function WatchDetailsSection({
               <span>My library</span>
             </button>
 
-            {directSrc ? (
-              <a className="m4u-btn-secondary is-compact" href={directSrc} download>
+            {downloadSource && onDownloadSource ? (
+              <button
+                type="button"
+                className="m4u-btn-secondary is-compact"
+                onClick={() => void handleDownload()}
+                disabled={downloadPending}
+              >
                 <Download size={14} aria-hidden="true" />
-                <span>Download</span>
-              </a>
+                <span>{downloadPending ? "Preparing download" : "Download"}</span>
+              </button>
             ) : null}
           </div>
 
+          {downloadError ? <p className="library-inline-error" role="alert">{downloadError}</p> : null}
           {libraryError ? (
             <p className="library-inline-error" role="alert">
               {libraryError}

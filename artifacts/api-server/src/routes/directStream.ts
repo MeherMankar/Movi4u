@@ -15,6 +15,23 @@ const streamLimiter = createRateLimiter({
   name: "direct-stream",
 });
 
+function downloadFilename(label: unknown, sourceId: string, contentType: string): string {
+  const base = String(label || `movi4u-${sourceId}`)
+    .replace(/[^\w .()-]+/g, "_")
+    .trim()
+    .slice(0, 120) || `movi4u-${sourceId}`;
+  if (/\.[a-z0-9]{2,8}$/i.test(base)) return base;
+  const extension = ({
+    "video/mp4": "mp4",
+    "video/webm": "webm",
+    "video/x-matroska": "mkv",
+    "video/quicktime": "mov",
+    "video/x-msvideo": "avi",
+    "video/mpeg": "mpeg",
+  } as Record<string, string>)[contentType] || "bin";
+  return `${base}.${extension}`;
+}
+
 async function fetchWithValidatedRedirect(rawUrl: string, init: RequestInit): Promise<globalThis.Response> {
   let current = await assertPublicDestination(rawUrl);
   for (let redirects = 0; redirects < 5; redirects++) {
@@ -32,11 +49,12 @@ async function fetchWithValidatedRedirect(rawUrl: string, init: RequestInit): Pr
 
 async function authorize(req: AuthenticatedRequest, res: ExpressResponse, mediaId: string, sourceId: string) {
   const token = typeof req.query.token === "string" ? req.query.token : "";
+  const download = req.query.download === "1";
   if (!token) {
     res.status(401).json({ error: "Playback authorization is required." });
     return null;
   }
-  const claims = verifyPlaybackToken(token, mediaId, sourceId);
+  const claims = verifyPlaybackToken(token, mediaId, sourceId, download ? "download" : "playback");
   const playbackUserId = req.authUser?.id || "anonymous";
   if (!claims || claims.userId !== playbackUserId) {
     res.status(401).json({ error: "Invalid playback authorization." });
@@ -60,6 +78,10 @@ async function authorize(req: AuthenticatedRequest, res: ExpressResponse, mediaI
     res.status(410).json({ error: "Source has expired." });
     return null;
   }
+  if (!download && source.supportsStreaming !== true) {
+    res.status(422).json({ error: "Source does not support streaming." });
+    return null;
+  }
   if (source.provider !== "direct") {
     res.status(422).json({ error: "This route only supports direct HTTP/HTTPS sources." });
     return null;
@@ -72,10 +94,18 @@ async function handle(req: AuthenticatedRequest, res: ExpressResponse, headOnly:
   const sourceId = typeof req.params.sourceId === "string" ? req.params.sourceId : "";
   const source = await authorize(req, res, mediaId, sourceId);
   if (!source) return;
+  const download = req.query.download === "1";
 
   try {
     const rawUrl = String(source.sourceReference);
-    const head = await fetchWithValidatedRedirect(rawUrl, { method: "HEAD" });
+    let head = await fetchWithValidatedRedirect(rawUrl, { method: "HEAD" });
+    if ([400, 405, 501].includes(head.status)) {
+      await head.body?.cancel();
+      head = await fetchWithValidatedRedirect(rawUrl, {
+        method: "GET",
+        headers: { Range: "bytes=0-0" },
+      });
+    }
     if (head.status === 401 || head.status === 403) {
       res.status(403).json({ error: "The provider requires authorization." });
       return;
@@ -91,10 +121,16 @@ async function handle(req: AuthenticatedRequest, res: ExpressResponse, headOnly:
 
     const contentType = head.headers.get("content-type")?.split(";")[0].trim()
       || String(source.mimeType || "application/octet-stream");
+    if (download) {
+      const fileName = downloadFilename(source.label, sourceId, contentType);
+      res.setHeader("Content-Disposition", `attachment; filename="${fileName}"; filename*=UTF-8''${encodeURIComponent(fileName)}`);
+    }
     const lengthHeader = head.headers.get("content-length");
-    const size = lengthHeader ? Number(lengthHeader) : NaN;
-    const acceptsRanges = head.headers.get("accept-ranges")?.toLowerCase() === "bytes";
+    const totalFromRange = head.headers.get("content-range")?.match(/\/(\d+)$/)?.[1];
+    const size = totalFromRange ? Number(totalFromRange) : lengthHeader ? Number(lengthHeader) : NaN;
+    const acceptsRanges = head.status === 206 || head.headers.get("accept-ranges")?.toLowerCase() === "bytes";
     const rangeHeader = typeof req.headers.range === "string" ? req.headers.range : undefined;
+    await head.body?.cancel();
 
     if (headOnly) {
       res.setHeader("Accept-Ranges", acceptsRanges ? "bytes" : "none");

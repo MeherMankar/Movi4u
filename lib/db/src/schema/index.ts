@@ -23,6 +23,7 @@ export const mediaSourceSchema = z.object({
   mimeType: z.string().nullable().optional(),
   status: z.enum(["available", "expired", "unsupported", "unavailable", "unauthorized", "unknown"]).default("unknown"),
   supportsRange: z.boolean().default(false),
+  supportsStreaming: z.boolean().nullable().optional(),
   lastCheckedAt: z.date().nullable().optional(),
   expiresAt: z.date().nullable().optional(),
   createdAt: z.date().default(() => new Date()),

@@ -6,6 +6,7 @@ export interface PlaybackClaims {
   userId: string;
   expiresAt: number;
   nonce: string;
+  purpose?: "playback" | "download";
 }
 
 function secret() {
@@ -22,20 +23,32 @@ function sign(payload: string) {
   return createHmac("sha256", secret()).update(payload).digest("base64url");
 }
 
-export function createPlaybackToken(mediaId: string, sourceId: string, userId: string, ttlSeconds = 300) {
+export function createPlaybackToken(
+  mediaId: string,
+  sourceId: string,
+  userId: string,
+  ttlSeconds = 300,
+  purpose: "playback" | "download" = "playback",
+) {
   const claims: PlaybackClaims = {
     mediaId,
     sourceId,
     userId,
     expiresAt: Date.now() + ttlSeconds * 1000,
     nonce: randomBytes(16).toString("base64url"),
+    purpose,
   };
   const payload = encode(JSON.stringify(claims));
   const signature = sign(payload);
   return `${payload}.${signature}`;
 }
 
-export function verifyPlaybackToken(token: string, expectedMediaId?: string, expectedSourceId?: string) {
+export function verifyPlaybackToken(
+  token: string,
+  expectedMediaId?: string,
+  expectedSourceId?: string,
+  expectedPurpose?: "playback" | "download",
+) {
   const parts = token.split(".");
   if (parts.length !== 2) return null;
   const [payload, signature] = parts;
@@ -48,6 +61,7 @@ export function verifyPlaybackToken(token: string, expectedMediaId?: string, exp
     if (!Number.isSafeInteger(claims.expiresAt) || claims.expiresAt <= Date.now()) return null;
     if (expectedMediaId && claims.mediaId !== expectedMediaId) return null;
     if (expectedSourceId && claims.sourceId !== expectedSourceId) return null;
+    if (expectedPurpose && (claims.purpose ?? "playback") !== expectedPurpose) return null;
     if (!claims.userId || !claims.mediaId || !claims.sourceId || !claims.nonce) return null;
     return claims;
   } catch {

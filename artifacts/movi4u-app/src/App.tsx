@@ -134,6 +134,7 @@ interface RegisteredSourceOption {
   container?: string | null;
   fileSize?: number | null;
   format?: string | null;
+  supportsStreaming?: boolean | null;
 }
 
 async function resolveRegisteredSources(tmdbId: string, type: string, sourceId?: string, mediaId?: string) {
@@ -148,7 +149,10 @@ async function resolveRegisteredSources(tmdbId: string, type: string, sourceId?:
     const data = await lookup.json();
     const resolvedMediaId = (data?.media?.id as string | undefined) || mediaId;
     const sources = (data?.sources as RegisteredSourceOption[] | undefined) || [];
-    const source = sourceId ? sources.find((item) => item.id === sourceId) : sources[0];
+    const streamSources = sources.filter((item) => item.supportsStreaming === true);
+    const source = sourceId
+      ? streamSources.find((item) => item.id === sourceId)
+      : streamSources[0];
     if (!resolvedMediaId || !source?.id) return null;
 
     const csrf = document.cookie.split('; ').find((entry) => entry.startsWith('movi4u_csrf='))?.split('=')[1] || '';
@@ -164,6 +168,9 @@ async function resolveRegisteredSources(tmdbId: string, type: string, sourceId?:
     });
     if (!response.ok) return null;
     const playback = await response.json();
+    const resolvedSources = sources.map((item) =>
+      item.id === playback.sourceId ? { ...item, supportsStreaming: true } : item
+    );
     if (playback.playbackType === 'telegram') {
       const streamUrl = playback.streamUrl as string | undefined;
       if (!streamUrl) return null;
@@ -174,8 +181,8 @@ async function resolveRegisteredSources(tmdbId: string, type: string, sourceId?:
         fallbackUsed: Boolean(fallbackUsed),
         src: `${API_BASE}${streamUrl.replace(/^\/api/, '')}`,
         mimeType: playback.mimeType || 'video/mp4',
-        sources,
-        activeSource: fallbackUsed ? sources.find((item) => item.id === playback.sourceId) || source : source,
+        sources: resolvedSources,
+        activeSource: resolvedSources.find((item) => item.id === playback.sourceId) || source,
       };
     }
     if (playback.playbackType === 'direct' && playback.streamUrl) {
@@ -186,8 +193,8 @@ async function resolveRegisteredSources(tmdbId: string, type: string, sourceId?:
         fallbackUsed: Boolean(fallbackUsed),
         src: `${API_BASE}${String(playback.streamUrl).replace(/^\/api/, '')}`,
         mimeType: playback.mimeType || 'video/mp4',
-        sources,
-        activeSource: fallbackUsed ? sources.find((item) => item.id === playback.sourceId) || source : source,
+        sources: resolvedSources,
+        activeSource: resolvedSources.find((item) => item.id === playback.sourceId) || source,
       };
     }
     return null;
@@ -897,17 +904,19 @@ function CinePlayer(props: PlayerProps) {
             </select>
           )}
 
-          {registeredSources.length > 1 && (
+          {registeredSources.filter((source) => source.supportsStreaming === true).length > 1 && (
             <select
               aria-label="Select video source"
-              value={activeRegisteredSource?.id || registeredSources[0]?.id}
+              value={activeRegisteredSource?.id || registeredSources.find((source) => source.supportsStreaming === true)?.id}
               onChange={(event) => {
-                const source = registeredSources.find((item) => item.id === event.target.value);
+                const source = registeredSources.find((item) =>
+                  item.id === event.target.value && item.supportsStreaming === true
+                );
                 if (source) onRegisteredSourceSelect(source);
               }}
               className="cine-source-select"
             >
-              {registeredSources.map((source) => {
+              {registeredSources.filter((source) => source.supportsStreaming === true).map((source) => {
                 const label = [source.quality, source.resolution, source.language, source.container].filter(Boolean).join(' · ');
                 return <option key={source.id} value={source.id}>{label || source.label || 'Available source'}</option>;
               })}
@@ -1256,7 +1265,10 @@ export default function App() {
     ).catch(() => null);
     if (registeredLookup?.ok) {
       const registeredData = await registeredLookup.json().catch(() => null);
-      if (registeredData?.media && Array.isArray(registeredData.sources)) {
+      if (Array.isArray(registeredData?.sources) && (registeredData.media?.id || mediaId)) {
+        setResolvedMediaId(String(registeredData.media?.id || mediaId));
+        setRegisteredSources(registeredData.sources);
+        setActiveRegisteredSource(registeredData.sources.find((source: RegisteredSourceOption) => source.supportsStreaming === true) || null);
         setAppMode('error');
         return;
       }
@@ -1329,6 +1341,26 @@ export default function App() {
     setPlayerMode('vidstack');
     setActiveRegisteredSource(source);
   }, [tmdbId, type, mediaId]);
+
+  const downloadRegisteredSource = useCallback(async (source: RegisteredSourceOption) => {
+    if (!resolvedMediaId) throw new Error('Media item is not ready for download.');
+    const csrf = document.cookie.split('; ').find((entry) => entry.startsWith('movi4u_csrf='))?.split('=')[1] || '';
+    const response = await fetch(`${API_BASE}/media/${encodeURIComponent(resolvedMediaId)}/download`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
+      },
+      body: JSON.stringify({ sourceId: source.id }),
+      signal: AbortSignal.timeout(15000),
+    });
+    const result = await response.json().catch(() => null);
+    if (!response.ok || typeof result?.downloadUrl !== 'string') {
+      throw new Error(result?.error || 'Could not authorize this download.');
+    }
+    window.location.assign(`${API_BASE}${result.downloadUrl.replace(/^\/api/, '')}`);
+  }, [resolvedMediaId]);
 
   const retryPlayback = useCallback(async () => {
     if (!activeRegisteredSource) return;
@@ -1493,7 +1525,7 @@ export default function App() {
             activeSource={activeRegisteredSource}
             availableSources={registeredSources}
             onSelectSource={selectRegisteredSource}
-            directSrc={directSrc || undefined}
+            onDownloadSource={downloadRegisteredSource}
             onOpenEpisodes={isTV ? () => setShowEpisodePanel(true) : undefined}
             onSwitchPlayer={() => switchPlayer(currentSeason, currentEpisode)}
             canSwitchPlayer={playerMode === 'iframe'}

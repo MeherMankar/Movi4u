@@ -29,7 +29,7 @@ export function searchIndexedMedia(query: string, limit?: number): Promise<Recor
 export function findMediaSourceByReference(provider: string, sourceReference: string): Promise<Record<string, unknown> | null>;
 export function updateMediaSource(id: string, changes: Record<string, unknown>): Promise<Record<string, unknown> | null>;
 export function deleteMediaSource(id: string): Promise<boolean>;
-export function updateSourceHealth(id: string, health: { status: string; supportsRange?: boolean; mimeType?: string; expiresAt?: string }): Promise<Record<string, unknown> | null>;
+export function updateSourceHealth(id: string, health: { status: string; supportsRange?: boolean; supportsStreaming?: boolean; mimeType?: string; expiresAt?: string }): Promise<Record<string, unknown> | null>;
 export function findExpiredSources(now?: Date): Promise<Record<string, unknown>[]>;
 export function registerChannel(input: Record<string, unknown>): Promise<Record<string, unknown> | null>;
 export function getChannelById(id: string): Promise<Record<string, unknown> | null>;

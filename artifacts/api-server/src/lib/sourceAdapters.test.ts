@@ -85,3 +85,24 @@ test("direct adapter falls back to ordinary GET when Range is rejected", async (
     globalThis.fetch = originalFetch;
   }
 });
+
+test("direct adapter classifies non-media content as download-only", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response("", {
+    status: 200,
+    headers: { "content-type": "text/html" },
+  })) as typeof fetch;
+
+  try {
+    const result = await new DirectMediaAdapter().validate({
+      provider: "direct",
+      playbackType: "direct",
+      resolvedUrl: "https://example.com/download",
+      supportsRange: false,
+      metadata: {},
+    });
+    assert.equal(result.status, "unsupported");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

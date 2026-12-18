@@ -119,6 +119,11 @@ function safeSource(source: Record<string, unknown>) {
     isActive: source.isActive !== false,
     isAvailable: source.isAvailable !== false,
     supportsRange: source.supportsRange === true,
+    supportsStreaming: source.provider === "telegram"
+      ? true
+      : typeof source.supportsStreaming === "boolean"
+      ? source.supportsStreaming
+      : null,
     expiresAt: source.expiresAt ?? null,
   };
 }
@@ -225,6 +230,54 @@ router.delete("/playback/history/:userId", requireAuth, async (req: Authenticate
 
 import { bypassUrl } from "../lib/bypassClient";
 
+router.post("/media/:id/download", playbackLimiter, optionalAuth, async (req: AuthenticatedRequest, res) => {
+  const mediaId = typeof req.params.id === "string" ? req.params.id : "";
+  const sourceId = typeof req.body?.sourceId === "string" ? req.body.sourceId : "";
+  if (!sourceId) {
+    res.status(400).json({ error: "sourceId is required." });
+    return;
+  }
+  if (!await getMediaItemById(mediaId)) {
+    res.status(404).json({ error: "Media item not found." });
+    return;
+  }
+  const source = await getMediaSourceById(sourceId);
+  if (!source || String(source.mediaId) !== mediaId) {
+    res.status(404).json({ error: "Authorized source not found for this media item." });
+    return;
+  }
+  if (source.isActive === false || source.isAvailable === false ||
+      (source.expiresAt && new Date(String(source.expiresAt)).getTime() <= Date.now())) {
+    res.status(410).json({ error: "Source is disabled, unavailable, or expired." });
+    return;
+  }
+  const reference = String(source.sourceReference);
+  if (
+    (source.provider === "direct" && !new DirectMediaAdapter().canResolve(reference)) ||
+    (source.provider === "telegram" && !new TelegramMediaAdapter().canResolve(reference)) ||
+    (source.provider !== "direct" && source.provider !== "telegram")
+  ) {
+    res.status(422).json({ error: "This source cannot be downloaded." });
+    return;
+  }
+
+  const ttlSeconds = Number(process.env.PLAYBACK_SESSION_TTL_SECONDS || 300);
+  const expiresAt = new Date(Date.now() + ttlSeconds * 1000);
+  const userId = String(req.authUser?.id ?? "anonymous");
+  const token = createPlaybackToken(mediaId, String(source.id), userId, ttlSeconds, "download");
+  await createPlaybackSession({
+    tokenHash: createHash("sha256").update(token).digest("hex"),
+    userId,
+    mediaId,
+    sourceId: String(source.id),
+    expiresAt,
+  });
+  const downloadUrl = source.provider === "telegram"
+    ? `/api/telegram/stream/${encodeURIComponent(String(source.id))}?token=${encodeURIComponent(token)}&mediaId=${encodeURIComponent(mediaId)}&download=1`
+    : `/api/playback/${encodeURIComponent(mediaId)}/stream/${encodeURIComponent(String(source.id))}?token=${encodeURIComponent(token)}&download=1`;
+  res.json({ downloadUrl, expiresAt: expiresAt.toISOString(), sourceId: String(source.id) });
+});
+
 router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: AuthenticatedRequest, res) => {
   const mediaId = typeof req.params.id === "string" ? req.params.id : "";
   let sourceId = typeof req.body?.sourceId === "string" ? req.body.sourceId : "";
@@ -242,6 +295,10 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
     res.status(404).json({ error: "Authorized source not found for this media item." });
     return;
   }
+  if (source.supportsStreaming === false) {
+    res.status(422).json({ error: "Source does not support streaming.", supportsStreaming: false });
+    return;
+  }
 
   let provider = String(source.provider);
 
@@ -256,12 +313,28 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
   try {
     const resolved = await adapter.resolve(reference);
     let result = await adapter.validate(resolved);
+    if (result.status === "available") {
+      await updateMediaSource(sourceId, {
+        supportsStreaming: true,
+        supportsRange: result.source.supportsRange,
+        mimeType: result.source.mimeType ?? null,
+        status: "available",
+        lastCheckedAt: new Date(),
+      });
+    } else if (result.status === "unsupported") {
+      await updateMediaSource(sourceId, {
+        supportsStreaming: false,
+        status: "unsupported",
+        lastCheckedAt: new Date(),
+      });
+    }
 
     // ── Auto-refresh expired/unavailable direct sources ───────────────────────
     // If the CDN link is dead and we have the original bypass page URL stored,
     // re-call the bypass API to get a fresh CDN link, then update the source in DB.
     if (
       result.status !== "available" &&
+      result.status !== "unsupported" &&
       provider === "direct" &&
       source.originUrl &&
       typeof source.originUrl === "string"
@@ -289,6 +362,21 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
           reference = newUrl;
           const freshResolved = await adapter.resolve(reference);
           result = await adapter.validate(freshResolved);
+          if (result.status === "available") {
+            await updateMediaSource(sourceId, {
+              supportsStreaming: true,
+              supportsRange: result.source.supportsRange,
+              mimeType: result.source.mimeType ?? null,
+              status: "available",
+              lastCheckedAt: new Date(),
+            });
+          } else if (result.status === "unsupported") {
+            await updateMediaSource(sourceId, {
+              supportsStreaming: false,
+              status: "unsupported",
+              lastCheckedAt: new Date(),
+            });
+          }
         }
       } catch (refreshErr) {
         console.warn(`[playback] auto-refresh failed for source ${sourceId}:`, (refreshErr as Error).message);
@@ -302,6 +390,7 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
           String(candidate.id) !== sourceId &&
           candidate.isActive !== false &&
           candidate.isAvailable !== false &&
+          candidate.supportsStreaming !== false &&
           (!candidate.expiresAt || new Date(String(candidate.expiresAt)).getTime() > Date.now()))
         .sort((a, b) => String(a.quality || "").localeCompare(String(b.quality || "")))
         .slice(0, 3);
@@ -317,7 +406,22 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
             result = candidateResult;
             break;
           }
+          if (candidateResult.status === "unsupported") {
+            await updateMediaSource(String(candidate.id), {
+              supportsStreaming: false,
+              status: "unsupported",
+              lastCheckedAt: new Date(),
+            });
+            continue;
+          }
           if (candidateResult.status === "available") {
+            await updateMediaSource(String(candidate.id), {
+              supportsStreaming: true,
+              supportsRange: candidateResult.source.supportsRange,
+              mimeType: candidateResult.source.mimeType ?? null,
+              status: "available",
+              lastCheckedAt: new Date(),
+            });
             source = candidate;
             provider = candidateProvider;
             reference = candidateReference;
@@ -334,15 +438,26 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
     if (result.status !== "available") {
       const category = result.status === "unauthorized" ? "authorization" : result.status === "expired" ? "expired_session" : "source_unavailable";
       await recordPlaybackFailure({ mediaId, sourceId, category, safeMessage: result.status });
-      await updateMediaSource(sourceId, {
-        status: result.status,
-        isAvailable: false,
-        lastCheckedAt: new Date(),
-      }).catch((error) => {
-        logger.warn({ err: error instanceof Error ? error.message : String(error), sourceId }, "source status update failed");
-      });
-      res.status(result.status === "expired" ? 410 : result.status === "unauthorized" ? 403 : 502).json({
+      if (result.status !== "unsupported") {
+        await updateMediaSource(sourceId, {
+          status: result.status,
+          isAvailable: false,
+          lastCheckedAt: new Date(),
+        }).catch((error) => {
+          logger.warn({ err: error instanceof Error ? error.message : String(error), sourceId }, "source status update failed");
+        });
+      }
+      res.status(
+        result.status === "expired"
+          ? 410
+          : result.status === "unauthorized"
+          ? 403
+          : result.status === "unsupported"
+          ? 422
+          : 502,
+      ).json({
         error: result.status,
+        supportsStreaming: result.status === "unsupported" ? false : undefined,
       });
       return;
     }
@@ -363,6 +478,7 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
       provider: result.source.provider,
       playbackType: result.source.playbackType,
       sourceId,
+      supportsStreaming: true,
       streamUrl: result.source.provider === "telegram"
         ? `/api/telegram/stream/${encodeURIComponent(sourceId)}?token=${encodeURIComponent(token)}&mediaId=${encodeURIComponent(mediaId)}`
         : `/api/playback/${encodeURIComponent(mediaId)}/stream/${encodeURIComponent(sourceId)}?token=${encodeURIComponent(token)}`,
@@ -521,6 +637,11 @@ router.post("/sources/:sourceId/check", requireAuth, requireOwner, async (req, r
     const health = await updateSourceHealth(sourceId, {
       status: checked.status,
       supportsRange: checked.source.supportsRange,
+      supportsStreaming: checked.status === "available"
+        ? true
+        : checked.status === "unsupported"
+        ? false
+        : undefined,
       mimeType: checked.source.mimeType,
       expiresAt: checked.source.expiresAt,
     });
