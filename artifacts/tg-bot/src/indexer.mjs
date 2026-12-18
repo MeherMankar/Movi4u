@@ -42,9 +42,11 @@ const client = new TelegramClient(new StringSession(session), apiId, apiHash, {
   retryDelay: 1000,
 });
 let stopping = false;
+let activeJobLease = null;
 
 async function scanJob(job) {
   const leaseToken = String(job.leaseToken);
+  activeJobLease = { jobId: String(job.id), leaseToken };
   const channel = await getChannelById(String(job.channelId));
   if (!channel) throw new Error("Indexing channel no longer exists.");
   const chatId = String(channel.telegramChannelId || channel.telegramChatId);
@@ -178,6 +180,13 @@ async function scanJob(job) {
       }
     }
 
+    if (stopping) {
+      await releaseIndexingJob(String(job.id), leaseToken, "queued").catch(() => {});
+      activeJobLease = null;
+      await setChannelIndexingStatus(String(channel.id), "stopped").catch(() => {});
+      return;
+    }
+
     await updateIndexingProgress(String(job.id), leaseToken, {
       currentMessageId: checkpoint,
       lastProcessedMessageId: checkpoint,
@@ -192,6 +201,7 @@ async function scanJob(job) {
     await releaseIndexingJob(String(job.id), leaseToken, "completed");
   } finally {
     clearInterval(heartbeatTimer);
+    activeJobLease = null;
   }
 }
 
@@ -224,6 +234,9 @@ async function main() {
 
 async function shutdown(signal) {
   stopping = true;
+  if (activeJobLease) {
+    await releaseIndexingJob(activeJobLease.jobId, activeJobLease.leaseToken, "queued").catch(() => {});
+  }
   await client.disconnect().catch(() => {});
   await disconnectMongo();
   console.log(`[indexer] ${signal} shutdown`);

@@ -87,6 +87,7 @@ attached_assets/
 .agents/
 
 .playwright-mcp
+.vscode
 
 # Imported Telegram videos (configure MOVIE_STORAGE_DIR for production)
 data/movies/

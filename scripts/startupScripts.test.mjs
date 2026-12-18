@@ -1,0 +1,25 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+
+test("Dockerfile uses frozen lockfile installs", async () => {
+  const dockerfile = await readFile(new URL("../Dockerfile", import.meta.url), "utf8");
+  assert.doesNotMatch(dockerfile, /pnpm install --no-frozen-lockfile/);
+  assert.ok((dockerfile.match(/pnpm install --frozen-lockfile/g) || []).length >= 2);
+  assert.match(dockerfile, /USER node/);
+  assert.match(dockerfile, /CMD \["\.\/start\.sh"\]/);
+});
+
+test("start.sh resolves exactly one canonical role and has shutdown timeout", async () => {
+  const start = await readFile(new URL("../start.sh", import.meta.url), "utf8");
+  assert.match(start, /MOVI4U_SERVICE_ROLE/);
+  assert.match(start, /case "\$MOVI4U_SERVICE_ROLE"/);
+  assert.match(start, /SHUTDOWN_TIMEOUT_SECONDS/);
+  assert.doesNotMatch(start, /RUN_BOT:-\$\{ENABLE_TELEGRAM_BOT:-true\}/);
+});
+
+test("CI builds Docker without publishing", async () => {
+  const ci = await readFile(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
+  assert.match(ci, /docker build/);
+  assert.doesNotMatch(ci, /docker push|registry-login|docker login/);
+});

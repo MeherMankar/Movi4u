@@ -9,12 +9,10 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+      - key: DEPLOYMENT_ENV
+        value: production
       - key: PORT
         value: 10000
-      - key: TELEGRAM_BOT_TOKEN
-        sync: false
-      - key: CALLBACK_SIGNING_SECRET
-        sync: false
       - key: TMDB_API_KEY
         sync: false
       # The bot uses this URL to generate watch links — set to this service's URL
@@ -66,12 +64,14 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+      - key: DEPLOYMENT_ENV
+        value: production
       - key: PORT
         value: "10000"
       - key: MONGO_URI
         sync: false
       - key: MONGO_DB_NAME
-        value: movi4u
+        sync: false
       - key: TELEGRAM_BOT_TOKEN
         sync: false
       - key: CALLBACK_SIGNING_SECRET
@@ -99,12 +99,14 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+      - key: DEPLOYMENT_ENV
+        value: production
       - key: PORT
         value: "10000"
       - key: MONGO_URI
         sync: false
       - key: MONGO_DB_NAME
-        value: movi4u
+        sync: false
       - key: TELEGRAM_API_ID
         sync: false
       - key: TELEGRAM_API_HASH

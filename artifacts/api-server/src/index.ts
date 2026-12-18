@@ -3,6 +3,7 @@ import { logger } from "./lib/logger";
 import { initializeMongoDatabase, disconnectMongo, getMongoHealth } from "@workspace/db/mongo";
 import { bootstrapOwner } from "./lib/auth";
 import { validateProductionConfig } from "./lib/config";
+import type { Server } from "node:http";
 
 const rawPort = process.env["PORT"];
 validateProductionConfig();
@@ -48,18 +49,32 @@ async function start() {
     process.exit(1);
   }
 
-  app.listen(port, (err) => {
-    if (err) {
-      logger.error({ err }, "Error listening on port");
-      void disconnectMongo();
-      process.exit(1);
-    }
+  httpServer = app.listen(port, () => {
     logger.info({ port }, "Server listening");
+  });
+  httpServer.on("error", (error) => {
+    logger.error({ err: error }, "Error listening on port");
+    void disconnectMongo();
+    process.exit(1);
   });
 }
 
+let httpServer: Server | null = null;
+let shuttingDown = false;
+
 async function shutdown(signal: string) {
+  if (shuttingDown) return;
+  shuttingDown = true;
   logger.info({ signal }, "Graceful shutdown started");
+  if (httpServer) {
+    await new Promise<void>((resolve) => {
+      const timeout = setTimeout(() => resolve(), 10000);
+      httpServer?.close(() => {
+        clearTimeout(timeout);
+        resolve();
+      });
+    });
+  }
   await disconnectMongo();
   process.exit(0);
 }

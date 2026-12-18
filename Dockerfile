@@ -1,7 +1,7 @@
 # ── Stage 1: Build ────────────────────────────────────────────────────────────
 FROM node:20-slim AS builder
 
-RUN npm install -g pnpm@10
+RUN corepack enable && corepack prepare pnpm@10.34.10 --activate
 
 WORKDIR /app
 
@@ -18,7 +18,7 @@ COPY lib/api-zod/package.json            ./lib/api-zod/
 COPY lib/db/package.json                 ./lib/db/
 
 # Install all workspace dependencies
-RUN pnpm install --no-frozen-lockfile --ignore-scripts
+RUN pnpm install --frozen-lockfile --ignore-scripts
 
 # Copy full source (after install so the layer above is cached)
 COPY . .
@@ -36,7 +36,7 @@ RUN cp -r artifacts/movi4u-app/dist/public artifacts/api-server/dist/public
 # ── Stage 2: Production ───────────────────────────────────────────────────────
 FROM node:20-slim AS production
 
-RUN npm install -g pnpm@10
+RUN corepack enable && corepack prepare pnpm@10.34.10 --activate
 
 WORKDIR /app
 
@@ -53,7 +53,7 @@ COPY --from=builder /app/lib/db/package.json                ./lib/db/
 COPY --from=builder /app/lib/db/src                         ./lib/db/src
 
 # Production deps only — skips devDependencies and movi4u-app (already compiled)
-RUN pnpm install --no-frozen-lockfile --ignore-scripts --prod \
+RUN pnpm install --frozen-lockfile --ignore-scripts --prod \
     --filter @workspace/api-server \
     --filter @workspace/tg-bot \
     --filter @workspace/db
@@ -63,6 +63,7 @@ COPY --from=builder /app/artifacts/api-server/dist ./artifacts/api-server/dist
 
 # Bot source (pure ESM, no compile step needed)
 COPY --from=builder /app/artifacts/tg-bot/src      ./artifacts/tg-bot/src
+COPY --from=builder /app/scripts/serviceRoles.mjs  ./scripts/serviceRoles.mjs
 
 # Startup script
 COPY start.sh ./start.sh

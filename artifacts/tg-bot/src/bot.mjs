@@ -54,6 +54,7 @@ import {
   consumeTelegramCallbackNonce,
   getIndexingJobs,
   retryIndexingJob,
+  disconnectMongo,
 } from '@workspace/db/mongo';
 
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN;
@@ -2328,6 +2329,19 @@ bot.api.setMyCommands([
 // ── Start with concurrent runner ──────────────────────────────────────────────
 // @grammyjs/runner processes multiple updates concurrently (unlike the default
 // sequential long-polling), so many users are served simultaneously without blocking.
-run(bot);
+const runner = run(bot);
+
+let botShutdownStarted = false;
+async function shutdownBot(signal) {
+  if (botShutdownStarted) return;
+  botShutdownStarted = true;
+  await runner.stop().catch((error) => console.error('[bot shutdown]', error?.message || error));
+  await disconnectMongo();
+  console.log(`[bot] ${signal} shutdown`);
+  process.exit(0);
+}
+
+process.once('SIGINT', () => void shutdownBot('SIGINT'));
+process.once('SIGTERM', () => void shutdownBot('SIGTERM'));
 
 console.log('🎬 Movi4u is running with concurrent update processing!');
