@@ -5,7 +5,7 @@ import { parseByteRange } from "../lib/httpRange";
 import { getTelegramMessage, parseTelegramReference } from "../lib/telegramStream";
 import { optionalAuth, type AuthenticatedRequest } from "../lib/auth";
 import { verifyPlaybackToken } from "../lib/playbackToken";
-import { getPlaybackSession } from "@workspace/db/mongo";
+import { getMediaSourceById, getPlaybackSession } from "@workspace/db/mongo";
 import { createHash } from "node:crypto";
 import { createRateLimiter } from "../lib/rateLimit";
 
@@ -55,7 +55,13 @@ async function handleStream(req: AuthenticatedRequest, res: Response, headOnly: 
     res.status(401).json({ error: "Playback authorization expired or revoked." });
     return;
   }
-  const reference = parseTelegramReference(sourceId);
+  const source = await getMediaSourceById(sourceId);
+  if (!source || source.provider !== "telegram" ||
+      (mediaId && String(source.mediaId) !== mediaId)) {
+    res.status(403).json({ error: "Telegram source is not authorized for this media item." });
+    return;
+  }
+  const reference = parseTelegramReference(String(source.sourceReference));
   if (!reference) {
     res.status(404).json({ error: "Invalid Telegram source reference." });
     return;

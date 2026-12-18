@@ -162,17 +162,17 @@ async function resolveRegisteredSources(tmdbId: string, type: string, sourceId?:
     if (!response.ok) return null;
     const playback = await response.json();
     if (playback.playbackType === 'telegram') {
-      const reference = playback.metadata?.reference as string | undefined;
-      if (!reference) return null;
+      const streamUrl = playback.streamUrl as string | undefined;
+      if (!streamUrl) return null;
       return {
-        src: `${API_BASE}/telegram/stream/${encodeURIComponent(reference)}?token=${encodeURIComponent(playback.playbackToken)}&mediaId=${encodeURIComponent(resolvedMediaId)}`,
+        src: `${API_BASE}${streamUrl.replace(/^\/api/, '')}`,
         mimeType: playback.mimeType || 'video/mp4',
         sources,
         activeSource: source,
       };
     }
-    if (playback.playbackType === 'direct' && playback.url) {
-      return { src: playback.url, mimeType: playback.mimeType || 'video/mp4', sources, activeSource: source };
+    if (playback.playbackType === 'direct' && playback.streamUrl) {
+      return { src: `${API_BASE}${String(playback.streamUrl).replace(/^\/api/, '')}`, mimeType: playback.mimeType || 'video/mp4', sources, activeSource: source };
     }
     return null;
   } catch {

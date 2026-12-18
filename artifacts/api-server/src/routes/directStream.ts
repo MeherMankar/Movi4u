@@ -36,7 +36,7 @@ async function authorize(req: AuthenticatedRequest, res: ExpressResponse, mediaI
     res.status(401).json({ error: "Playback authorization is required." });
     return null;
   }
-  const claims = verifyPlaybackToken(token, mediaId, undefined);
+  const claims = verifyPlaybackToken(token, mediaId, sourceId);
   const playbackUserId = req.authUser?.id || "anonymous";
   if (!claims || claims.userId !== playbackUserId) {
     res.status(401).json({ error: "Invalid playback authorization." });
@@ -48,7 +48,7 @@ async function authorize(req: AuthenticatedRequest, res: ExpressResponse, mediaI
     return null;
   }
   const source = await getMediaSourceById(sourceId);
-  if (!source || String(source.mediaId) !== mediaId || session.sourceId !== String(source.sourceReference)) {
+  if (!source || String(source.mediaId) !== mediaId || session.sourceId !== sourceId) {
     res.status(403).json({ error: "Source is not authorized for this media item." });
     return null;
   }

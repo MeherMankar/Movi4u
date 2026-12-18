@@ -298,12 +298,12 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
     const ttlSeconds = Number(process.env.PLAYBACK_SESSION_TTL_SECONDS || 300);
     const expiresAt = new Date(Date.now() + ttlSeconds * 1000);
     const userId = String(req.authUser?.id ?? "anonymous");
-    const token = createPlaybackToken(mediaId, reference, userId, ttlSeconds);
+    const token = createPlaybackToken(mediaId, sourceId, userId, ttlSeconds);
     await createPlaybackSession({
       tokenHash: createHash("sha256").update(token).digest("hex"),
       userId,
       mediaId,
-      sourceId: reference,
+      sourceId,
       expiresAt,
     });
     res.json({
@@ -311,10 +311,14 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
       expiresAt: expiresAt.toISOString(),
       provider: result.source.provider,
       playbackType: result.source.playbackType,
-      url: result.source.resolvedUrl,
+      sourceId,
+      streamUrl: result.source.provider === "telegram"
+        ? `/api/telegram/stream/${encodeURIComponent(sourceId)}?token=${encodeURIComponent(token)}&mediaId=${encodeURIComponent(mediaId)}`
+        : `/api/playback/${encodeURIComponent(mediaId)}/stream/${encodeURIComponent(sourceId)}?token=${encodeURIComponent(token)}`,
+      url: result.source.provider === "direct" ? null : undefined,
       mimeType: result.source.mimeType,
       supportsRange: result.source.supportsRange,
-      metadata: result.source.metadata,
+      metadata: {},
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Source validation failed.";
