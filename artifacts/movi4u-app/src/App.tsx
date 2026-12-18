@@ -127,6 +127,7 @@ interface RegisteredSourceOption {
   provider?: string | null;
   sourceType?: string | null;
   label?: string | null;
+  originalFilename?: string | null;
   quality?: string | null;
   resolution?: string | null;
   language?: string | null;

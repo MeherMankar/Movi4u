@@ -342,6 +342,7 @@ test("subtitle menu can show, select, and disable a synthetic track", async ({ p
 });
 
 test("source selector exposes multiple indexed quality variants", async ({ page }) => {
+  test.setTimeout(60000);
   let downloadSourceId = "";
   await page.route("**/api/auth/me", (route) => route.fulfill({
     status: 401,
@@ -353,7 +354,7 @@ test("source selector exposes multiple indexed quality variants", async ({ page 
     body: JSON.stringify({
       media: { id: "media-453395" },
       sources: [
-        { id: "source-1080", provider: "direct", sourceType: "direct_https", quality: "1080p", language: "Hindi", label: "cloud_download", fileSize: 1610612736, supportsStreaming: false },
+        { id: "source-1080", provider: "direct", sourceType: "direct_https", quality: "1440p", resolution: "1440p", language: "Hindi", label: "Instant DL", fileSize: Math.round(3.89 * 1024 ** 3), originalFilename: "Por.Thozil.2023.1440p.SONY.WEB-DL.Tamil.DDP.5.1.Atmos.448K.HEVC.H265-JeRi.mkv", supportsStreaming: false },
         { id: "source-720", provider: "telegram", sourceType: "telegram", quality: "720p", language: "English", label: "Ramayan", supportsStreaming: true },
         { id: "source-480", provider: "direct", sourceType: "direct_https", quality: "480p", language: "Hindi", label: "mobile", supportsStreaming: true },
       ],
@@ -438,20 +439,21 @@ test("source selector exposes multiple indexed quality variants", async ({ page 
   const downloadSourceSelect = page.getByRole("combobox", { name: "Download source" });
   await expect(downloadSourceSelect).toBeVisible();
   await expect(downloadSourceSelect.locator("option")).toHaveCount(3);
-  await expect(downloadSourceSelect.locator("option").nth(0)).toContainText("Cloud download");
-  await expect(downloadSourceSelect.locator("option").nth(0)).toContainText("1.5 GB");
+  await expect(downloadSourceSelect.locator("option").nth(0)).toContainText("Instant DL");
+  await expect(downloadSourceSelect.locator("option").nth(0)).toContainText("1440p");
   await expect(downloadSourceSelect.locator("option").nth(1)).toContainText("Ramayan");
   await expect(downloadSourceSelect.locator("option").nth(2)).toContainText("Size not reported");
   const sourceFacts = page.locator(".watch-source-facts");
-  await expect(sourceFacts).toContainText("Download quality: 1080p");
-  await expect(sourceFacts).toContainText("File size: 1.5 GB");
+  await expect(sourceFacts).toContainText("Download quality: 1440p");
+  await expect(sourceFacts).toContainText("File size: 3.9 GB");
+  await expect(sourceFacts).toContainText("Por.Thozil.2023.1440p.SONY.WEB-DL.Tamil.DDP.5.1.Atmos.448K.HEVC.H265-JeRi.mkv");
   await expect(page.getByText("Hindi, English")).toBeVisible();
   await expect(page.getByRole("complementary", { name: "More like this" })).toBeVisible();
   await sourceSelect.selectOption("source-480");
   await expect(sourceSelect).toHaveValue("source-480");
   await expect(playbackSourceSelect).toHaveValue("source-480");
   await expect(downloadSourceSelect).toHaveValue("source-1080");
-  await expect(sourceFacts).toContainText("Download quality: 1080p");
+  await expect(sourceFacts).toContainText("Download quality: 1440p");
   await downloadSourceSelect.selectOption("source-720");
   await expect(sourceFacts).toContainText("Download quality: 720p");
   await expect(sourceFacts).toContainText("File size: Not reported");

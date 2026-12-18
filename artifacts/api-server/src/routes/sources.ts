@@ -86,6 +86,7 @@ const sourceCreateSchema = z.object({
   sourceType: z.enum(["telegram", "direct_http", "direct_https"]),
   sourceReference: z.string().min(1).max(4096),
   label: z.string().trim().max(100).optional(),
+  originalFilename: z.string().trim().max(500).nullable().optional(),
   quality: z.string().trim().max(50).nullable().optional(),
   resolution: z.string().trim().max(20).nullable().optional(),
   language: z.string().trim().max(20).nullable().optional(),
@@ -106,6 +107,7 @@ function safeSource(source: Record<string, unknown>) {
     provider: source.provider,
     sourceType: source.sourceType,
     label: source.label ?? null,
+    originalFilename: source.originalFilename ?? null,
     quality: source.quality ?? null,
     resolution: source.resolution ?? null,
     language: source.language ?? null,
@@ -554,6 +556,7 @@ router.post("/media/:mediaId/sources", requireAuth, requireOwner, async (req: Au
     sourceType: data.sourceType,
     sourceReference: data.sourceReference,
     label: data.label ?? null,
+    originalFilename: data.originalFilename ?? null,
     quality: data.quality ?? null,
     resolution: data.resolution ?? null,
     language: data.language ?? null,
@@ -591,6 +594,7 @@ router.patch("/sources/:sourceId", requireAuth, requireOwner, async (req, res) =
   const sourceId = typeof req.params.sourceId === "string" ? req.params.sourceId : "";
   const parsed = z.object({
     label: z.string().trim().max(100).nullable().optional(),
+    originalFilename: z.string().trim().max(500).nullable().optional(),
     quality: z.string().trim().max(50).nullable().optional(),
     resolution: z.string().trim().max(20).nullable().optional(),
     language: z.string().trim().max(20).nullable().optional(),

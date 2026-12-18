@@ -17,6 +17,7 @@ export const mediaSourceSchema = z.object({
   sourceType: z.string().min(1),
   sourceReference: z.string().min(1),
   originUrl: z.string().nullable().optional(),       // original bypass page URL for auto-refresh
+  originalFilename: z.string().nullable().optional(),
   quality: z.string().nullable().optional(),
   language: z.string().nullable().optional(),
   container: z.string().nullable().optional(),

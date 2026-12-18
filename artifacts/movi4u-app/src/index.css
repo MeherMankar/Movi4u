@@ -3301,6 +3301,11 @@ video {
   background: var(--catalog-raised);
 }
 
+.watch-source-facts .watch-source-filename {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
 .watch-source-facts strong {
   color: var(--catalog-muted);
   font-weight: 500;

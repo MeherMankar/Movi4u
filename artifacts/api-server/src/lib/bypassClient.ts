@@ -21,6 +21,7 @@
 export interface BypassLink {
   url: string;
   name?: string;
+  fileName?: string;
   size?: string;
   quality?: string;
 }
@@ -82,15 +83,24 @@ function normaliseLinks(data: Record<string, unknown> | null | undefined, root: 
           const url = typeof o.url === "string" ? o.url :
                       typeof o.link === "string" ? o.link : null;
           if (!url) return null;
+          const fileName = typeof o.file_name === "string" ? o.file_name
+            : typeof o.fileName === "string" ? o.fileName
+            : typeof o.filename === "string" ? o.filename
+            : undefined;
           return {
             url,
-            name: typeof o.name === "string" ? o.name : typeof o.label === "string" ? o.label : undefined,
-            size: typeof o.size === "string"
-              ? o.size
-              : typeof o.size === "number" && Number.isFinite(o.size)
-              ? String(o.size)
+            name: typeof o.name === "string" ? o.name
+              : typeof o.label === "string" ? o.label
+              : fileName,
+            fileName,
+            size: typeof o.size === "string" ? o.size
+              : typeof o.size === "number" && Number.isFinite(o.size) ? String(o.size)
+              : typeof o.file_size === "string" ? o.file_size
+              : typeof o.file_size === "number" && Number.isFinite(o.file_size) ? String(o.file_size)
               : undefined,
-            quality: typeof o.quality === "string" ? o.quality : undefined,
+            quality: typeof o.quality === "string" ? o.quality
+              : typeof o.resolution === "string" ? o.resolution
+              : undefined,
           };
         }
         return null;
@@ -141,19 +151,24 @@ export async function bypassUrl(url: string, opts: { force?: boolean } = {}): Pr
   const data = (raw.data && typeof raw.data === "object" ? raw.data : null) as Record<string, unknown> | null;
 
   const fileName: string | undefined =
-    typeof data?.file_name === "string" && data.file_name ? data.file_name :
-    typeof raw.title === "string" && raw.title ? raw.title as string :
-    undefined;
+    (typeof data?.file_name === "string" && data.file_name ? data.file_name : undefined) ??
+    (typeof data?.fileName === "string" && data.fileName ? data.fileName : undefined) ??
+    (typeof data?.filename === "string" && data.filename ? data.filename : undefined) ??
+    (typeof raw.file_name === "string" && raw.file_name ? raw.file_name : undefined) ??
+    (typeof raw.filename === "string" && raw.filename ? raw.filename : undefined) ??
+    (typeof raw.title === "string" && raw.title ? raw.title : undefined);
 
   return {
     success: true,
     service: typeof raw.service === "string" ? raw.service : "unknown",
     title: typeof raw.title === "string" ? raw.title : undefined,
     fileName,
-    fileSize: typeof data?.file_size === "string"
-      ? data.file_size
-      : typeof data?.file_size === "number" && Number.isFinite(data.file_size)
-      ? String(data.file_size)
+    fileSize: typeof data?.file_size === "string" ? data.file_size
+      : typeof data?.file_size === "number" && Number.isFinite(data.file_size) ? String(data.file_size)
+      : typeof data?.fileSize === "string" ? data.fileSize
+      : typeof data?.size === "string" ? data.size
+      : typeof raw.file_size === "string" ? raw.file_size
+      : typeof raw.file_size === "number" && Number.isFinite(raw.file_size) ? String(raw.file_size)
       : undefined,
     links: normaliseLinks(data, raw),
     executionTime: typeof raw.execution_time === "string" ? raw.execution_time : "",

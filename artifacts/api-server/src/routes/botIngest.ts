@@ -23,7 +23,7 @@
 import { Router, type IRouter, type Request, type Response } from "express";
 import { z } from "zod";
 import { bypassUrl } from "../lib/bypassClient";
-import { parseReportedFileSize } from "../lib/sourceMetadata";
+import { extractVideoContainer, extractVideoQuality, parseReportedFileSize } from "../lib/sourceMetadata";
 import {
   upsertMediaItem,
   createMediaSource,
@@ -174,12 +174,6 @@ function extractYear(raw: string | undefined): number | undefined {
   if (!raw) return undefined;
   const m = raw.match(/\b(19\d{2}|20\d{2})\b/);
   return m ? Number(m[1]) : undefined;
-}
-
-function extractQuality(raw: string | undefined): string | null {
-  if (!raw) return null;
-  const m = raw.match(/\b(2160p|4k|1080p|720p|480p|360p)\b/i);
-  return m ? m[1].toLowerCase() : null;
 }
 
 // ── Ingest schema ─────────────────────────────────────────────────────────────
@@ -359,15 +353,16 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
       continue;
     }
 
-    const qualityLabel =
-      hintQuality ||
-      link.quality ||
-      extractQuality(link.name) ||
-      extractQuality(bypassResult.fileName) ||
-      null;
+    const resolution = extractVideoQuality(link.quality, link.fileName, link.name, bypassResult.fileName);
+    const qualityLabel = link.quality || resolution || hintQuality || null;
     const fileSize =
       parseReportedFileSize(link.size) ??
-      (bypassResult.links.length === 1 ? parseReportedFileSize(bypassResult.fileSize) : null);
+      parseReportedFileSize(bypassResult.fileSize);
+    const originalFilename = link.fileName ||
+      (link.name && extractVideoContainer(link.name) ? link.name : undefined) ||
+      (bypassResult.fileName && extractVideoContainer(bypassResult.fileName) ? bypassResult.fileName : undefined) ||
+      null;
+    const container = extractVideoContainer(originalFilename ?? undefined, link.name);
     let streamCheck = {
       status: "unknown",
       supportsStreaming: null as boolean | null,
@@ -395,8 +390,11 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
     if (existing) {
       const changes: Record<string, unknown> = {};
       if (!existing.originUrl && url) changes.originUrl = url;
-      if (!existing.quality && qualityLabel) changes.quality = qualityLabel;
-      if ((!Number(existing.fileSize) || Number(existing.fileSize) <= 0) && fileSize) changes.fileSize = fileSize;
+      if (qualityLabel && existing.quality !== qualityLabel) changes.quality = qualityLabel;
+      if (resolution && existing.resolution !== resolution) changes.resolution = resolution;
+      if (fileSize && Number(existing.fileSize) !== fileSize) changes.fileSize = fileSize;
+      if (container && existing.container !== container) changes.container = container;
+      if (originalFilename && existing.originalFilename !== originalFilename) changes.originalFilename = originalFilename;
       if (!existing.label && link.name) changes.label = link.name;
       if (streamCheck.supportsStreaming !== null) {
         changes.supportsStreaming = streamCheck.supportsStreaming;
@@ -428,8 +426,10 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
         originUrl: url,                               // original bypass page URL for auto-refresh
         label: link.name ?? qualityLabel ?? null,
         quality: qualityLabel,
+        resolution,
         language: language ?? null,
-        container: null,
+        container,
+        originalFilename,
         mimeType: streamCheck.mimeType,
         fileSize,
         duration: null,
@@ -442,7 +442,6 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
         audioLanguages: [],
         subtitleLanguages: [],
         format: null,
-        resolution: null,
       });
       if (source) {
         const stream = streamCheck.supportsStreaming
@@ -452,6 +451,10 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
           id: source.id,
           url: link.url,
           quality: qualityLabel,
+          resolution,
+          container,
+          originalFilename,
+          fileSize,
           supportsStreaming: streamCheck.supportsStreaming,
           ...stream,
         });

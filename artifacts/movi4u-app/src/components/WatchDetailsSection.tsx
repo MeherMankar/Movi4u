@@ -55,6 +55,7 @@ export interface SourceSummary {
   provider?: string | null;
   sourceType?: string | null;
   label?: string | null;
+  originalFilename?: string | null;
   quality?: string | null;
   resolution?: string | null;
   language?: string | null;
@@ -349,6 +350,11 @@ export default function WatchDetailsSection({
             <div className="watch-source-facts" aria-live="polite">
               <span><strong>Download quality:</strong>{" "}{downloadSource.resolution || downloadSource.quality || "Unknown"}</span>
               <span><strong>File size:</strong>{" "}{formatSourceSize(downloadSource.fileSize) || "Not reported"}</span>
+              {downloadSource.originalFilename ? (
+                <span className="watch-source-filename" title={downloadSource.originalFilename}>
+                  <strong>File name:</strong>{" "}{downloadSource.originalFilename}
+                </span>
+              ) : null}
               {downloadSource.language ? (
                 <span><strong>Language:</strong>{" "}{formatLanguageLabel(downloadSource.language)}</span>
               ) : null}

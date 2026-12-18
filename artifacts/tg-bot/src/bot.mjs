@@ -11,7 +11,7 @@ import { parsePrivateMessageLink, videoExtensionFor } from './importSupport.mjs'
 import { getTelegramChatId, parseChannelInput } from './channelInput.mjs';
 import { loadUserbotSession, persistUserbotSession } from './userbotSession.mjs';
 import { parseFileName } from './fileParser.mjs';
-import { parseReportedFileSize } from './sourceMetadata.mjs';
+import { extractVideoContainer, extractVideoQuality, parseReportedFileSize } from './sourceMetadata.mjs';
 import { findTmdbApproval } from './tmdbApproval.mjs';
 import { makeSignedCallback, parseSignedCallback, verifyCallbackPayload } from './callbackSecurity.mjs';
 import {
@@ -1472,7 +1472,16 @@ async function callBypassApi(url, force = false) {
   if (Array.isArray(rawLinks)) {
     for (const item of rawLinks) {
       if (typeof item === 'string') links.push({ url: item });
-      else if (item?.url) links.push({ url: item.url, name: item.name, size: item.size, quality: item.quality });
+      else if (item?.url) {
+        const fileName = item.file_name || item.fileName || item.filename;
+        links.push({
+          url: item.url,
+          name: item.name || item.label || fileName,
+          fileName,
+          size: item.size ?? item.file_size,
+          quality: item.quality || item.resolution,
+        });
+      }
     }
   } else if (typeof rawLinks === 'string') {
     links.push({ url: rawLinks });
@@ -1481,8 +1490,8 @@ async function callBypassApi(url, force = false) {
     success: true,
     service: raw.service || 'unknown',
     title: typeof raw.title === 'string' ? raw.title : undefined,
-    fileName: data.file_name || raw.title || undefined,
-    fileSize: data.file_size || undefined,
+    fileName: data.file_name || data.fileName || data.filename || raw.file_name || raw.filename || raw.title || undefined,
+    fileSize: data.file_size ?? data.fileSize ?? data.size ?? raw.file_size ?? raw.fileSize ?? raw.size ?? undefined,
     links,
     executionTime: raw.execution_time || '',
   };
@@ -1520,12 +1529,6 @@ function extractSaveYear(raw) {
   if (!raw) return undefined;
   const m = raw.match(/\b(19\d{2}|20\d{2})\b/);
   return m ? Number(m[1]) : undefined;
-}
-
-function extractSaveQuality(raw) {
-  if (!raw) return null;
-  const m = raw.match(/\b(2160p|4k|1080p|720p|480p|360p)\b/i);
-  return m ? m[1].toLowerCase() : null;
 }
 
 async function tmdbSaveSearch(title, preferredType, year) {
@@ -1644,20 +1647,28 @@ async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, 
       skipped.push({ url: link.url, reason: 'not HTTP(S)' }); continue;
     }
 
-    const qualityLabel = quality || link.quality || extractSaveQuality(link.name) ||
-      extractSaveQuality(bypass.fileName) || null;
+    const resolution = extractVideoQuality(link.quality, link.fileName, link.name, bypass.fileName);
+    const qualityLabel = link.quality || resolution || quality || null;
     const fileSize = parseReportedFileSize(link.size) ??
-      (bypass.links.length === 1 ? parseReportedFileSize(bypass.fileSize) : null);
+      parseReportedFileSize(bypass.fileSize);
+    const originalFilename = link.fileName ||
+      (link.name && extractVideoContainer(link.name) ? link.name : undefined) ||
+      (bypass.fileName && extractVideoContainer(bypass.fileName) ? bypass.fileName : undefined) ||
+      null;
+    const container = extractVideoContainer(originalFilename, link.name);
     const existing = await findMediaSourceByReference('direct', link.url);
     if (existing) {
       const changes = {};
       if (!existing.originUrl && inputUrl) changes.originUrl = inputUrl;
-      if (!existing.quality && qualityLabel) changes.quality = qualityLabel;
-      if ((!Number(existing.fileSize) || Number(existing.fileSize) <= 0) && fileSize) changes.fileSize = fileSize;
+      if (qualityLabel && existing.quality !== qualityLabel) changes.quality = qualityLabel;
+      if (resolution && existing.resolution !== resolution) changes.resolution = resolution;
+      if (fileSize && Number(existing.fileSize) !== fileSize) changes.fileSize = fileSize;
+      if (container && existing.container !== container) changes.container = container;
+      if (originalFilename && existing.originalFilename !== originalFilename) changes.originalFilename = originalFilename;
       if (!existing.label && link.name) changes.label = link.name;
       if (Object.keys(changes).length) await updateMediaSource(String(existing.id), changes);
       const streamUrl = await generateDirectStreamUrl(mediaId, String(existing.id));
-      saved.push({ id: existing.id, url: link.url, streamUrl, duplicate: true }); continue;
+      saved.push({ id: existing.id, url: link.url, streamUrl, quality: qualityLabel, resolution, container, originalFilename, fileSize, duplicate: true }); continue;
     }
 
     try {
@@ -1669,8 +1680,10 @@ async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, 
         originUrl: inputUrl,                          // original bypass page URL for auto-refresh
         label: link.name ?? qualityLabel ?? null,
         quality: qualityLabel,
+        resolution,
         language: language ?? null,
-        container: null,
+        container,
+        originalFilename,
         mimeType: null,
         fileSize,
         duration: null,
@@ -1686,7 +1699,7 @@ async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, 
       });
       if (source) {
         const streamUrl = await generateDirectStreamUrl(mediaId, String(source.id));
-        saved.push({ id: source.id, url: link.url, streamUrl, quality: qualityLabel, duplicate: false });
+        saved.push({ id: source.id, url: link.url, streamUrl, quality: qualityLabel, resolution, container, originalFilename, fileSize, duplicate: false });
       }
     } catch (err) {
       if (isDuplicateKeyError(err)) {
