@@ -1,5 +1,20 @@
+# Enter shared credentials once here instead of repeating them per service.
+envVarGroups:
+  - name: movi4u-database
+    envVars:
+      - key: MONGO_URI
+        sync: false
+      - key: MONGO_DB_NAME
+        value: movi4u
+  - name: movi4u-media
+    envVars:
+      - key: BYPASS_API_KEY
+        sync: false
+      - key: TMDB_API_KEY
+        sync: false
+
 services:
-  # ── Single service: API server + player frontend + Telegram bot ────────────
+  # ── Web service: API server + player frontend ──────────────────────────────
   - type: web
     name: movi4u-api
     runtime: docker
@@ -13,28 +28,18 @@ services:
         value: production
       - key: PORT
         value: 10000
-      - key: TMDB_API_KEY
-        sync: false
-      # The bot uses this URL to generate watch links — set to this service's URL
-      # e.g. https://he-g1m4.onrender.com
-      - key: PLAYER_URL
-        sync: false
-      - key: MONGO_URI
-        sync: false
-      - key: MONGO_DB_NAME
-        sync: false
-      - key: PUBLIC_APP_URL
-        sync: false
-      - key: API_BASE_URL
-        sync: false
-      - key: MEDIA_STREAM_SECRET
-        sync: false
+      - fromGroup: movi4u-database
+      - fromGroup: movi4u-media
       - key: AUTH_SESSION_SECRET
-        sync: false
+        generateValue: true
+      - key: MEDIA_STREAM_SECRET
+        generateValue: true
       - key: AUTH_OWNER_EMAIL
         sync: false
       - key: AUTH_OWNER_PASSWORD_HASH
         sync: false
+      - key: BOT_INGEST_KEY
+        generateValue: true
       - key: SOURCE_CHECK_TIMEOUT_MS
         value: "10000"
       - key: MAX_CONCURRENT_STREAMS
@@ -56,16 +61,12 @@ services:
         value: production
       - key: PORT
         value: "10000"
-      - key: MONGO_URI
-        sync: false
-      - key: MONGO_DB_NAME
-        sync: false
+      - fromGroup: movi4u-database
+      - fromGroup: movi4u-media
       - key: TELEGRAM_BOT_TOKEN
         sync: false
       - key: CALLBACK_SIGNING_SECRET
-        sync: false
-      - key: TMDB_API_KEY
-        sync: false
+        generateValue: true
       - key: OWNER_ID
         sync: false
       - key: PLAYER_URL
@@ -85,10 +86,7 @@ services:
         value: production
       - key: PORT
         value: "10000"
-      - key: MONGO_URI
-        sync: false
-      - key: MONGO_DB_NAME
-        sync: false
+      - fromGroup: movi4u-database
       - key: TELEGRAM_API_ID
         sync: false
       - key: TELEGRAM_API_HASH
