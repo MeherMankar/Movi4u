@@ -31,6 +31,8 @@ import {
   createIndexingJob,
   getAllChannels,
   getIndexingJobs,
+  getEncryptedUserbotSession,
+  saveEncryptedUserbotSession,
 } from "@workspace/db/mongo";
 
 const apiId = Number(process.env.TELEGRAM_API_ID);
@@ -52,6 +54,10 @@ const storageDir = process.env.MOVIE_STORAGE_DIR
   ? path.resolve(projectRoot, process.env.MOVIE_STORAGE_DIR)
   : path.join(projectRoot, "data", "movies");
 const userbotSessionFile = path.join(storageDir, "telegram-userbot.session");
+const userbotSessionPersistence = {
+  load: getEncryptedUserbotSession,
+  save: saveEncryptedUserbotSession,
+};
 
 if (!Number.isSafeInteger(apiId) || apiId <= 0 || !apiHash) {
   throw new Error("TELEGRAM_API_ID and TELEGRAM_API_HASH are required for the indexer.");
@@ -319,7 +325,7 @@ async function scanJob(job) {
 async function waitForUserbotSession() {
   let waitingLogged = false;
   while (!stopping) {
-    const session = await loadUserbotSession(configuredSession, userbotSessionFile);
+    const session = await loadUserbotSession(configuredSession, userbotSessionFile, userbotSessionPersistence);
     if (session) return session;
     if (!waitingLogged) {
       console.log("[indexer] waiting for owner to sign in with /login");

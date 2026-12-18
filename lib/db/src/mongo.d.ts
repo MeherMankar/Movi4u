@@ -9,6 +9,9 @@ export function getMongoDb(): Promise<Db>;
 export function initializeMongoDatabase(options?: { uri?: string; dbName?: string; serverSelectionTimeoutMS?: number; connectTimeoutMS?: number }): Promise<Db>;
 export function getMongoHealth(): Promise<MongoHealth>;
 export function disconnectMongo(): Promise<void>;
+export function getEncryptedUserbotSession(): Promise<string>;
+export function saveEncryptedUserbotSession(encryptedSession: string): Promise<void>;
+export function deleteEncryptedUserbotSession(): Promise<boolean>;
 
 export function createMediaItem(input: Record<string, unknown>): Promise<Record<string, unknown> | null>;
 export function getMediaItemById(id: string): Promise<Record<string, unknown> | null>;

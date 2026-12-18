@@ -9,7 +9,7 @@ import { TelegramClient } from 'telegram';
 import { StringSession } from 'telegram/sessions/index.js';
 import { parsePrivateMessageLink, videoExtensionFor } from './importSupport.mjs';
 import { getTelegramChatId, parseChannelInput } from './channelInput.mjs';
-import { loadUserbotSession } from './userbotSession.mjs';
+import { loadUserbotSession, persistUserbotSession } from './userbotSession.mjs';
 import { parseFileName } from './fileParser.mjs';
 import { findTmdbApproval } from './tmdbApproval.mjs';
 import { makeSignedCallback, parseSignedCallback, verifyCallbackPayload } from './callbackSecurity.mjs';
@@ -54,6 +54,9 @@ import {
   consumeTelegramCallbackNonce,
   getIndexingJobs,
   retryIndexingJob,
+  getEncryptedUserbotSession,
+  saveEncryptedUserbotSession,
+  deleteEncryptedUserbotSession,
   disconnectMongo,
 } from '@workspace/db/mongo';
 
@@ -80,6 +83,10 @@ const MOVIE_STORAGE_DIR = process.env.MOVIE_STORAGE_DIR
   ? path.resolve(PROJECT_ROOT, process.env.MOVIE_STORAGE_DIR)
   : path.join(PROJECT_ROOT, 'data', 'movies');
 const USERBOT_SESSION_FILE = path.join(MOVIE_STORAGE_DIR, 'telegram-userbot.session');
+const userbotSessionPersistence = {
+  load: getEncryptedUserbotSession,
+  save: saveEncryptedUserbotSession,
+};
 let userbotClientPromise;
 const userbotLoginWaiters = new Map();
 const userbotQrLoginCancellers = new Map();
@@ -560,7 +567,7 @@ async function getUserbotClient() {
   }
   if (!userbotClientPromise) {
     userbotClientPromise = (async () => {
-      const session = await loadUserbotSession(USERBOT_SESSION, USERBOT_SESSION_FILE);
+      const session = await loadUserbotSession(USERBOT_SESSION, USERBOT_SESSION_FILE, userbotSessionPersistence);
       if (!session) throw new Error('Sign in to your Telegram account first with /login.');
       const client = new TelegramClient(new StringSession(session), USERBOT_API_ID, USERBOT_API_HASH, {
         connectionRetries: 5,
@@ -625,7 +632,7 @@ async function runUserbotLogin(ctx, { forceSMS = false, qrLogin = false } = {}) 
   let rejectQrCancellation;
   try {
     if (USERBOT_SESSION) throw new Error('Unset TELEGRAM_USERBOT_SESSION to sign in through this chat.');
-    if (await loadUserbotSession(USERBOT_SESSION, USERBOT_SESSION_FILE)) throw new Error('A userbot session is already saved. Use /logout first.');
+    if (await loadUserbotSession(USERBOT_SESSION, USERBOT_SESSION_FILE, userbotSessionPersistence)) throw new Error('A userbot session is already saved. Use /logout first.');
     client = new TelegramClient(new StringSession(''), USERBOT_API_ID, USERBOT_API_HASH, {
       connectionRetries: 5,
     });
@@ -696,14 +703,17 @@ async function runUserbotLogin(ctx, { forceSMS = false, qrLogin = false } = {}) 
     }
 
     const session = client.session.save();
-    await mkdir(MOVIE_STORAGE_DIR, { recursive: true });
+    await persistUserbotSession(session, userbotSessionPersistence);
     const temporaryFile = `${USERBOT_SESSION_FILE}.${randomUUID()}.tmp`;
     try {
+      await mkdir(MOVIE_STORAGE_DIR, { recursive: true });
       await writeFile(temporaryFile, session, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
       await rename(temporaryFile, USERBOT_SESSION_FILE);
     } catch (error) {
-      await rm(temporaryFile, { force: true });
-      throw error;
+      await rm(temporaryFile, { force: true }).catch((cleanupError) => {
+        console.warn('[userbot login] Temporary session-file cleanup failed.', cleanupError?.message || cleanupError);
+      });
+      console.warn('[userbot login] Session is safely stored in MongoDB, but the local backup could not be written.', error?.message || error);
     }
 
     userbotClientPromise = Promise.resolve(client);
@@ -999,7 +1009,7 @@ bot.command('account', async (ctx) => {
   }
 
   try {
-    const savedSession = await loadUserbotSession(USERBOT_SESSION, USERBOT_SESSION_FILE);
+    const savedSession = await loadUserbotSession(USERBOT_SESSION, USERBOT_SESSION_FILE, userbotSessionPersistence);
     if (!savedSession) {
       return ctx.reply('No Telegram userbot account is connected. Use /login to connect one.');
     }
@@ -1054,6 +1064,7 @@ bot.command('logout', async (ctx) => {
     }
   }
   userbotClientPromise = undefined;
+  await deleteEncryptedUserbotSession();
   await rm(USERBOT_SESSION_FILE, { force: true });
   await ctx.reply('✅ Telegram account disconnected and its saved session removed.');
 });
@@ -2366,6 +2377,7 @@ bot.api.setMyCommands([
   { command: 'browse',         description: '📂 Browse indexed media' },
   { command: 'web',            description: '🌐 Open Movi4u in a browser' },
   { command: 'login',          description: '🔐 Connect Telegram account (QR: /login qr)' },
+  { command: 'account',        description: '👤 Show connected Telegram account' },
   { command: 'logout',         description: '🚪 Disconnect Telegram account' },
   { command: 'import',         description: '📤 Import private-channel video (owner)' },
   { command: 'save',           description: '📥 Index a direct URL (owner)' },

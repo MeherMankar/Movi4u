@@ -10,11 +10,11 @@ The combined service requires:
 - `TELEGRAM_BOT_TOKEN`, `OWNER_ID`, `TELEGRAM_API_ID`, and `TELEGRAM_API_HASH`
 - `AUTH_OWNER_EMAIL` and `AUTH_OWNER_PASSWORD_HASH`
 - `BYPASS_API_KEY` for bot URL ingestion
-- Production signing secrets; Render generates these in the Blueprint
+- Production signing secrets, including `TELEGRAM_SESSION_ENCRYPTION_KEY`; Render generates these in the Blueprint
 
 Render also supplies the API port and public URL. Its shared environment groups avoid entering MongoDB, bypass, and TMDB credentials separately for each process.
 
-Sign in to the user account through the bot's `/login` command; the indexer reads the session file the bot saves. Use `/account` in the bot's private chat to see which Telegram account is connected; `/logout` disconnects it so `/login` can connect a different account. Only one userbot account is supported at a time. On an ephemeral host, sign in again after a restart unless persistent storage is configured. Run only one combined deployment for a Telegram bot token. Stop any previous separate bot/indexer services before deploying this configuration, or Telegram polling can conflict.
+Sign in to the user account through the bot's `/login` command; the session is encrypted in MongoDB so it survives container restarts and redeploys. The indexer reads this persistent copy and can migrate an existing session file on first start. Keep `TELEGRAM_SESSION_ENCRYPTION_KEY` unchanged or the stored session cannot be decrypted. Use `/account` in the bot's private chat to see which Telegram account is connected; `/logout` disconnects it so `/login` can connect a different account. Only one userbot account is supported at a time. Run only one combined deployment for a Telegram bot token. Stop any previous separate bot/indexer services before deploying this configuration, or Telegram polling can conflict.
 
 The indexer automatically syncs only channels explicitly approved with `/addchannel` (or added by the owner through the API) every 15 minutes by default. In the bot's private chat, use `/addchannel`, then forward a post from the channel or send its `t.me` link, username, or numeric ID. `/channels` lists accessible chats without approving them; use `/removechannel` to remove one from the scan list. Set `INDEXER_AUTO_SCAN_INTERVAL_MS` to change the interval in milliseconds.
 

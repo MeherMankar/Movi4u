@@ -42,6 +42,8 @@ services:
         sync: false
       - key: CALLBACK_SIGNING_SECRET
         generateValue: true
+      - key: TELEGRAM_SESSION_ENCRYPTION_KEY
+        generateValue: true
       - key: BOT_INGEST_KEY
         generateValue: true
       - key: OWNER_ID
