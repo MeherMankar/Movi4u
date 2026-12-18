@@ -164,16 +164,20 @@ async function resolveRegisteredSources(tmdbId: string, type: string, sourceId?:
     if (playback.playbackType === 'telegram') {
       const streamUrl = playback.streamUrl as string | undefined;
       if (!streamUrl) return null;
+      const fallbackUsed = playback.sourceId && playback.sourceId !== source.id;
       return {
         resolvedMediaId,
+        playbackToken: playback.playbackToken,
+        fallbackUsed: Boolean(fallbackUsed),
         src: `${API_BASE}${streamUrl.replace(/^\/api/, '')}`,
         mimeType: playback.mimeType || 'video/mp4',
         sources,
-        activeSource: source,
+        activeSource: fallbackUsed ? sources.find((item) => item.id === playback.sourceId) || source : source,
       };
     }
     if (playback.playbackType === 'direct' && playback.streamUrl) {
-      return { resolvedMediaId, src: `${API_BASE}${String(playback.streamUrl).replace(/^\/api/, '')}`, mimeType: playback.mimeType || 'video/mp4', sources, activeSource: source };
+      const fallbackUsed = playback.sourceId && playback.sourceId !== source.id;
+      return { resolvedMediaId, playbackToken: playback.playbackToken, fallbackUsed: Boolean(fallbackUsed), src: `${API_BASE}${String(playback.streamUrl).replace(/^\/api/, '')}`, mimeType: playback.mimeType || 'video/mp4', sources, activeSource: fallbackUsed ? sources.find((item) => item.id === playback.sourceId) || source : source };
     }
     return null;
   } catch {
@@ -767,6 +771,7 @@ function EpisodePanel({ tmdbId, currentSeason, currentEpisode, onSelect, onClose
 
 interface PlayerProps {
   mediaId?: string;
+  playbackToken?: string;
   hlsSrc?: string;
   directSrc?: string;
   directMimeType: ImportedVideoMimeType;
@@ -805,6 +810,8 @@ interface PlayerProps {
   libraryError: string;
   initialPosition: number;
   onPlaybackUpdate: (position: number, duration: number) => void;
+  fallbackNotice: string;
+  onRetry: () => void;
   registeredSources: RegisteredSourceOption[];
   activeRegisteredSource: RegisteredSourceOption | null;
   onRegisteredSourceSelect: (source: RegisteredSourceOption) => void;
@@ -812,7 +819,7 @@ interface PlayerProps {
 
 function CinePlayer(props: PlayerProps) {
   const {
-    mediaId, hlsSrc, directSrc, directMimeType, p2pVideoRef, poster, title,
+    mediaId, playbackToken, hlsSrc, directSrc, directMimeType, p2pVideoRef, poster, title,
     canP2P, p2pActive, p2pProgress, p2pSpeed, onP2P, qualities, activeQ, onQuality,
     isTV, currentSeason, currentEpisode, hasNextEpisode, onNextEpisode, onOpenEpisodes,
     showEpisodePanel, tmdbId, onSelectEpisode, onCloseEpisodePanel,
@@ -820,6 +827,8 @@ function CinePlayer(props: PlayerProps) {
     isLiked, isWatchlisted, onToggleLike, onToggleWatchlist, onOpenLibrary, libraryError,
     initialPosition,
     onPlaybackUpdate,
+    fallbackNotice,
+    onRetry,
     registeredSources, activeRegisteredSource, onRegisteredSourceSelect,
   } = props;
 
@@ -833,7 +842,7 @@ function CinePlayer(props: PlayerProps) {
     setSubtitleTracks([]);
     setSelectedSubtitle("off");
     if (!mediaId) return;
-    fetch(`${API_BASE}/media/${encodeURIComponent(mediaId)}/subtitles`, { credentials: "include" })
+    fetch(`${API_BASE}/media/${encodeURIComponent(mediaId)}/subtitles?token=${encodeURIComponent(playbackToken || "")}`, { credentials: "include" })
       .then((response) => response.ok ? response.json() : { tracks: [] })
       .then((data) => {
         const tracks = Array.isArray(data.tracks) ? data.tracks : [];
@@ -842,7 +851,7 @@ function CinePlayer(props: PlayerProps) {
         setSelectedSubtitle(defaultTrack?.id || "off");
       })
       .catch(() => setSubtitleTracks([]));
-  }, [mediaId]);
+  }, [mediaId, playbackToken]);
 
   useEffect(() => { setPlaybackError(false); }, [hlsSrc, directSrc]);
 
@@ -967,7 +976,7 @@ function CinePlayer(props: PlayerProps) {
           <track
             key={track.id}
             kind="subtitles"
-            src={`${API_BASE}/media/${encodeURIComponent(mediaId || "")}/subtitles/${encodeURIComponent(track.id)}/content`}
+            src={`${API_BASE}/media/${encodeURIComponent(mediaId || "")}/subtitles/${encodeURIComponent(track.id)}/content?token=${encodeURIComponent(playbackToken || "")}`}
             srcLang={track.language}
             label={track.label}
             default={track.default === true}
@@ -982,6 +991,9 @@ function CinePlayer(props: PlayerProps) {
           filter: 'blur(24px) brightness(0.15)',
         }} />
       )}
+      {fallbackNotice && (
+        <div className="cine-fallback-notice" role="status">{fallbackNotice}</div>
+      )}
 
       {/* Video + Vidstack's DefaultVideoLayout (controls, center play, progress, settings) */}
       <MediaProvider />
@@ -992,6 +1004,7 @@ function CinePlayer(props: PlayerProps) {
           <strong>This video could not be played in this browser.</strong>
           <span>Playback depends on the audio and video codecs inside the file, not just its extension. Try another browser or a player such as VLC.</span>
           {directSrc && <a href={directSrc} download>Download video</a>}
+          <button type="button" onClick={onRetry}>Retry playback</button>
         </div>
       )}
 
@@ -1370,6 +1383,8 @@ export default function App() {
   const [registeredSources, setRegisteredSources] = useState<RegisteredSourceOption[]>([]);
   const [activeRegisteredSource, setActiveRegisteredSource] = useState<RegisteredSourceOption | null>(null);
   const [resolvedMediaId, setResolvedMediaId] = useState<string>(mediaId);
+  const [playbackToken, setPlaybackToken] = useState<string>("");
+  const [fallbackNotice, setFallbackNotice] = useState("");
   const [directMimeType,  setDirectMimeType] = useState<ImportedVideoMimeType>('video/mp4');
   const [autoFs,          setAutoFs]         = useState(false);
   const vidlinkUrlRef = useRef<string>('');
@@ -1504,6 +1519,8 @@ export default function App() {
     const registered = await resolveRegisteredSources(tmdbId, type, undefined, mediaId);
     if (registered) {
       setResolvedMediaId(registered.resolvedMediaId || mediaId);
+      setPlaybackToken(registered.playbackToken || "");
+      setFallbackNotice(registered.fallbackUsed ? "A backup authorized source is being used." : "");
       setDirectMimeType(registered.mimeType);
       setDirectSrc(registered.src);
       setRegisteredSources(registered.sources || []);
@@ -1591,6 +1608,8 @@ export default function App() {
     const registered = await resolveRegisteredSources(tmdbId, type, source.id, mediaId);
     if (!registered) return;
     setResolvedMediaId(registered.resolvedMediaId || mediaId);
+    setPlaybackToken(registered.playbackToken || "");
+    setFallbackNotice(registered.fallbackUsed ? "A backup authorized source is being used." : "");
     setDirectMimeType(registered.mimeType);
     setDirectSrc(registered.src);
     setHlsSrc('');
@@ -1598,6 +1617,11 @@ export default function App() {
     setPlayerMode('vidstack');
     setActiveRegisteredSource(source);
   }, [tmdbId, type]);
+
+  const retryPlayback = useCallback(async () => {
+    if (!activeRegisteredSource) return;
+    await selectRegisteredSource(activeRegisteredSource);
+  }, [activeRegisteredSource, selectRegisteredSource]);
 
   useEffect(() => {
     if (hasMedia) load(initSeason, initEpisode);
@@ -1721,6 +1745,7 @@ export default function App() {
   return (
     <CinePlayer
       mediaId={resolvedMediaId || undefined}
+      playbackToken={playbackToken || undefined}
       hlsSrc={hlsSrc || undefined}
       directSrc={directSrc || undefined}
       directMimeType={directMimeType}
@@ -1755,6 +1780,8 @@ export default function App() {
       libraryError={libraryError}
       initialPosition={Number.isFinite(initPosition) ? initPosition : 0}
       onPlaybackUpdate={updatePlayback}
+      fallbackNotice={fallbackNotice}
+      onRetry={retryPlayback}
       registeredSources={registeredSources}
       activeRegisteredSource={activeRegisteredSource}
       onRegisteredSourceSelect={selectRegisteredSource}

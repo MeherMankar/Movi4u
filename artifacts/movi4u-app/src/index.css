@@ -1945,6 +1945,7 @@ button {
 }
 
 /* ── Vidstack Player & Overlays ────────────────────────────────────── */
+.cine-fallback-notice { position:absolute; z-index:51; top:64px; left:50%; transform:translateX(-50%); max-width:min(420px,calc(100% - 24px)); padding:8px 12px; border:1px solid #4a4a4a; border-radius:6px; background:#151515e6; color:#e5e5e5; font-size:12px; }
 .cine-media-player {
   position: fixed !important;
   inset: 0 !important;

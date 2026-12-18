@@ -3,6 +3,10 @@ import { z } from "zod";
 import { convertSrtToVtt, validateVtt } from "../lib/subtitles";
 import { getMediaItemById, getMediaSourceById } from "@workspace/db/mongo";
 import { assertPublicDestination } from "../lib/sourceAdapters";
+import { optionalAuth, type AuthenticatedRequest } from "../lib/auth";
+import { verifyPlaybackToken } from "../lib/playbackToken";
+import { getPlaybackSession } from "@workspace/db/mongo";
+import { createHash } from "node:crypto";
 
 const router: IRouter = Router();
 
@@ -31,6 +35,31 @@ function subtitleTracks(media: Record<string, unknown> | null): SubtitleTrackMet
     Boolean(track && typeof track === "object" && typeof (track as Record<string, unknown>).id === "string")) : [];
 }
 
+async function authorizeSubtitleRequest(req: AuthenticatedRequest, res: import("express").Response, mediaId: string) {
+  const token = typeof req.query.token === "string" ? req.query.token : "";
+  if (!token) {
+    res.status(401).json({ error: "Playback authorization is required." });
+    return null;
+  }
+  const playbackUserId = req.authUser?.id || "anonymous";
+  const claims = verifyPlaybackToken(token, mediaId, undefined);
+  if (!claims || claims.userId !== playbackUserId) {
+    res.status(401).json({ error: "Invalid playback authorization." });
+    return null;
+  }
+  const session = await getPlaybackSession(createHash("sha256").update(token).digest("hex"));
+  if (!session || session.mediaId !== mediaId || session.userId !== playbackUserId) {
+    res.status(401).json({ error: "Playback authorization expired or revoked." });
+    return null;
+  }
+  const source = await getMediaSourceById(claims.sourceId);
+  if (!source || String(source.mediaId) !== mediaId) {
+    res.status(403).json({ error: "Subtitle track source is not authorized." });
+    return null;
+  }
+  return claims;
+}
+
 router.post("/subtitles/convert", (req, res) => {
   const parsed = subtitleSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -52,8 +81,9 @@ router.post("/subtitles/convert", (req, res) => {
   }
 });
 
-router.get("/media/:mediaId/subtitles", async (req, res) => {
+router.get("/media/:mediaId/subtitles", optionalAuth, async (req: AuthenticatedRequest, res) => {
   const mediaId = String(req.params.mediaId || "");
+  if (!await authorizeSubtitleRequest(req, res, mediaId)) return;
   const media = await getMediaItemById(mediaId);
   if (!media) {
     res.status(404).json({ error: "Media item not found." });
@@ -83,9 +113,10 @@ router.get("/media/:mediaId/subtitles", async (req, res) => {
   res.json({ tracks: safeTracks });
 });
 
-router.get("/media/:mediaId/subtitles/:trackId/content", async (req, res) => {
+router.get("/media/:mediaId/subtitles/:trackId/content", optionalAuth, async (req: AuthenticatedRequest, res) => {
   const mediaId = String(req.params.mediaId || "");
   const trackId = String(req.params.trackId || "");
+  if (!await authorizeSubtitleRequest(req, res, mediaId)) return;
   const media = await getMediaItemById(mediaId);
   if (!media) {
     res.status(404).json({ error: "Media item not found." });
