@@ -451,4 +451,40 @@ test("source selector exposes multiple indexed quality variants", async ({ page 
         .toBeGreaterThanOrEqual(layout.primaryBottom);
     }
   }
+
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const navbarLayer = await page.evaluate(() => {
+    const shell = document.querySelector<HTMLElement>(".m4u-page-shell")!;
+    const navbar = document.querySelector<HTMLElement>(".m4u-navbar")!;
+    const player = document.querySelector<HTMLElement>(".cine-media-player")!;
+    const alert = document.createElement("div");
+    alert.className = "cine-playback-error";
+    alert.innerHTML = "<strong>Playback error</strong><span>Test alert</span>";
+    player.append(alert);
+
+    shell.scrollTop = 0;
+    const navbarBeforeScroll = navbar.getBoundingClientRect();
+    const playerBeforeScroll = player.getBoundingClientRect();
+    shell.scrollTop += playerBeforeScroll.top + playerBeforeScroll.height / 2 -
+      (navbarBeforeScroll.top + navbarBeforeScroll.height / 2);
+
+    const navbarRect = navbar.getBoundingClientRect();
+    const alertRect = alert.getBoundingClientRect();
+    const overlapLeft = Math.max(navbarRect.left, alertRect.left);
+    const overlapTop = Math.max(navbarRect.top, alertRect.top);
+    const overlapRight = Math.min(navbarRect.right, alertRect.right);
+    const overlapBottom = Math.min(navbarRect.bottom, alertRect.bottom);
+    const overlaps = overlapLeft < overlapRight && overlapTop < overlapBottom;
+    const topElement = overlaps
+      ? document.elementFromPoint((overlapLeft + overlapRight) / 2, (overlapTop + overlapBottom) / 2)
+      : null;
+    const navbarIsOnTop = topElement ? navbar.contains(topElement) : false;
+    const navbarZIndex = Number.parseInt(getComputedStyle(navbar).zIndex, 10);
+    const alertZIndex = Number.parseInt(getComputedStyle(alert).zIndex, 10);
+    alert.remove();
+    return { overlaps, navbarIsOnTop, navbarZIndex, alertZIndex };
+  });
+  expect(navbarLayer.overlaps).toBe(true);
+  expect(navbarLayer.navbarIsOnTop).toBe(true);
+  expect(navbarLayer.navbarZIndex).toBeGreaterThan(navbarLayer.alertZIndex);
 });

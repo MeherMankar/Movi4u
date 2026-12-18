@@ -232,7 +232,7 @@ button {
 .m4u-navbar {
   position: sticky;
   top: 0;
-  z-index: 30;
+  z-index: 70;
   border-bottom: 1px solid var(--catalog-line);
   background: var(--catalog-glass);
   backdrop-filter: blur(18px);
@@ -2756,6 +2756,7 @@ video {
 .watch-stage,
 .watch-iframe-wrap {
   position: relative;
+  isolation: isolate;
   width: 100%;
   aspect-ratio: 16 / 9;
   overflow: hidden;
