@@ -9,14 +9,12 @@ import { logger } from "./lib/logger";
 import cookieParser from "cookie-parser";
 import { createRateLimiter } from "./lib/rateLimit";
 import helmet from "helmet";
+import { isCorsOriginAllowed, parseCorsOrigins } from "./lib/corsConfig";
 
 const app: Express = express();
 const trustedProxyHops = Number(process.env.TRUST_PROXY_HOPS || 0);
 app.set("trust proxy", Number.isSafeInteger(trustedProxyHops) && trustedProxyHops > 0 && trustedProxyHops <= 3 ? trustedProxyHops : false);
-const corsOrigins = (process.env.PUBLIC_APP_URL || "")
-  .split(",")
-  .map((origin) => origin.trim())
-  .filter(Boolean);
+const corsOrigins = parseCorsOrigins(process.env.PUBLIC_APP_URL);
 const apiLimiter = createRateLimiter({
   windowMs: Number(process.env.API_RATE_WINDOW_MS || 15 * 60 * 1000),
   limit: Number(process.env.API_RATE_LIMIT || 300),
@@ -66,8 +64,7 @@ app.use((_req, res, next) => {
 });
 app.use(cors({
   origin(origin, callback) {
-    if (!origin || corsOrigins.length === 0) return callback(null, true);
-    callback(null, corsOrigins.includes(origin));
+    callback(null, isCorsOriginAllowed(origin, corsOrigins, corsOrigins.length === 0));
   },
   credentials: true,
 }));

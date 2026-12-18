@@ -15,29 +15,27 @@ shutdown() {
 trap 'shutdown TERM' TERM
 trap 'shutdown INT' INT
 
-# Bot polling is disabled unless explicitly enabled or left at the compatible default.
-if [ "${RUN_BOT:-${ENABLE_TELEGRAM_BOT:-true}}" = "true" ]; then
+role_output="$(node scripts/serviceRoles.mjs --shell)" || exit $?
+eval "$role_output"
+
+case "$MOVI4U_SERVICE_ROLE" in
+api)
+  node --enable-source-maps artifacts/api-server/dist/index.mjs &
+  api_pid=$!
+  wait "$api_pid"
+  ;;
+bot)
   node artifacts/tg-bot/src/bot.mjs &
   bot_pid=$!
-fi
-
-if [ "${RUN_INDEXER:-${ENABLE_TELEGRAM_INDEXER:-false}}" = "true" ]; then
+  wait "$bot_pid"
+  ;;
+indexer)
   node artifacts/tg-bot/src/indexer.mjs &
   indexer_pid=$!
-fi
-
-if [ "${RUN_API:-true}" = "false" ]; then
-  status=0
-  if [ -n "$bot_pid" ]; then
-    wait "$bot_pid" || status=$?
-  fi
-  if [ -n "$indexer_pid" ]; then
-    wait "$indexer_pid" || status=$?
-  fi
-  exit "$status"
-fi
-
-# Start the API server in the foreground (main process — handles health checks)
-node --enable-source-maps artifacts/api-server/dist/index.mjs &
-api_pid=$!
-wait "$api_pid"
+  wait "$indexer_pid"
+  ;;
+*)
+  echo "Invalid resolved service role." >&2
+  exit 1
+  ;;
+esac

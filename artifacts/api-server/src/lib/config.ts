@@ -17,19 +17,19 @@ const integerSchema = (minimum: number, maximum: number) =>
 
 export function validateProductionConfig() {
   const production = process.env.NODE_ENV === "production";
+  const deploymentEnvironment = process.env.DEPLOYMENT_ENV || (production ? "production" : "development");
+  if (!["development", "staging", "production", "test"].includes(deploymentEnvironment)) {
+    throw new Error("DEPLOYMENT_ENV must be development, staging, production, or test.");
+  }
   if (!process.env.MONGO_URI) throw new Error("MONGO_URI is required.");
-  if (!process.env.MONGO_DB_NAME) {
+  if ((deploymentEnvironment === "staging" || deploymentEnvironment === "production") && !process.env.MONGO_DB_NAME) {
+    throw new Error(`MONGO_DB_NAME is required for ${deploymentEnvironment}.`);
+  }
+  if (deploymentEnvironment === "development" && !process.env.MONGO_DB_NAME) {
     process.env.MONGO_DB_NAME = "movi4u";
   }
 
-  if (process.env.PUBLIC_APP_URL) {
-    try {
-      const url = new URL(process.env.PUBLIC_APP_URL);
-      if (!["http:", "https:"].includes(url.protocol)) throw new Error();
-    } catch {
-      throw new Error("PUBLIC_APP_URL must be a valid HTTP(S) URL.");
-    }
-  }
+  validateCorsOrigins(process.env.PUBLIC_APP_URL, deploymentEnvironment);
 
   const numeric = z.object({
     PORT: integerSchema(1, 65535),
@@ -68,4 +68,28 @@ export function validateProductionConfig() {
     if (!process.env.AUTH_OWNER_PASSWORD_HASH!.startsWith("$2")) throw new Error("AUTH_OWNER_PASSWORD_HASH must be a bcrypt hash.");
   }
   return numeric;
+}
+
+export function validateCorsOrigins(value: string | undefined, deploymentEnvironment = process.env.DEPLOYMENT_ENV || (process.env.NODE_ENV === "production" ? "production" : "development")) {
+  if (deploymentEnvironment === "production" || deploymentEnvironment === "staging") {
+    if (!value?.trim()) throw new Error(`PUBLIC_APP_URL is required for ${deploymentEnvironment}.`);
+  }
+  if (!value?.trim()) return [];
+  const origins = value.split(",").map((origin) => origin.trim()).filter(Boolean);
+  for (const origin of origins) {
+    let url: URL;
+    try {
+      url = new URL(origin);
+    } catch {
+      throw new Error("PUBLIC_APP_URL contains a malformed origin.");
+    }
+    const normalizedOrigin = origin.endsWith("/") ? origin.slice(0, -1) : origin;
+    if (!["http:", "https:"].includes(url.protocol) || url.origin !== normalizedOrigin || url.pathname !== "/" || url.search || url.hash) {
+      throw new Error("PUBLIC_APP_URL must contain valid HTTP(S) origins without paths.");
+    }
+    if (deploymentEnvironment === "production" && url.protocol !== "https:") {
+      throw new Error("PUBLIC_APP_URL production origins must use HTTPS.");
+    }
+  }
+  return [...new Set(origins)];
 }
