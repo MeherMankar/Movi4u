@@ -48,6 +48,47 @@ export type BypassResponse = BypassResult | BypassError;
 const BYPASS_API_BASE = process.env.BYPASS_API_URL?.replace(/\/$/, "") ?? "https://api.betafiles.qzz.io";
 const BYPASS_API_KEY = process.env.BYPASS_API_KEY ?? "";
 const BYPASS_TIMEOUT_MS = Number(process.env.BYPASS_TIMEOUT_MS ?? 30_000);
+const BYPASS_SERVICE_HOST_LABELS = new Set([
+  "akirabox",
+  "buzzheavier",
+  "devuploads",
+  "dotflix",
+  "drivenext",
+  "driveseed",
+  "filepress",
+  "fuckingfast",
+  "gdflix",
+  "gdshare",
+  "gofile",
+  "hubcloud",
+  "hubdrive",
+  "nexdrive",
+  "oladrive",
+  "tendrive",
+  "terabox",
+  "tmbcloud",
+  "toxcloud",
+  "transfer",
+  "vikingfile",
+  "wildshare",
+  "zdrive",
+]);
+
+function isSupportedBypassUrl(rawUrl: string): boolean {
+  try {
+    const url = new URL(rawUrl);
+    if (
+      !["http:", "https:"].includes(url.protocol) ||
+      url.username ||
+      url.password
+    ) return false;
+
+    const labels = url.hostname.toLowerCase().replace(/\.$/, "").split(".");
+    return labels.length >= 2 && BYPASS_SERVICE_HOST_LABELS.has(labels[labels.length - 2]);
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Normalises the raw `data.links` field, which varies by service:
@@ -116,6 +157,13 @@ function normaliseLinks(data: Record<string, unknown> | null | undefined, root: 
  * Throws on network errors; returns a BypassError on API-level failures.
  */
 export async function bypassUrl(url: string, opts: { force?: boolean } = {}): Promise<BypassResponse> {
+  if (!isSupportedBypassUrl(url)) {
+    return {
+      success: false,
+      error: "This host is not supported by the configured bypass service.",
+      errorCode: "unsupported_host",
+    };
+  }
   if (!BYPASS_API_KEY) {
     throw new Error("BYPASS_API_KEY is not configured.");
   }

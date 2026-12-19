@@ -35,3 +35,46 @@ test("normalizes bypass file name, size, per-link quality and size", async () =>
     globalThis.fetch = originalFetch;
   }
 });
+
+test("does not call the bypass API for unrecognized hosts", async () => {
+  const originalFetch = globalThis.fetch;
+  let requestCount = 0;
+  globalThis.fetch = (async () => {
+    requestCount += 1;
+    return new Response("{}", { status: 200 });
+  }) as typeof fetch;
+
+  try {
+    const unrecognized = await bypassUrl("https://example.com/file");
+    const deceptiveSubdomain = await bypassUrl("https://gofile.io.attacker.example/file");
+    const unsupportedScheme = await bypassUrl("javascript:alert(1)");
+
+    assert.equal(unrecognized.success, false);
+    assert.equal(deceptiveSubdomain.success, false);
+    assert.equal(unsupportedScheme.success, false);
+    assert.equal(requestCount, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("allows recognized provider hosts to reach the configured bypass API", async () => {
+  const originalFetch = globalThis.fetch;
+  let requestUrl = "";
+  globalThis.fetch = (async (input) => {
+    requestUrl = String(input);
+    return new Response(JSON.stringify({
+      success: true,
+      service: "gofile",
+      data: { links: ["https://downloads.example/file"] },
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+  }) as typeof fetch;
+
+  try {
+    const result = await bypassUrl("https://www.gofile.io/d/example");
+    assert.equal(result.success, true);
+    assert.equal(requestUrl, "https://api.betafiles.qzz.io/api/bypass");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
