@@ -33,7 +33,7 @@ import {
   requiresProviderPageResolution,
   TelegramMediaAdapter,
 } from "../lib/sourceAdapters";
-import { extractVideoQuality, isCamOrTheaterPrint, rankVideoQualityLinks } from "../lib/sourceMetadata";
+import { extractVideoQuality, isCamOrTheaterPrint, rankVideoQualityLinks, sameVideoQuality } from "../lib/sourceMetadata";
 import { telegramExternalUrl } from "../lib/telegramStream";
 import { logger } from "../lib/logger";
 
@@ -359,6 +359,7 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
 
   let provider = String(source.provider);
   const requestedSourceId = sourceId;
+  const requestedQualitySource = source;
 
   let reference = String(source.sourceReference);
   const adapter = findSourceAdapter(provider, reference);
@@ -463,6 +464,7 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
       const candidates = (await getMediaSourcesByMediaId(mediaId))
         .filter((candidate) =>
           String(candidate.id) !== requestedSourceId &&
+          sameVideoQuality(requestedQualitySource, candidate) &&
           candidate.isActive !== false &&
           candidate.isAvailable !== false &&
           candidate.supportsStreaming !== false &&

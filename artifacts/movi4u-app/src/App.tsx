@@ -204,6 +204,11 @@ async function authorizeRegisteredSource(
   const streamUrl = typeof playback.streamUrl === 'string' ? playback.streamUrl : '';
   if (!streamUrl || !['direct', 'telegram'].includes(playback.playbackType)) return null;
   const activeSource = sources.find((item) => item.id === playback.sourceId) || source;
+  const requestedHeight = registeredSourceHeight(source);
+  if (requestedHeight > 0 && registeredSourceHeight(activeSource) !== requestedHeight) {
+    console.warn(`Playback authorization changed quality from ${requestedHeight}p to ${registeredSourceHeight(activeSource)}p.`);
+    return null;
+  }
   return {
     source: { ...activeSource, supportsStreaming: true },
     src: `${API_BASE}${streamUrl.replace(/^\/api/, '')}`,

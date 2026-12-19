@@ -45,6 +45,18 @@ export function extractVideoQuality(...values: Array<string | undefined>): strin
   return null;
 }
 
+export function sameVideoQuality(
+  left: { resolution?: unknown; quality?: unknown; originalFilename?: unknown },
+  right: { resolution?: unknown; quality?: unknown; originalFilename?: unknown },
+): boolean {
+  const qualityOf = (source: typeof left) => extractVideoQuality(
+    typeof source.resolution === "string" ? source.resolution : undefined,
+    typeof source.quality === "string" ? source.quality : undefined,
+    typeof source.originalFilename === "string" ? source.originalFilename : undefined,
+  );
+  return qualityOf(left) === qualityOf(right);
+}
+
 export interface VideoQualityLink {
   quality?: string;
   name?: string;

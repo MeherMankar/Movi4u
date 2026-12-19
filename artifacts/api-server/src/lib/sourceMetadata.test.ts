@@ -6,6 +6,7 @@ import {
   isCamOrTheaterPrint,
   parseReportedFileSize,
   rankVideoQualityLinks,
+  sameVideoQuality,
 } from "./sourceMetadata";
 
 test("parses reported byte and unit-based file sizes", () => {
@@ -19,6 +20,19 @@ test("extracts resolution and container metadata from bypass filenames", () => {
   const filename = "Por.Thozil.2023.1440p.SONY.WEB-DL.Tamil.DDP.5.1.Atmos.448K.HEVC.H265-JeRi.mkv";
   assert.equal(extractVideoQuality(filename), "1440p");
   assert.equal(extractVideoContainer(filename), "mkv");
+});
+
+test("playback fallback matching never crosses video resolutions", () => {
+  assert.equal(
+    sameVideoQuality({ resolution: "1080p", originalFilename: "Movie.1080p.mkv" }, { quality: "1080p" }),
+    true,
+  );
+  assert.equal(
+    sameVideoQuality({ resolution: "1080p" }, { resolution: "480p" }),
+    false,
+  );
+  assert.equal(sameVideoQuality({}, {}), true);
+  assert.equal(sameVideoQuality({}, { quality: "720p" }), false);
 });
 
 test("refresh candidates keep the indexed resolution and prefer matching bypass links", () => {

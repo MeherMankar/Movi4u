@@ -516,6 +516,7 @@ test("player exposes one rendition per quality plus adaptive Auto", async ({ pag
       media: { id: "media-453395" },
       sources: [
         { id: "source-1080", provider: "direct", sourceType: "direct_https", quality: "1440p", resolution: "1440p", language: "Hindi", label: "Instant DL", fileSize: Math.round(3.89 * 1024 ** 3), originalFilename: "Por.Thozil.2023.1440p.SONY.WEB-DL.Tamil.DDP.5.1.Atmos.448K.HEVC.H265-JeRi.mkv", supportsStreaming: false },
+        { id: "source-stream-1080", provider: "telegram", sourceType: "telegram", quality: "1080p", resolution: "1080p", language: "Hindi", container: "mp4", fileSize: 2 * 1024 ** 3, supportsStreaming: true },
         { id: "source-720", provider: "telegram", sourceType: "telegram", quality: "720p", resolution: "720p", language: "English", container: "mkv", fileSize: 1024 ** 3, label: "Ramayan", supportsStreaming: true },
         { id: "source-480-a", provider: "direct", sourceType: "direct_https", quality: "480p", resolution: "480p", language: "Hindi", label: "mobile A", supportsStreaming: true },
         { id: "source-480-b", provider: "direct", sourceType: "direct_https", quality: "480p", resolution: "480p", language: "Hindi", label: "mobile B", supportsStreaming: true },
@@ -602,26 +603,39 @@ test("player exposes one rendition per quality plus adaptive Auto", async ({ pag
   await page.goto("/?type=movie&id=453395&title=Ramayan");
   const player = page.locator("movi-player");
   const qualityRungs = player.locator(":scope > source");
-  await expect(qualityRungs).toHaveCount(2);
-  await expect(qualityRungs.nth(0)).toHaveAttribute("data-height", "720");
-  await expect(qualityRungs.nth(1)).toHaveAttribute("data-height", "480");
+  await expect(qualityRungs).toHaveCount(3);
+  await expect(qualityRungs.nth(0)).toHaveAttribute("data-height", "1080");
+  await expect(qualityRungs.nth(1)).toHaveAttribute("data-height", "720");
+  await expect(qualityRungs.nth(2)).toHaveAttribute("data-height", "480");
   await expect(qualityRungs.nth(0)).toHaveAttribute("data-bandwidth", /^\d+$/);
   await expect(qualityRungs.nth(1)).toHaveAttribute("data-bandwidth", /^\d+$/);
   expect(playbackSourceIds.filter((sourceId) => sourceId.startsWith("source-480-"))).toHaveLength(1);
   const qualitySelect = page.getByRole("combobox", { name: "Select video quality" });
-  await expect(qualitySelect.locator("option")).toHaveText(["Auto", "720p", "480p"]);
+  await expect(qualitySelect.locator("option")).toHaveText(["Auto", "1080p", "720p", "480p"]);
   await qualitySelect.selectOption("auto");
   await expect(qualitySelect).toHaveValue("auto");
   await expect.poll(() => player.evaluate((element) =>
     Boolean(element.shadowRoot?.querySelector('.movi-quality-item[data-src="__auto__"]')?.classList.contains("movi-quality-active"))
   )).toBe(true);
+  const requested1080Src = await qualityRungs.nth(0).getAttribute("src");
+  await qualitySelect.selectOption("1080p");
+  await expect(qualitySelect).toHaveValue("1080p");
+  await expect.poll(() => player.evaluate((element, source) =>
+    Boolean(element.shadowRoot?.querySelector(`.movi-quality-item[data-src="${source}"]`)?.classList.contains("movi-quality-active"))
+  , requested1080Src)).toBe(true);
+  const requested720Src = await qualityRungs.nth(1).getAttribute("src");
+  await qualitySelect.selectOption("720p");
+  await expect(qualitySelect).toHaveValue("720p");
+  await expect.poll(() => player.evaluate((element, source) =>
+    Boolean(element.shadowRoot?.querySelector(`.movi-quality-item[data-src="${source}"]`)?.classList.contains("movi-quality-active"))
+  , requested720Src)).toBe(true);
   const downloadSourceSelect = page.getByRole("combobox", { name: "Download source" });
   await expect(downloadSourceSelect).toBeVisible();
-  await expect(downloadSourceSelect.locator("option")).toHaveCount(5);
+  await expect(downloadSourceSelect.locator("option")).toHaveCount(6);
   await expect(downloadSourceSelect.locator("option").nth(0)).toContainText("Instant DL");
   await expect(downloadSourceSelect.locator("option").nth(0)).toContainText("1440p");
-  await expect(downloadSourceSelect.locator("option").nth(1)).toContainText("Ramayan");
-  await expect(downloadSourceSelect.locator("option").nth(2)).toContainText("Size not reported");
+  await expect(downloadSourceSelect.locator('option[value="source-720"]')).toContainText("Ramayan");
+  await expect(downloadSourceSelect.locator('option[value="source-480-a"]')).toContainText("Size not reported");
   const sourceFacts = page.locator(".watch-source-facts");
   await expect(sourceFacts).toContainText("Download quality: 1440p");
   await expect(sourceFacts).toContainText("File size: 3.9 GB");
