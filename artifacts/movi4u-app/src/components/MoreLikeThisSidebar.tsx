@@ -178,7 +178,7 @@ export default function MoreLikeThisSidebar({
       <div className="watch-related-list">
         {entries.map((entry) => (
           <a key={entry.key} className="watch-related-card" href={entry.href}>
-            <div className="watch-related-thumb">
+            <div className={`watch-related-thumb${entry.backdropPath ? "" : " is-poster"}`}>
               {entry.posterPath || entry.backdropPath ? (
                 <>
                   <img

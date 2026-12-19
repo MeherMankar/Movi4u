@@ -3003,6 +3003,10 @@ video {
   background: var(--catalog-raised);
 }
 
+.watch-related-thumb.is-poster {
+  aspect-ratio: 2 / 3;
+}
+
 .watch-related-thumb img {
   display: block;
   width: 100%;
@@ -3012,6 +3016,14 @@ video {
 
 .watch-related-poster {
   display: none !important;
+}
+
+.watch-related-thumb.is-poster .watch-related-landscape {
+  display: none !important;
+}
+
+.watch-related-thumb.is-poster .watch-related-poster {
+  display: block !important;
 }
 
 .watch-related-thumb-fallback {
