@@ -546,6 +546,11 @@ test("player exposes one rendition per quality plus adaptive Auto", async ({ pag
       }),
     });
   });
+  await page.route("**/api/telegram/stream/**", (route) => route.fulfill({
+    status: 200,
+    contentType: "video/mp4",
+    body: Buffer.from([0, 1, 2, 3]),
+  }));
   await page.route("**/api/media/media-453395/subtitles?*", (route) => route.fulfill({
     contentType: "application/json",
     body: JSON.stringify({ tracks: [] }),
@@ -612,22 +617,40 @@ test("player exposes one rendition per quality plus adaptive Auto", async ({ pag
   await expect(qualityRungs.nth(0)).toHaveAttribute("data-bandwidth", /^\d+$/);
   await expect(qualityRungs.nth(1)).toHaveAttribute("data-bandwidth", /^\d+$/);
   expect(playbackSourceIds.filter((sourceId) => sourceId.startsWith("source-480-"))).toHaveLength(1);
-  const qualitySelect = page.getByRole("combobox", { name: "Select video quality" });
-  await expect(qualitySelect.locator("option")).toHaveText(["Auto", "1080p", "720p", "480p"]);
-  await qualitySelect.selectOption("auto");
-  await expect(qualitySelect).toHaveValue("auto");
+  await expect(page.getByRole("combobox", { name: "Select video quality" })).toHaveCount(0);
+  const qualityButton = player.locator(".movi-quality-btn");
+  await expect(qualityButton).toBeVisible();
+  const qualityControlLayout = await player.evaluate((element) => {
+    const root = element.shadowRoot;
+    const quality = root?.querySelector(".movi-quality-container");
+    const audio = root?.querySelector(".movi-audio-track-container");
+    return {
+      inControlsBar: Boolean(quality?.closest(".movi-controls-bar")),
+      besideAudioSelection: Boolean(audio?.nextElementSibling === quality),
+    };
+  });
+  expect(qualityControlLayout).toEqual({ inControlsBar: true, besideAudioSelection: true });
+
+  const qualityLabels = player.locator(".movi-quality-item .movi-quality-label");
+  await qualityButton.click();
+  await expect(qualityLabels).toHaveCount(4);
+  await expect(qualityLabels.nth(0)).toContainText("Auto");
+  await expect(qualityLabels.nth(1)).toHaveText("1080p");
+  await expect(qualityLabels.nth(2)).toHaveText("720p");
+  await expect(qualityLabels.nth(3)).toHaveText("480p");
+  await player.locator('.movi-quality-item[data-src="__auto__"]').click();
   await expect.poll(() => player.evaluate((element) =>
     Boolean(element.shadowRoot?.querySelector('.movi-quality-item[data-src="__auto__"]')?.classList.contains("movi-quality-active"))
   )).toBe(true);
   const requested1080Src = await qualityRungs.nth(0).getAttribute("src");
-  await qualitySelect.selectOption("1080p");
-  await expect(qualitySelect).toHaveValue("1080p");
+  await qualityButton.click();
+  await player.locator(`.movi-quality-item[data-src="${requested1080Src}"]`).click();
   await expect.poll(() => player.evaluate((element, source) =>
     Boolean(element.shadowRoot?.querySelector(`.movi-quality-item[data-src="${source}"]`)?.classList.contains("movi-quality-active"))
   , requested1080Src)).toBe(true);
   const requested720Src = await qualityRungs.nth(1).getAttribute("src");
-  await qualitySelect.selectOption("720p");
-  await expect(qualitySelect).toHaveValue("720p");
+  await qualityButton.click();
+  await player.locator(`.movi-quality-item[data-src="${requested720Src}"]`).click();
   await expect.poll(() => player.evaluate((element, source) =>
     Boolean(element.shadowRoot?.querySelector(`.movi-quality-item[data-src="${source}"]`)?.classList.contains("movi-quality-active"))
   , requested720Src)).toBe(true);

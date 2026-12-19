@@ -792,7 +792,6 @@ function CinePlayer(props: PlayerProps) {
   const [controlsLocked, setControlsLocked] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [copied, setCopied] = useState(false);
-  const [qualitySelection, setQualitySelection] = useState('');
   const [subtitleTracks, setSubtitleTracks] = useState<Array<{ id: string; language: string; label: string; default?: boolean }>>([]);
   const [selectedSubtitle, setSelectedSubtitle] = useState<string | "off">("off");
   const controlsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -849,10 +848,6 @@ function CinePlayer(props: PlayerProps) {
     qualityRenditions.every((rendition) => Number.isFinite(rendition.source.fileSize) && (rendition.source.fileSize || 0) > 0);
 
   useEffect(() => {
-    setQualitySelection(activeQualityKey);
-  }, [directSrc, hlsSrc]);
-
-  useEffect(() => {
     const player = playerRef.current;
     if (!player || qualityRenditions.length < 2) return;
     const onQualityChange = (event: Event) => {
@@ -860,30 +855,50 @@ function CinePlayer(props: PlayerProps) {
       const height = detail?.height;
       const rendition = qualityRenditions.find((item) => item.height === height);
       if (rendition) onRegisteredRenditionActive(rendition);
-      setQualitySelection(detail?.auto ? 'auto' : rendition ? sourceQuality(rendition.source).key : '');
     };
     player.addEventListener('qualitychange', onQualityChange);
     return () => player.removeEventListener('qualitychange', onQualityChange);
   }, [onRegisteredRenditionActive, qualityRenditions]);
 
-  const selectPlaybackQuality = (value: string) => {
+  useEffect(() => {
     const player = playerRef.current;
-    const root = player?.shadowRoot;
-    if (!player || !root) return;
+    if (!player || qualityRenditions.length < 2) return;
+    const root = player.shadowRoot;
+    const quality = root?.querySelector<HTMLElement>(".movi-quality-container");
+    const audio = root?.querySelector(".movi-audio-track-container");
+    if (!root || !quality || !audio?.parentElement) return;
 
-    root.querySelector<HTMLButtonElement>('.movi-quality-btn')?.click();
-    const option = Array.from(root.querySelectorAll<HTMLElement>('.movi-quality-item'))
-      .find((item) => item.dataset.src === (value === 'auto'
-        ? '__auto__'
-        : qualityRenditions.find((rendition) => sourceQuality(rendition.source).key === value)?.src));
-    if (!option) {
-      setQualitySelection(activeQualityKey);
-      return;
-    }
+    // Reuse Movi's native quality menu while restoring its button to the toolbar.
+    const originalParent = quality.parentElement;
+    if (!originalParent) return;
+    const originalNextSibling = quality.nextSibling;
+    audio.after(quality);
 
-    setQualitySelection(value);
-    option.click();
-  };
+    const style = document.createElement("style");
+    style.textContent = `
+      :host([controlslist~="noquality"]) .movi-controls-right .movi-quality-container {
+        display: flex !important;
+        position: static !important;
+        width: auto !important;
+        height: auto !important;
+        margin: 0 !important;
+        gap: 0 !important;
+        visibility: visible !important;
+        pointer-events: auto !important;
+      }
+    `;
+    root.append(style);
+
+    return () => {
+      style.remove();
+      if (quality.parentElement !== originalParent) {
+        originalParent.insertBefore(
+          quality,
+          originalNextSibling?.parentNode === originalParent ? originalNextSibling : null,
+        );
+      }
+    };
+  }, [qualityRenditions.length]);
 
   useEffect(() => {
     if (failedSourceQualityRef.current !== activeQualityKey) {
@@ -1000,11 +1015,6 @@ function CinePlayer(props: PlayerProps) {
   const languagesLabel = [...new Set(
     registeredSources.map((source) => source.language).filter((language): language is string => Boolean(language))
   )].join(', ');
-  const qualitySelectionValue = qualitySelection === 'auto'
-    ? 'auto'
-    : qualityRenditions.some((rendition) => sourceQuality(rendition.source).key === qualitySelection)
-      ? qualitySelection
-      : qualityRenditions[0] ? sourceQuality(qualityRenditions[0].source).key : '';
   const subline = [
     year,
     languagesLabel,
@@ -1117,22 +1127,6 @@ function CinePlayer(props: PlayerProps) {
         </div>
 
         <div className="watch-player-top-actions">
-          {qualityRenditions.length > 1 && (
-            <select
-              aria-label="Select video quality"
-              className="cine-source-select"
-              value={qualitySelectionValue}
-              onChange={(event) => selectPlaybackQuality(event.target.value)}
-            >
-              <option value="auto">Auto</option>
-              {qualityRenditions.map((rendition) => (
-                <option key={rendition.source.id} value={sourceQuality(rendition.source).key}>
-                  {sourceQuality(rendition.source).label}
-                </option>
-              ))}
-            </select>
-          )}
-
           {subtitleTracks.length > 0 && (
             <select
               className="cine-source-select"
