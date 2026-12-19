@@ -597,6 +597,7 @@ test("quality selectors group sources by resolution and randomly pick a matching
       const sidebar = document.querySelector(".watch-sidebar")!.getBoundingClientRect();
       const stage = document.querySelector(".watch-stage")!.getBoundingClientRect();
       const details = document.querySelector(".watch-info-card")!.getBoundingClientRect();
+      const poster = document.querySelector<HTMLElement>(".watch-info-poster")!;
       return {
         overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
         primaryRight: primary.right,
@@ -605,6 +606,7 @@ test("quality selectors group sources by resolution and randomly pick a matching
         sidebarTop: sidebar.top,
         stageRight: stage.right,
         detailsRight: details.right,
+        posterDisplay: getComputedStyle(poster).display,
       };
     });
     expect(layout.overflow, `Watch page should not overflow at ${viewport.width}px`).toBeLessThanOrEqual(1);
@@ -612,6 +614,8 @@ test("quality selectors group sources by resolution and randomly pick a matching
       .toBeLessThanOrEqual(layout.primaryRight + 1);
     expect(layout.detailsRight, `Details should stay inside the main column at ${viewport.width}px`)
       .toBeLessThanOrEqual(layout.primaryRight + 1);
+    expect(layout.posterDisplay, `Poster should be hidden at ${viewport.width}px`)
+      .toBe(viewport.width <= 900 ? "none" : "block");
     if (viewport.width > 1000) {
       expect(layout.primaryRight, `Columns should not overlap at ${viewport.width}px`)
         .toBeLessThanOrEqual(layout.sidebarLeft + 1);

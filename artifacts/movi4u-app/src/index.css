@@ -3543,7 +3543,7 @@ video {
   }
 
   .watch-info-card {
-    grid-template-columns: 88px minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
     gap: 14px;
     padding: 16px;
     border-radius: 14px;
@@ -3696,9 +3696,13 @@ video {
   }
 
   .watch-info-card {
-    grid-template-columns: 128px minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
     gap: 18px;
     padding: 18px;
+  }
+
+  .watch-info-poster {
+    display: none;
   }
 }
 
