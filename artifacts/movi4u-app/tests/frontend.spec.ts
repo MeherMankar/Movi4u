@@ -233,8 +233,10 @@ test("unauthenticated player can use a signed anonymous playback session", async
   await expect(page.getByRole("heading", { name: "Sign in to play this title" })).toHaveCount(0);
 });
 
-test("player resumes from locally saved playback progress", async ({ page }) => {
+test("player resumes saved progress and preserves its current position after source fallback", async ({ page }) => {
+  const requestedSources: string[] = [];
   await page.addInitScript(() => {
+    Math.random = () => 0;
     localStorage.setItem("movi4u:library:v1", JSON.stringify([{
       key: "movie:453395",
       type: "movie",
@@ -249,8 +251,8 @@ test("player resumes from locally saved playback progress", async ({ page }) => 
       liked: false,
       watchlisted: false,
       lastPlayedAt: Date.now(),
-      position: 300,
-      duration: 1200,
+      position: 1200,
+      duration: 7200,
     }]));
 
     const installPlayerState = () => {
@@ -268,7 +270,7 @@ test("player resumes from locally saved playback progress", async ({ page }) => 
           get: () => currentTime,
           set: (value: number) => { currentTime = value; },
         },
-        duration: { configurable: true, value: 1200 },
+        duration: { configurable: true, value: 7200 },
         readyState: { configurable: true, value: 1 },
       });
     };
@@ -285,25 +287,36 @@ test("player resumes from locally saved playback progress", async ({ page }) => 
     contentType: "application/json",
     body: JSON.stringify({
       media: { id: "media-453395" },
-      sources: [{
-        id: "source-1",
-        provider: "telegram",
-        sourceType: "telegram",
-        supportsStreaming: true,
-        telegramUrl: "https://t.me/c/1234567890/42",
-      }],
+      sources: [
+        { id: "source-1", provider: "telegram", sourceType: "telegram", quality: "1080p", resolution: "1080p", container: "mp4", supportsStreaming: true },
+        { id: "source-2", provider: "telegram", sourceType: "telegram", quality: "1080p", resolution: "1080p", container: "mp4", supportsStreaming: true },
+      ],
     }),
   }));
-  await page.route("**/api/media/media-453395/playback", (route) => route.fulfill({
+  await page.route("**/api/media/media-453395/sources", (route) => route.fulfill({
     contentType: "application/json",
     body: JSON.stringify({
-      playbackToken: "test-token",
-      playbackType: "telegram",
-      sourceId: "source-1",
-      streamUrl: "/api/telegram/stream/source-1?token=test-token&mediaId=media-453395",
-      mimeType: "video/mp4",
+      media: { id: "media-453395" },
+      sources: [
+        { id: "source-1", provider: "telegram", sourceType: "telegram", quality: "1080p", resolution: "1080p", container: "mp4", supportsStreaming: true },
+        { id: "source-2", provider: "telegram", sourceType: "telegram", quality: "1080p", resolution: "1080p", container: "mp4", supportsStreaming: true },
+      ],
     }),
   }));
+  await page.route("**/api/media/media-453395/playback", async (route) => {
+    const sourceId = route.request().postDataJSON().sourceId as string;
+    requestedSources.push(sourceId);
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        playbackToken: "test-token",
+        playbackType: "telegram",
+        sourceId,
+        streamUrl: `/api/telegram/stream/${sourceId}?token=test-token&mediaId=media-453395`,
+        mimeType: "video/mp4",
+      }),
+    });
+  });
   await page.route("**/api/telegram/stream/**", (route) => route.fulfill({
     status: 200,
     contentType: "video/mp4",
@@ -314,7 +327,20 @@ test("player resumes from locally saved playback progress", async ({ page }) => 
   await page.goto("/?type=movie&id=453395&title=Doctor%20Strange");
   const player = page.locator("movi-player.cine-media-player");
   await expect(player).toBeVisible();
-  await expect.poll(() => player.evaluate((element) => (element as HTMLElement & { currentTime: number }).currentTime)).toBe(300);
+  await expect.poll(() => player.evaluate((element) => (element as HTMLElement & { currentTime: number }).currentTime)).toBe(1200);
+  await player.evaluate((element) => {
+    const video = element as HTMLElement & { currentTime: number };
+    video.currentTime = 2580;
+    video.dispatchEvent(new Event("timeupdate"));
+    video.currentTime = 0;
+    video.dispatchEvent(new CustomEvent("errordisplay", {
+      bubbles: true,
+      composed: true,
+      detail: { canRetry: false, canTrySoftware: false, message: "source failed", title: "Playback error" },
+    }));
+  });
+  await expect.poll(() => requestedSources.includes("source-2")).toBe(true);
+  await expect.poll(() => player.evaluate((element) => (element as HTMLElement & { currentTime: number }).currentTime)).toBe(2580);
 });
 
 test("unavailable registered source does not fall back to external providers", async ({ page }) => {

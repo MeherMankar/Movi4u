@@ -796,6 +796,7 @@ function CinePlayer(props: PlayerProps) {
   const [selectedSubtitle, setSelectedSubtitle] = useState<string | "off">("off");
   const controlsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastSavedPositionRef = useRef(0);
+  const lastPlaybackPositionRef = useRef(0);
 
   useEffect(() => {
     setSubtitleTracks([]);
@@ -965,6 +966,7 @@ function CinePlayer(props: PlayerProps) {
     if (!Number.isFinite(duration) || duration <= 0) return;
     const position = completed ? duration : player.currentTime;
     if (!Number.isFinite(position)) return;
+    if (position > 0) lastPlaybackPositionRef.current = position;
     if (!completed && position - lastSavedPositionRef.current < 5 && position < duration - 2) return;
     lastSavedPositionRef.current = position;
     onPlaybackUpdate(position, duration);
@@ -977,9 +979,14 @@ function CinePlayer(props: PlayerProps) {
     const onTimeUpdate = () => reportPlaybackProgress();
     const onEnded = () => reportPlaybackProgress(true);
     const resume = () => {
-      if (initialPosition > 5 && Number.isFinite(initialPosition) &&
-          player.currentTime === 0 && player.duration > initialPosition) {
-        player.currentTime = initialPosition;
+      // A source retry reloads the player; resume at its last position, not the startup checkpoint.
+      const position = lastPlaybackPositionRef.current > 5
+        ? lastPlaybackPositionRef.current
+        : initialPosition;
+      if (position > 5 && Number.isFinite(position) &&
+          player.currentTime === 0 && player.duration > position) {
+        player.currentTime = position;
+        lastPlaybackPositionRef.current = position;
       }
     };
     player.addEventListener('timeupdate', onTimeUpdate);
