@@ -621,6 +621,8 @@ test("player exposes one rendition per quality plus adaptive Auto", async ({ pag
   await expect(page.getByRole("combobox", { name: "Select video quality" })).toHaveCount(0);
   const qualityButton = player.locator(".movi-quality-btn");
   await expect(qualityButton).toBeVisible();
+  await expect(player.locator(".movi-quality-btn-badge")).toBeVisible();
+  await expect(player.locator(".movi-settings-btn-badge")).toBeHidden();
   const qualityControlLayout = await player.evaluate((element) => {
     const root = element.shadowRoot;
     const quality = root?.querySelector(".movi-quality-container");

@@ -886,6 +886,9 @@ function CinePlayer(props: PlayerProps) {
         visibility: visible !important;
         pointer-events: auto !important;
       }
+      .movi-settings-btn-badge {
+        display: none !important;
+      }
     `;
     root.append(style);
 
