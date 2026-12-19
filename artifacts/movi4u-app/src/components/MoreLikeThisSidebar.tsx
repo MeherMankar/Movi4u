@@ -9,6 +9,8 @@ interface IndexedItem {
   releaseYear: number | null;
   overview: string;
   sourceCount: number;
+  posterPath?: string | null;
+  backdropPath?: string | null;
 }
 
 interface MoreLikeThisSidebarProps {
@@ -61,6 +63,11 @@ function buildWatchHref(entry: {
   return import.meta.env.BASE_URL;
 }
 
+function tmdbImageUrl(path: string, size: string): string {
+  if (/^https?:\/\//i.test(path)) return path;
+  return `https://image.tmdb.org/t/p/${size}${path.startsWith("/") ? path : `/${path}`}`;
+}
+
 export default function MoreLikeThisSidebar({
   currentTitle,
   currentTmdbId,
@@ -98,8 +105,8 @@ export default function MoreLikeThisSidebar({
         year: item.releaseYear ? String(item.releaseYear) : "",
         badge: item.mediaType === "tv" ? "TV" : "HD",
         tags: [`${item.sourceCount} ${item.sourceCount === 1 ? "SRC" : "SRCS"}`],
-        posterPath: null,
-        backdropPath: null,
+        posterPath: item.posterPath || null,
+        backdropPath: item.backdropPath || null,
         href: buildWatchHref({
           tmdbId: item.tmdbId,
           mediaId: item.id,
@@ -176,13 +183,13 @@ export default function MoreLikeThisSidebar({
                 <>
                   <img
                     className="watch-related-landscape"
-                    src={`https://image.tmdb.org/t/p/w300${entry.backdropPath || entry.posterPath}`}
+                    src={tmdbImageUrl(entry.backdropPath || entry.posterPath || "", "w300")}
                     alt={entry.title}
                     loading="lazy"
                   />
                   <img
                     className="watch-related-poster"
-                    src={`https://image.tmdb.org/t/p/w342${entry.posterPath || entry.backdropPath}`}
+                    src={tmdbImageUrl(entry.posterPath || entry.backdropPath || "", "w342")}
                     alt=""
                     aria-hidden="true"
                     loading="lazy"

@@ -408,6 +408,24 @@ test("quality selectors group sources by resolution and randomly pick a matching
     contentType: "application/json",
     body: JSON.stringify({ error: "Authentication required." }),
   }));
+  await page.route("**/api/indexed-media*", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({
+      results: [{
+        id: "media-777",
+        tmdbId: 777,
+        mediaType: "movie",
+        title: "Sidebar Poster Test",
+        releaseYear: 2025,
+        overview: "",
+        sourceCount: 1,
+        posterPath: "https://image.tmdb.org/t/p/w500/sidebar-poster.jpg",
+      }],
+      page: 1,
+      totalPages: 1,
+      totalResults: 1,
+    }),
+  }));
   await page.route("**/api/media/by-tmdb/453395/movie", (route) => route.fulfill({
     contentType: "application/json",
     body: JSON.stringify({
@@ -517,6 +535,12 @@ test("quality selectors group sources by resolution and randomly pick a matching
   await expect(sourceFacts).toContainText("Por.Thozil.2023.1440p.SONY.WEB-DL.Tamil.DDP.5.1.Atmos.448K.HEVC.H265-JeRi.mkv");
   await expect(page.getByText("Hindi, English")).toBeVisible();
   await expect(page.getByRole("complementary", { name: "More like this" })).toBeVisible();
+  const sidebarPoster = page.getByRole("link", { name: /Sidebar Poster Test/ })
+    .locator(".watch-related-landscape");
+  await expect(sidebarPoster).toHaveAttribute(
+    "src",
+    "https://image.tmdb.org/t/p/w500/sidebar-poster.jpg",
+  );
   await sourceSelect.selectOption("480p");
   await expect(sourceSelect).toHaveValue("480p");
   await expect(playbackSourceSelect).toHaveValue("480p");
