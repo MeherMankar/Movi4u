@@ -899,7 +899,7 @@ function CinePlayer(props: PlayerProps) {
   };
 
   const src = hlsSrc
-    ? { src: hlsSrc, type: 'application/x-mpegurl' }
+    ? { src: hlsSrc, type: 'application/vnd.apple.mpegurl' }
     : directSrc
     ? { src: directSrc, type: moviSourceMimeType(directMimeType, activeRegisteredSource) }
     : null;
@@ -1200,6 +1200,7 @@ function CinePlayer(props: PlayerProps) {
           ref={playerRef}
           className="cine-media-player"
           wasmurl={moviWasmUrl}
+          engine={hlsSrc ? 'shaka hlsjs native wasm' : undefined}
           buffersize={250}
           poster={backdrop ? posterUrl(backdrop, 'w1280') : poster ? posterUrl(poster, 'w780') : undefined}
           controls

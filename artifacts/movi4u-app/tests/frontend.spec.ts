@@ -288,6 +288,35 @@ test("unauthenticated player can use a signed anonymous playback session", async
   await expect(page.getByRole("heading", { name: "Sign in to play this title" })).toHaveCount(0);
 });
 
+test("HLS playback selects an adaptive engine for segmented streams", async ({ page }) => {
+  await page.route("**/api/auth/me", (route) => route.fulfill({
+    status: 401,
+    contentType: "application/json",
+    body: JSON.stringify({ error: "Authentication required." }),
+  }));
+  await page.route("**/api/media/by-tmdb/550/movie", (route) => route.fulfill({
+    status: 404,
+    contentType: "application/json",
+    body: JSON.stringify({ error: "No registered sources." }),
+  }));
+  await page.route("**/api/vidlink-stream?*", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ url: "/api/hls-proxy?url=https%3A%2F%2Fcdn.example%2Fmovie.m3u8" }),
+  }));
+  await page.route("**/api/hls-proxy?*", (route) => route.fulfill({
+    contentType: "application/vnd.apple.mpegurl",
+    body: "#EXTM3U\n#EXT-X-ENDLIST\n",
+  }));
+
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto("/?type=movie&id=550&title=Segmented%20Movie");
+
+  const player = page.locator("movi-player");
+  await expect(player).toBeVisible();
+  await expect(player).toHaveAttribute("engine", "shaka hlsjs native wasm");
+  await expect(player.locator("source")).toHaveAttribute("type", "application/vnd.apple.mpegurl");
+});
+
 test("player resumes saved progress and preserves its current position after source fallback", async ({ page }) => {
   const requestedSources: string[] = [];
   await page.addInitScript(() => {

@@ -72,14 +72,8 @@ async function getVidLinkStream(
 // so they route back through our /api/hls-proxy endpoint.
 // Also rewrites URI= attributes inside #EXT-X-MEDIA tags (audio/subtitle tracks).
 function rewriteM3u8(body: string, sourceUrl: string): string {
-  const base = sourceUrl.split("?")[0];
-  const baseDir = base.substring(0, base.lastIndexOf("/") + 1);
-  const origin = new URL(sourceUrl).origin;
-
   function toAbsolute(uri: string): string {
-    if (uri.startsWith("http")) return uri;
-    if (uri.startsWith("/")) return origin + uri;
-    return baseDir + uri;
+    return new URL(uri, sourceUrl).toString();
   }
 
   return body
@@ -202,12 +196,17 @@ router.get("/hls-proxy", optionalAuth, async (req, res) => {
   }
 
   try {
-    const upstream = await fetchWithValidatedRedirect(targetUrl, {
-        Referer: REFERER,
-        Origin: ORIGIN,
-        "User-Agent": UA,
-        Accept: "*/*",
-    });
+    const upstreamHeaders: Record<string, string> = {
+      Referer: REFERER,
+      Origin: ORIGIN,
+      "User-Agent": UA,
+      Accept: "*/*",
+    };
+    const range = req.get("range");
+    const ifRange = req.get("if-range");
+    if (range) upstreamHeaders.Range = range;
+    if (ifRange) upstreamHeaders["If-Range"] = ifRange;
+    const upstream = await fetchWithValidatedRedirect(targetUrl, upstreamHeaders);
 
     if (!upstream.ok) {
       res.status(upstream.status).send(`Upstream ${upstream.status}`);
@@ -222,6 +221,8 @@ router.get("/hls-proxy", optionalAuth, async (req, res) => {
 
     res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Range, If-Range");
+    res.setHeader("Access-Control-Expose-Headers", "Accept-Ranges, Content-Length, Content-Range");
 
     if (isM3u8) {
       const text = await upstream.text();
@@ -231,8 +232,13 @@ router.get("/hls-proxy", optionalAuth, async (req, res) => {
     } else {
       // Segments / keys / other binary data — stream through
       res.setHeader("Content-Type", ct || "application/octet-stream");
+      for (const header of ["accept-ranges", "content-range"]) {
+        const value = upstream.headers.get(header);
+        if (value) res.setHeader(header, value);
+      }
       const cl = upstream.headers.get("content-length");
       if (cl) res.setHeader("Content-Length", cl);
+      res.status(upstream.status);
 
       if (!upstream.body) { res.end(); return; }
       const reader = upstream.body.getReader();
@@ -245,7 +251,9 @@ router.get("/hls-proxy", optionalAuth, async (req, res) => {
         }
         res.end();
       };
-      req.on("close", () => reader.cancel().catch(() => {}));
+      res.on("close", () => {
+        if (!res.writableEnded) void reader.cancel().catch(() => {});
+      });
       pump().catch(() => res.end());
     }
   } catch (err: any) {

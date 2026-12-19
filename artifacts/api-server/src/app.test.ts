@@ -30,3 +30,59 @@ test("indexed media route validates advanced filters before querying the catalog
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
 });
+
+test("HLS proxy rewrites segment URLs and preserves byte-range responses", async () => {
+  const originalFetch = globalThis.fetch;
+  let forwardedRange = "";
+  let forwardedIfRange = "";
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    if (url.hostname === "1.1.1.1") {
+      if (url.pathname === "/hls/master.m3u8") {
+        return new Response(
+          "#EXTM3U\n#EXT-X-MAP:URI=\"../init.mp4\"\n#EXT-X-BYTERANGE:2@10\nsegment.ts\n#EXT-X-ENDLIST\n",
+          { headers: { "content-type": "application/vnd.apple.mpegurl" } },
+        );
+      }
+      forwardedRange = new Headers(init?.headers).get("range") || "";
+      forwardedIfRange = new Headers(init?.headers).get("if-range") || "";
+      return new Response(new Uint8Array([1, 2]), {
+        status: 206,
+        headers: {
+          "accept-ranges": "bytes",
+          "content-range": "bytes 10-11/100",
+          "content-type": "video/mp2t",
+        },
+      });
+    }
+    return originalFetch(input, init);
+  };
+
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  const address = server.address() as AddressInfo;
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+  try {
+    const playlistResponse = await originalFetch(
+      `${baseUrl}/api/hls-proxy?url=${encodeURIComponent("https://1.1.1.1/hls/master.m3u8")}`,
+    );
+    assert.equal(playlistResponse.status, 200);
+    const playlist = await playlistResponse.text();
+    assert.ok(playlist.includes(encodeURIComponent("https://1.1.1.1/init.mp4")));
+    assert.ok(playlist.includes(encodeURIComponent("https://1.1.1.1/hls/segment.ts")));
+
+    const segmentResponse = await originalFetch(
+      `${baseUrl}/api/hls-proxy?url=${encodeURIComponent("https://1.1.1.1/hls/segment.ts")}`,
+      { headers: { Range: "bytes=10-11", "If-Range": '"segment-etag"' } },
+    );
+    assert.equal(segmentResponse.status, 206);
+    assert.equal(segmentResponse.headers.get("content-range"), "bytes 10-11/100");
+    assert.equal(segmentResponse.headers.get("accept-ranges"), "bytes");
+    assert.deepEqual([...new Uint8Array(await segmentResponse.arrayBuffer())], [1, 2]);
+    assert.equal(forwardedRange, "bytes=10-11");
+    assert.equal(forwardedIfRange, '"segment-etag"');
+  } finally {
+    globalThis.fetch = originalFetch;
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
