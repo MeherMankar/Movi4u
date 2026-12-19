@@ -279,6 +279,7 @@ router.delete("/playback/history/:userId", requireAuth, async (req: Authenticate
 });
 
 import { bypassUrl } from "../lib/bypassClient";
+import { probeDirectPlay } from "../lib/directPlay";
 
 router.post("/media/:id/download", playbackLimiter, optionalAuth, async (req: AuthenticatedRequest, res) => {
   const mediaId = typeof req.params.id === "string" ? req.params.id : "";
@@ -564,6 +565,31 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
       sourceId,
       expiresAt,
     });
+
+    // ── Direct-to-browser play probe ─────────────────────────────────────────
+    // For direct HTTP(S) sources, check whether the CDN URL supports CORS + range.
+    // If yes, return the validated direct URL so the browser fetches bytes itself
+    // without passing through Render. The proxy streamUrl remains as a fallback.
+    let directPlay: {
+      url: string;
+      mimeType: string | null;
+      supportsRange: boolean;
+      contentLength: number | null;
+    } | null = null;
+
+    if (result.source.provider === "direct" && result.source.resolvedUrl) {
+      const appOrigin = process.env.PUBLIC_APP_URL?.replace(/\/$/, "") ?? "";
+      const probe = await probeDirectPlay(result.source.resolvedUrl, appOrigin).catch(() => null);
+      if (probe?.eligible) {
+        directPlay = {
+          url: probe.url,
+          mimeType: probe.mimeType,
+          supportsRange: probe.supportsRange,
+          contentLength: probe.contentLength,
+        };
+      }
+    }
+
     res.json({
       playbackToken: token,
       expiresAt: expiresAt.toISOString(),
@@ -574,9 +600,12 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
       streamUrl: result.source.provider === "telegram"
         ? `/api/telegram/stream/${encodeURIComponent(sourceId)}?token=${encodeURIComponent(token)}&mediaId=${encodeURIComponent(mediaId)}`
         : `/api/playback/${encodeURIComponent(mediaId)}/stream/${encodeURIComponent(sourceId)}?token=${encodeURIComponent(token)}`,
+      // directPlay is set when the browser can fetch media bytes directly from the CDN.
+      // The browser must fall back to streamUrl if directPlay fails at load time.
+      directPlay,
       url: result.source.provider === "direct" ? null : undefined,
-      mimeType: result.source.mimeType,
-      supportsRange: result.source.supportsRange,
+      mimeType: directPlay?.mimeType ?? result.source.mimeType,
+      supportsRange: directPlay?.supportsRange ?? result.source.supportsRange,
       metadata: {},
     });
   } catch (error) {

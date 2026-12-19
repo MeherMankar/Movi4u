@@ -133,6 +133,10 @@ interface RegisteredSourceOption {
 interface RegisteredQualityRendition {
   source: RegisteredSourceOption;
   src: string;
+  /** Proxy stream URL through Render — always present, used as fallback */
+  proxySrc?: string;
+  /** True when src is a direct CDN URL (bytes bypass Render) */
+  isDirectCdn?: boolean;
   mimeType: string;
   playbackToken: string;
   height: number;
@@ -210,9 +214,20 @@ async function authorizeRegisteredSource(
     console.warn(`Playback authorization changed quality from ${requestedHeight}p to ${registeredSourceHeight(activeSource)}p.`);
     return null;
   }
+
+  // Prefer direct-to-browser CDN URL when the probe confirmed CORS + range support.
+  // Fall back to the Render proxy streamUrl if directPlay is absent or fails at load time.
+  const directPlay = playback.directPlay as { url: string; mimeType: string | null; supportsRange: boolean } | null | undefined;
+  const src = directPlay?.url
+    ? directPlay.url
+    : `${API_BASE}${streamUrl.replace(/^\/api/, '')}`;
+  const isDirectCdn = Boolean(directPlay?.url);
+
   return {
     source: { ...activeSource, supportsStreaming: true },
-    src: `${API_BASE}${streamUrl.replace(/^\/api/, '')}`,
+    src,
+    proxySrc: `${API_BASE}${streamUrl.replace(/^\/api/, '')}`,
+    isDirectCdn,
     mimeType: playback.mimeType || 'video/mp4',
     playbackToken: typeof playback.playbackToken === 'string' ? playback.playbackToken : '',
     height: registeredSourceHeight(activeSource),
@@ -733,6 +748,8 @@ interface PlayerProps {
   playbackToken?: string;
   hlsSrc?: string;
   directSrc?: string;
+  /** Proxy stream URL through Render — fallback when directSrc (CDN) fails to load */
+  directSrcProxy?: string;
   directMimeType: string;
   p2pVideoRef: React.RefObject<HTMLVideoElement | null>;
   poster: string;
@@ -772,7 +789,7 @@ interface PlayerProps {
 
 function CinePlayer(props: PlayerProps) {
   const {
-    mediaId, playbackToken, hlsSrc, directSrc, directMimeType, p2pVideoRef, poster, backdrop, title, year,
+    mediaId, playbackToken, hlsSrc, directSrc, directSrcProxy, directMimeType, p2pVideoRef, poster, backdrop, title, year,
     canP2P, p2pActive, p2pProgress, p2pSpeed, onP2P, qualities, activeQ, onQuality,
     isTV, currentSeason, currentEpisode, hasNextEpisode, onNextEpisode, onOpenEpisodes,
     showEpisodePanel, tmdbId, onSelectEpisode, onCloseEpisodePanel,
@@ -1210,7 +1227,13 @@ function CinePlayer(props: PlayerProps) {
               )}
               data-label={sourceQuality(rendition.source).label}
             />
-          )) : <source src={src.src} type={src.type} />}
+          )) : directSrcProxy && directSrc && directSrc !== directSrcProxy ? (
+            // CDN direct-play with Render proxy fallback
+            <>
+              <source src={directSrc} type={src?.type} />
+              <source src={`${API_BASE}${directSrcProxy.replace(/^\/api/, '')}`} type={src?.type} />
+            </>
+          ) : <source src={src?.src} type={src?.type} />}
           {subtitleTracks.map((track) => (
             <track
               key={track.id}
@@ -1525,6 +1548,7 @@ export default function App() {
   const [iframeSrc, setIframeSrc] = useState('');
   const [hlsSrc, setHlsSrc] = useState('');
   const [directSrc, setDirectSrc] = useState('');
+  const [directSrcProxy, setDirectSrcProxy] = useState('');  // proxy fallback when directSrc (CDN) fails
   const [registeredSources, setRegisteredSources] = useState<RegisteredSourceOption[]>([]);
   const [activeRegisteredSource, setActiveRegisteredSource] = useState<RegisteredSourceOption | null>(null);
   const [qualityRenditions, setQualityRenditions] = useState<RegisteredQualityRendition[]>([]);
@@ -1639,6 +1663,7 @@ export default function App() {
       setPlaybackToken(registered.playbackToken || '');
       setDirectMimeType(registered.mimeType);
       setDirectSrc(registered.src);
+      setDirectSrcProxy(registered.rendition?.proxySrc || '');
       setRegisteredSources(registered.sources || []);
       setActiveRegisteredSource(registered.activeSource || null);
       setQualityRenditions(registered.rendition ? [registered.rendition] : []);
@@ -1736,6 +1761,7 @@ export default function App() {
     setPlaybackToken(registered.playbackToken || '');
     setDirectMimeType(registered.mimeType);
     setDirectSrc(registered.src);
+    setDirectSrcProxy(registered.rendition?.proxySrc || '');
     setHlsSrc('');
     setIframeSrc('');
     setPlayerMode('movi');
@@ -1891,6 +1917,7 @@ export default function App() {
                   playbackToken={playbackToken || undefined}
                   hlsSrc={hlsSrc || undefined}
                   directSrc={directSrc || undefined}
+                  directSrcProxy={directSrcProxy || undefined}
                   directMimeType={directMimeType}
                   p2pVideoRef={videoRef}
                   poster={resolvedPoster}
