@@ -8,6 +8,7 @@ import {
   requiresProviderPageResolution,
   resolveProviderPage,
 } from "../lib/sourceAdapters";
+import { bypassUrl } from "../lib/bypassClient";
 import { parseByteRange } from "../lib/httpRange";
 import { createRateLimiter } from "../lib/rateLimit";
 
@@ -39,6 +40,67 @@ function downloadFilename(label: unknown, sourceId: string, contentType: string)
     "video/mpeg": "mpeg",
   } as Record<string, string>)[contentType] || "bin";
   return `${base}.${extension}`;
+}
+
+function canRefreshSource(source: Record<string, unknown>): boolean {
+  return Boolean(source.originUrl) || requiresProviderPageResolution(String(source.sourceReference || ""));
+}
+
+function needsSourceRefresh(response: globalThis.Response): boolean {
+  return response.status === 401 || response.status === 403 ||
+    /text\/html|application\/json/i.test(response.headers.get("content-type") || "");
+}
+
+async function resolveSourceFromBypass(source: Record<string, unknown>, rejectedUrl: string): Promise<string | null> {
+  const references = [...new Set([source.originUrl, source.sourceReference]
+    .filter((reference): reference is string => typeof reference === "string" && reference.length > 0))];
+  const quality = String(source.quality || "");
+  let lastBypassError = "";
+
+  for (const reference of references) {
+    let publicReference: URL;
+    try {
+      publicReference = await assertPublicDestination(reference);
+    } catch {
+      continue;
+    }
+
+    const bypass = await bypassUrl(publicReference.toString(), { force: true });
+    if (!bypass.success) {
+      lastBypassError = bypass.error;
+      continue;
+    }
+
+    const candidates = bypass.links
+      .filter((link) => link.url !== rejectedUrl)
+      .sort((left, right) => {
+        if (!quality) return 0;
+        const target = quality.toLowerCase();
+        const leftMatches = [left.quality, left.name, left.fileName].some((value) =>
+          value?.toLowerCase().includes(target)
+        );
+        const rightMatches = [right.quality, right.name, right.fileName].some((value) =>
+          value?.toLowerCase().includes(target)
+        );
+        return Number(rightMatches) - Number(leftMatches);
+      });
+
+    for (const candidate of candidates) {
+      let publicUrl: URL;
+      try {
+        publicUrl = await assertPublicDestination(candidate.url);
+      } catch {
+        continue;
+      }
+      const url = requiresProviderPageResolution(publicUrl.toString())
+        ? await resolveProviderPage(publicUrl.toString(), quality, true)
+        : publicUrl.toString();
+      if (url !== rejectedUrl) return url;
+    }
+  }
+
+  if (lastBypassError) throw new Error(`Could not refresh the provider link: ${lastBypassError}`);
+  return null;
 }
 
 async function fetchWithValidatedRedirect(rawUrl: string, init: RequestInit): Promise<globalThis.Response> {
@@ -139,6 +201,14 @@ async function handle(req: AuthenticatedRequest, res: ExpressResponse, headOnly:
       rawUrl = await resolveProviderPage(landingUrl, String(source.quality || ""), true);
       head = await fetchWithValidatedRedirect(rawUrl, { method: "HEAD" });
     }
+    if (needsSourceRefresh(head) && canRefreshSource(source)) {
+      await head.body?.cancel();
+      const refreshedUrl = await resolveSourceFromBypass(source, rawUrl);
+      if (refreshedUrl && refreshedUrl !== rawUrl) {
+        rawUrl = refreshedUrl;
+        head = await fetchWithValidatedRedirect(rawUrl, { method: "HEAD" });
+      }
+    }
     if (head.status === 401 || head.status === 403) {
       res.status(403).json({ error: "The provider requires authorization." });
       return;
@@ -231,6 +301,17 @@ async function handle(req: AuthenticatedRequest, res: ExpressResponse, headOnly:
         method: "GET",
         headers: rangeHeader ? { Range: rangeHeader } : {},
       });
+    }
+    if (needsSourceRefresh(upstream) && canRefreshSource(source)) {
+      await upstream.body?.cancel();
+      const refreshedUrl = await resolveSourceFromBypass(source, rawUrl);
+      if (refreshedUrl && refreshedUrl !== rawUrl) {
+        rawUrl = refreshedUrl;
+        upstream = await fetchWithValidatedRedirect(rawUrl, {
+          method: "GET",
+          headers: rangeHeader ? { Range: rangeHeader } : {},
+        });
+      }
     }
     if (upstream.status === 401 || upstream.status === 403) {
       res.status(403).json({ error: "The provider requires authorization." });
