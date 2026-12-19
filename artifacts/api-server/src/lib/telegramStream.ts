@@ -29,6 +29,21 @@ export function telegramPostUrl(sourceId: string): string | null {
   return `https://t.me/c/${reference.chatId.slice(4)}/${reference.messageId}`;
 }
 
+export function telegramExternalUrl(sourceReference: string): string | null {
+  const postUrl = telegramPostUrl(sourceReference);
+  if (postUrl) return postUrl;
+
+  try {
+    const url = new URL(sourceReference);
+    if (!["t.me", "telegram.me", "telegram.dog"].includes(url.hostname.toLowerCase())) return null;
+    if (!["http:", "https:"].includes(url.protocol)) return null;
+    url.protocol = "https:";
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
 export async function getTelegramClient(): Promise<TelegramClient> {
   if (process.env.ENABLE_TELEGRAM_STREAMING !== "true") {
     throw new Error("Telegram streaming is disabled.");

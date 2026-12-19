@@ -34,7 +34,7 @@ import {
   TelegramMediaAdapter,
 } from "../lib/sourceAdapters";
 import { isCamOrTheaterPrint } from "../lib/sourceMetadata";
-import { telegramPostUrl } from "../lib/telegramStream";
+import { telegramExternalUrl } from "../lib/telegramStream";
 import { logger } from "../lib/logger";
 
 const router: IRouter = Router();
@@ -107,19 +107,34 @@ const sourceCreateSchema = z.object({
   expiresAt: z.string().datetime().nullable().optional(),
 });
 
+function sourceTelegramUrl(source: Record<string, unknown>): string | null {
+  const references = source.provider === "direct"
+    ? [source.originUrl, source.sourceReference]
+    : [source.sourceReference];
+  for (const reference of references) {
+    if (typeof reference !== "string") continue;
+    const url = telegramExternalUrl(reference);
+    if (url) return url;
+  }
+  return null;
+}
+
 function safeSource(source: Record<string, unknown>) {
   const providerPageResolvable = source.provider === "direct" &&
     typeof source.sourceReference === "string" &&
     requiresProviderPageResolution(source.sourceReference);
-  const telegramUrl = source.provider === "telegram" && typeof source.sourceReference === "string"
-    ? telegramPostUrl(source.sourceReference)
-    : null;
+  const telegramUrl = sourceTelegramUrl(source);
+  const isTelegramBotLink = source.provider === "direct" && telegramUrl !== null;
   const supportsStreaming = source.provider === "telegram" || providerPageResolvable
     ? true
+    : isTelegramBotLink
+    ? false
     : typeof source.supportsStreaming === "boolean"
     ? source.supportsStreaming
     : null;
-  const streamable = source.streamable === true
+  const streamable = isTelegramBotLink
+    ? false
+    : source.streamable === true
     ? true
     : source.streamable === false
     ? providerPageResolvable
@@ -286,6 +301,11 @@ router.post("/media/:id/download", playbackLimiter, optionalAuth, async (req: Au
     return;
   }
   const reference = String(source.sourceReference);
+  const telegramUrl = source.provider === "direct" ? sourceTelegramUrl(source) : null;
+  if (telegramUrl) {
+    res.json({ downloadUrl: telegramUrl, sourceId: String(source.id) });
+    return;
+  }
   if (
     (source.provider === "direct" && !new DirectMediaAdapter().canResolve(reference)) ||
     (source.provider === "telegram" && !new TelegramMediaAdapter().canResolve(reference)) ||

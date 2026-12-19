@@ -71,6 +71,41 @@ test("Telegram source deep links open their original Telegram post", async ({ pa
   await expect(page).toHaveURL("https://t.me/c/1234567890/42");
 });
 
+test("Download on a Telegram bot source opens the bot", async ({ page }) => {
+  await page.route("**/api/auth/me", (route) => route.fulfill({
+    status: 401,
+    contentType: "application/json",
+    body: JSON.stringify({ error: "Authentication required." }),
+  }));
+  await page.route("**/api/media/by-tmdb/453395/movie", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({
+      media: { id: "media-453395" },
+      sources: [{
+        id: "source-bot",
+        provider: "direct",
+        sourceType: "direct_https",
+        supportsStreaming: false,
+        telegramUrl: "https://t.me/MoviBot?start=file-123",
+      }],
+    }),
+  }));
+  await page.route("**/api/movie-detail/453395", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ id: 453395, title: "Test Movie", posterPath: null, backdropPath: null }),
+  }));
+  await page.route("https://t.me/**", (route) => route.fulfill({
+    contentType: "text/html",
+    body: "Telegram bot",
+  }));
+
+  await page.goto("/?type=movie&id=453395&title=Test%20Movie");
+  const openTelegram = page.getByRole("button", { name: "Open in Telegram" });
+  await expect(openTelegram).toBeVisible();
+  await openTelegram.click();
+  await expect(page).toHaveURL("https://t.me/MoviBot?start=file-123");
+});
+
 test("catalog filters apply quality, language and year to indexed media search", async ({ page }) => {
   const requests: string[] = [];
   await page.route("**/api/indexed-media*", async (route) => {

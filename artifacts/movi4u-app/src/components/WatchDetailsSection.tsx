@@ -406,7 +406,7 @@ export default function WatchDetailsSection({
                 disabled={downloadPending}
               >
                 <Download size={14} aria-hidden="true" />
-                <span>{downloadPending ? "Preparing download" : "Download"}</span>
+                <span>{downloadPending ? "Preparing download" : downloadSource.provider === "direct" && downloadSource.telegramUrl ? "Open in Telegram" : "Download"}</span>
               </button>
             ) : null}
           </div>

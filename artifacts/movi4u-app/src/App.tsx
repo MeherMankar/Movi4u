@@ -1370,6 +1370,10 @@ export default function App() {
   }, [tmdbId, type, mediaId]);
 
   const downloadRegisteredSource = useCallback(async (source: RegisteredSourceOption) => {
+    if (source.provider === 'direct' && source.telegramUrl) {
+      window.location.assign(source.telegramUrl);
+      return;
+    }
     if (!resolvedMediaId) throw new Error('Media item is not ready for download.');
     const csrf = document.cookie.split('; ').find((entry) => entry.startsWith('movi4u_csrf='))?.split('=')[1] || '';
     const response = await fetch(`${API_BASE}/media/${encodeURIComponent(resolvedMediaId)}/download`, {
@@ -1386,7 +1390,7 @@ export default function App() {
     if (!response.ok || typeof result?.downloadUrl !== 'string') {
       throw new Error(result?.error || 'Could not authorize this download.');
     }
-    window.location.assign(`${API_BASE}${result.downloadUrl.replace(/^\/api/, '')}`);
+    window.location.assign(new URL(result.downloadUrl, window.location.origin).toString());
   }, [resolvedMediaId]);
 
   const retryPlayback = useCallback(async () => {
