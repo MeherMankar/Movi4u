@@ -233,6 +233,90 @@ test("unauthenticated player can use a signed anonymous playback session", async
   await expect(page.getByRole("heading", { name: "Sign in to play this title" })).toHaveCount(0);
 });
 
+test("player resumes from locally saved playback progress", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("movi4u:library:v1", JSON.stringify([{
+      key: "movie:453395",
+      type: "movie",
+      title: "Doctor Strange",
+      poster: "",
+      overview: "",
+      year: "2016",
+      tmdbId: "453395",
+      imdbId: "",
+      season: 1,
+      episode: 1,
+      liked: false,
+      watchlisted: false,
+      lastPlayedAt: Date.now(),
+      position: 300,
+      duration: 1200,
+    }]));
+
+    const installPlayerState = () => {
+      const player = document.querySelector("movi-player") as (HTMLElement & {
+        currentTime: number;
+        duration: number;
+        readyState: number;
+      }) | null;
+      if (!player || player.dataset.resumeTestReady) return;
+      player.dataset.resumeTestReady = "true";
+      let currentTime = 0;
+      Object.defineProperties(player, {
+        currentTime: {
+          configurable: true,
+          get: () => currentTime,
+          set: (value: number) => { currentTime = value; },
+        },
+        duration: { configurable: true, value: 1200 },
+        readyState: { configurable: true, value: 1 },
+      });
+    };
+    document.addEventListener("DOMContentLoaded", () => {
+      new MutationObserver(installPlayerState).observe(document.documentElement, { childList: true, subtree: true });
+    }, { once: true });
+  });
+  await page.route("**/api/auth/me", (route) => route.fulfill({
+    status: 401,
+    contentType: "application/json",
+    body: JSON.stringify({ error: "Authentication required." }),
+  }));
+  await page.route("**/api/media/by-tmdb/453395/movie", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({
+      media: { id: "media-453395" },
+      sources: [{
+        id: "source-1",
+        provider: "telegram",
+        sourceType: "telegram",
+        supportsStreaming: true,
+        telegramUrl: "https://t.me/c/1234567890/42",
+      }],
+    }),
+  }));
+  await page.route("**/api/media/media-453395/playback", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({
+      playbackToken: "test-token",
+      playbackType: "telegram",
+      sourceId: "source-1",
+      streamUrl: "/api/telegram/stream/source-1?token=test-token&mediaId=media-453395",
+      mimeType: "video/mp4",
+    }),
+  }));
+  await page.route("**/api/telegram/stream/**", (route) => route.fulfill({
+    status: 200,
+    contentType: "video/mp4",
+    body: Buffer.from([0, 1, 2, 3]),
+  }));
+
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto("/?type=movie&id=453395&title=Doctor%20Strange");
+  const player = page.locator("movi-player.cine-media-player");
+  await expect(player).toBeVisible();
+  await expect.poll(() => player.evaluate((element) => (element as HTMLElement & { currentTime: number }).currentTime)).toBe(300);
+});
+
 test("unavailable registered source does not fall back to external providers", async ({ page }) => {
   let providerFallbackRequests = 0;
   await page.route("**/api/auth/me", (route) => route.fulfill({

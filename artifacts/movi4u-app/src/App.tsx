@@ -9,6 +9,7 @@ import WatchDetailsSection, { type WatchDetailMeta } from './components/WatchDet
 import MoreLikeThisSidebar from './components/MoreLikeThisSidebar';
 import {
   createLibraryEntry,
+  getLibraryEntries,
   recordLibraryPlayback,
   updateLibraryEntry,
   updateLibraryPlayback,
@@ -1247,6 +1248,16 @@ export default function App() {
     season: initSeason,
     episode: initEpisode,
   }));
+  const [resumePosition] = useState(() => {
+    const savedEntry = getLibraryEntries().find((entry) => entry.key === libraryItem.key);
+    const explicitPosition = Number.isFinite(initPosition) && initPosition > 5 ? initPosition : 0;
+    if (explicitPosition > 0) return explicitPosition;
+    const savedPosition = savedEntry?.position || 0;
+    const savedDuration = savedEntry?.duration || 0;
+    return savedPosition > 5 && savedDuration > 0 && savedPosition < savedDuration * 0.95
+      ? savedPosition
+      : 0;
+  });
   const [libraryError, setLibraryError] = useState('');
   const [detailMeta, setDetailMeta] = useState<WatchDetailMeta | null>(null);
 
@@ -1752,7 +1763,7 @@ export default function App() {
                   onCloseEpisodePanel={() => setShowEpisodePanel(false)}
                   autoFullscreen={autoFs}
                   onAutoFsDone={() => setAutoFs(false)}
-                  initialPosition={Number.isFinite(initPosition) ? initPosition : 0}
+                  initialPosition={resumePosition}
                   onPlaybackUpdate={updatePlayback}
                   onRetry={retryPlayback}
                   registeredSources={registeredSources}
