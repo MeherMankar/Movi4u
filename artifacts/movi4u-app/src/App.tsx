@@ -690,7 +690,7 @@ interface PlayerProps {
   onRetry: () => void;
   registeredSources: RegisteredSourceOption[];
   activeRegisteredSource: RegisteredSourceOption | null;
-  onRegisteredSourceSelect: (source: RegisteredSourceOption) => void;
+  onRegisteredSourceSelect: (source: RegisteredSourceOption) => Promise<boolean> | boolean | void;
 }
 
 function CinePlayer(props: PlayerProps) {
@@ -708,6 +708,9 @@ function CinePlayer(props: PlayerProps) {
 
   const playerRef = useRef<MoviElement>(null);
   const shellRef = useRef<HTMLDivElement>(null);
+  const failedSourceIdsRef = useRef(new Set<string>());
+  const failedSourceQualityRef = useRef('');
+  const sourceFallbackInProgressRef = useRef(false);
   const [playbackError, setPlaybackError] = useState(false);
   const [controlsLocked, setControlsLocked] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
@@ -764,6 +767,47 @@ function CinePlayer(props: PlayerProps) {
   const streamingSources = registeredSources.filter((source) => source.supportsStreaming === true);
   const qualityGroups = groupSourcesByQuality(streamingSources);
   const activeQualityKey = activeRegisteredSource ? sourceQuality(activeRegisteredSource).key : '';
+
+  useEffect(() => {
+    if (failedSourceQualityRef.current !== activeQualityKey) {
+      failedSourceIdsRef.current.clear();
+      failedSourceQualityRef.current = activeQualityKey;
+      sourceFallbackInProgressRef.current = false;
+    }
+  }, [activeQualityKey]);
+
+  const handleSourcePlaybackError = useCallback(() => {
+    if (sourceFallbackInProgressRef.current || !activeRegisteredSource) {
+      if (!activeRegisteredSource) setPlaybackError(true);
+      return;
+    }
+
+    const qualityKey = sourceQuality(activeRegisteredSource).key;
+    if (failedSourceQualityRef.current !== qualityKey) {
+      failedSourceIdsRef.current.clear();
+      failedSourceQualityRef.current = qualityKey;
+    }
+    failedSourceIdsRef.current.add(activeRegisteredSource.id);
+
+    const qualityGroup = qualityGroups.find((group) => group.key === qualityKey);
+    const fallback = qualityGroup
+      ? pickRandomSource(qualityGroup.sources.filter((source) => !failedSourceIdsRef.current.has(source.id)))
+      : null;
+    if (!fallback) {
+      setPlaybackError(true);
+      return;
+    }
+
+    sourceFallbackInProgressRef.current = true;
+    void Promise.resolve(onRegisteredSourceSelect(fallback))
+      .then((selected) => {
+        if (selected === false) setPlaybackError(true);
+      })
+      .catch(() => setPlaybackError(true))
+      .finally(() => {
+        sourceFallbackInProgressRef.current = false;
+      });
+  }, [activeRegisteredSource, onRegisteredSourceSelect, qualityGroups]);
 
   const reportPlaybackProgress = useCallback((completed = false) => {
     const player = p2pActive ? p2pVideoRef.current : playerRef.current;
@@ -860,8 +904,8 @@ function CinePlayer(props: PlayerProps) {
           playsinline
           objectfit="contain"
           title={title}
-          onError={() => setPlaybackError(true)}
-          onErrorDisplay={() => setPlaybackError(true)}
+          onError={handleSourcePlaybackError}
+          onErrorDisplay={handleSourcePlaybackError}
         >
           <source src={src.src} type={src.type} />
           {subtitleTracks.map((track) => (
@@ -890,11 +934,22 @@ function CinePlayer(props: PlayerProps) {
 
       {playbackError && (
         <div className="cine-playback-error" role="alert">
-          <strong>This video could not be played in this browser.</strong>
-          <span>Playback depends on the audio and video codecs inside the file, not just its extension. Try another browser or a player such as VLC.</span>
+          <strong>This source could not be played.</strong>
+          <span>Try again or download it and open it in a compatible video player.</span>
           <div className="watch-stage-state-actions">
             {directSrc && <a className="m4u-btn-secondary is-compact" href={directSrc} download>Download video</a>}
-            <button type="button" className="m4u-btn-primary is-compact" onClick={onRetry}>Retry playback</button>
+            <button
+              type="button"
+              className="m4u-btn-primary is-compact"
+              onClick={() => {
+                failedSourceIdsRef.current.clear();
+                sourceFallbackInProgressRef.current = false;
+                setPlaybackError(false);
+                onRetry();
+              }}
+            >
+              Retry playback
+            </button>
           </div>
         </div>
       )}
@@ -1351,7 +1406,7 @@ export default function App() {
 
   const selectRegisteredSource = useCallback(async (source: RegisteredSourceOption) => {
     const registered = await resolveRegisteredSources(tmdbId, type, source.id, mediaId);
-    if (!registered) return;
+    if (!registered) return false;
     setResolvedMediaId(registered.resolvedMediaId || mediaId);
     setPlaybackToken(registered.playbackToken || '');
     setDirectMimeType(registered.mimeType);
@@ -1360,6 +1415,7 @@ export default function App() {
     setIframeSrc('');
     setPlayerMode('movi');
     setActiveRegisteredSource(registered.activeSource || source);
+    return true;
   }, [tmdbId, type, mediaId]);
 
   const downloadRegisteredSource = useCallback(async (source: RegisteredSourceOption) => {

@@ -518,6 +518,7 @@ test("quality selectors group sources by resolution and randomly pick a matching
   await expect.poll(() => playbackSourceIds[playbackSourceIds.length - 1]).toMatch(/^source-480-[abc]$/);
   await expect(page.getByText("A backup authorized source is being used.")).toHaveCount(0);
   await expect(downloadSourceSelect).toHaveValue("source-1080");
+
   await expect(sourceFacts).toContainText("Download quality: 1440p");
   await downloadSourceSelect.selectOption("source-720");
   await expect(sourceFacts).toContainText("Download quality: 720p");
@@ -648,4 +649,78 @@ test("quality selectors group sources by resolution and randomly pick a matching
   const download = await downloadEvent;
   expect(download.suggestedFilename()).toBe("Ramayan.mp4");
   expect(downloadSourceId).toBe("source-1080");
+});
+
+test("registered playback prefers H.264 and retries another source silently after a player error", async ({ page }) => {
+  const playbackSourceIds: string[] = [];
+  await page.route("**/api/auth/me", (route) => route.fulfill({
+    status: 401,
+    contentType: "application/json",
+    body: JSON.stringify({ error: "Authentication required." }),
+  }));
+  await page.route("**/api/media/by-tmdb/453395/movie", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({
+      media: { id: "media-453395" },
+      sources: [
+        {
+          id: "source-hevc",
+          provider: "direct",
+          sourceType: "direct_https",
+          quality: "1080p",
+          resolution: "1080p",
+          originalFilename: "Example.1080p.x265.mkv",
+          container: "mkv",
+          supportsStreaming: true,
+        },
+        {
+          id: "source-h264",
+          provider: "direct",
+          sourceType: "direct_https",
+          quality: "1080p",
+          resolution: "1080p",
+          originalFilename: "Example.1080p.x264.mp4",
+          container: "mp4",
+          supportsStreaming: true,
+        },
+      ],
+    }),
+  }));
+  await page.route("**/api/media/media-453395/playback", async (route) => {
+    const sourceId = route.request().postDataJSON()?.sourceId;
+    if (typeof sourceId === "string") playbackSourceIds.push(sourceId);
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        playbackToken: `test-${sourceId}`,
+        playbackType: "direct",
+        sourceId,
+        streamUrl: `/api/playback/media-453395/stream/${sourceId}?token=test`,
+        mimeType: "video/mp4",
+      }),
+    });
+  });
+  await page.route("**/api/media/media-453395/subtitles?*", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ tracks: [] }),
+  }));
+  await page.route("**/api/playback/media-453395/stream/**", (route) => route.abort("blockedbyclient"));
+
+  await page.goto("/?type=movie&id=453395&title=Codec%20test");
+  const player = page.locator("movi-player");
+  await expect(player).toBeVisible();
+  await expect.poll(() => playbackSourceIds.length).toBeGreaterThanOrEqual(1);
+  expect(playbackSourceIds[0]).toBe("source-h264");
+
+  await player.evaluate((element) => {
+    element.dispatchEvent(new Event("error", { bubbles: true }));
+  });
+  await expect.poll(() => playbackSourceIds.length).toBeGreaterThanOrEqual(2);
+  expect(playbackSourceIds[1]).toBe("source-hevc");
+
+  await player.evaluate((element) => {
+    element.dispatchEvent(new Event("error", { bubbles: true }));
+  });
+  await expect(page.locator(".cine-playback-error")).toBeVisible();
+  await expect(page.getByText("A backup authorized source is being used.")).toHaveCount(0);
 });
