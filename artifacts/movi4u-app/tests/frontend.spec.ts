@@ -593,7 +593,116 @@ test("subtitle menu can show, select, and disable a synthetic track", async ({ p
   await expect(subtitleSelect).toHaveValue("off");
 });
 
-test("player exposes one rendition per quality plus adaptive Auto", async ({ page }) => {
+test("player exposes distinct codec variants with bitrate labels", async ({ page }) => {
+  await page.route("**/api/auth/me", (route) => route.fulfill({
+    status: 401,
+    contentType: "application/json",
+    body: JSON.stringify({ error: "Authentication required." }),
+  }));
+  await page.route("**/api/media/by-tmdb/550/movie", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({
+      media: { id: "media-550" },
+      sources: [
+        {
+          id: "source-1080-hq",
+          provider: "direct",
+          sourceType: "direct_https",
+          quality: "1080p HQ",
+          resolution: "1080p",
+          originalFilename: "Movie.1080p.HQ.H264.mp4",
+          fileSize: 3_690_000_000,
+          duration: 7200,
+          supportsStreaming: true,
+        },
+        {
+          id: "source-1080",
+          provider: "direct",
+          sourceType: "direct_https",
+          quality: "1080p",
+          resolution: "1080p",
+          originalFilename: "Movie.1080p.WEB-DL.mp4",
+          fileSize: 2_700_000_000,
+          duration: 7200,
+          supportsStreaming: true,
+        },
+        {
+          id: "source-1080-hevc",
+          provider: "direct",
+          sourceType: "direct_https",
+          quality: "1080p",
+          resolution: "1080p",
+          originalFilename: "Movie.1080p.HEVC.H265.mkv",
+          fileSize: 1_800_000_000,
+          duration: 7200,
+          supportsStreaming: true,
+        },
+        {
+          id: "source-720",
+          provider: "direct",
+          sourceType: "direct_https",
+          quality: "720p",
+          resolution: "720p",
+          originalFilename: "Movie.720p.H264.mp4",
+          fileSize: 1_350_000_000,
+          duration: 7200,
+          supportsStreaming: true,
+        },
+      ],
+    }),
+  }));
+  await page.route("**/api/media/media-550/playback", async (route) => {
+    const sourceId = route.request().postDataJSON()?.sourceId || "";
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        playbackToken: `token-${sourceId}`,
+        playbackType: "direct",
+        sourceId,
+        streamUrl: `/api/playback/media-550/stream/${sourceId}?token=test`,
+        mimeType: "video/mp4",
+      }),
+    });
+  });
+  await page.route("**/api/media/media-550/subtitles?*", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ tracks: [] }),
+  }));
+  await page.route("**/api/playback/media-550/stream/**", (route) => route.fulfill({
+    status: 200,
+    contentType: "video/mp4",
+    body: Buffer.from([0, 1, 2, 3]),
+  }));
+  await page.route("**/api/movie-detail/550", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ title: "Variant Movie", runtime: 120 }),
+  }));
+
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto("/?type=movie&id=550&title=Variant%20Movie");
+
+  const player = page.locator("movi-player");
+  const rungs = player.locator(":scope > source");
+  await expect(rungs).toHaveCount(4);
+  await expect(rungs.nth(0)).toHaveAttribute("data-label", "1080p HQ H.264 · 4.1 Mbps");
+  await expect(rungs.nth(1)).toHaveAttribute("data-label", "1080p · 3.0 Mbps");
+  await expect(rungs.nth(2)).toHaveAttribute("data-label", "1080p HEVC · 2.0 Mbps");
+  await expect(rungs.nth(3)).toHaveAttribute("data-label", "720p H.264 · 1.5 Mbps");
+  await expect(rungs.nth(2)).toHaveAttribute("data-codec", "hvc1");
+
+  const qualityButton = player.locator(".movi-quality-btn");
+  await qualityButton.click();
+  const qualityLabels = player.locator(".movi-quality-item .movi-quality-label");
+  await expect(qualityLabels).toHaveCount(5);
+  await expect(qualityLabels.filter({ hasText: "1080p HQ H.264" })).toHaveCount(1);
+  await expect(qualityLabels.filter({ hasText: "1080p HEVC" })).toHaveCount(1);
+  await expect(qualityLabels.filter({ hasText: "3.0 Mbps" })).toHaveCount(1);
+  const hevcOption = player.locator(".movi-quality-item").filter({ hasText: "1080p HEVC" });
+  await hevcOption.click();
+  await expect(hevcOption).toHaveClass(/movi-quality-active/);
+});
+
+test("player exposes one rendition per unique variant plus adaptive Auto", async ({ page }) => {
   test.setTimeout(60000);
   let downloadSourceId = "";
   const artworkQueries: string[] = [];
@@ -848,8 +957,8 @@ test("player exposes one rendition per quality plus adaptive Auto", async ({ pag
   await qualityButton.click();
   await expect(qualityLabels).toHaveCount(4);
   await expect(qualityLabels.nth(0)).toContainText("Auto");
-  await expect(qualityLabels.nth(1)).toHaveText("1080p");
-  await expect(qualityLabels.nth(2)).toHaveText("720p");
+  await expect(qualityLabels.nth(1)).toContainText("1080p");
+  await expect(qualityLabels.nth(2)).toContainText("720p");
   await expect(qualityLabels.nth(3)).toHaveText("480p");
   await player.locator('.movi-quality-item[data-src="__auto__"]').click();
   await expect.poll(() => player.evaluate((element) =>

@@ -126,6 +126,9 @@ interface RegisteredSourceOption {
   fileSize?: number | null;
   format?: string | null;
   mimeType?: string | null;
+  codec?: string | null;
+  bitrate?: number | null;
+  duration?: number | null;
   telegramUrl?: string | null;
   supportsStreaming?: boolean | null;
 }
@@ -167,15 +170,78 @@ function registeredSourceHeight(source: RegisteredSourceOption): number {
   return match ? Number(match[1]) : 0;
 }
 
+function sourceDescription(source: RegisteredSourceOption): string {
+  return [
+    source.codec,
+    source.quality,
+    source.resolution,
+    source.label,
+    source.originalFilename,
+    source.format,
+    source.container,
+    source.mimeType,
+  ].filter(Boolean).join(" ");
+}
+
+function registeredSourceCodec(source: RegisteredSourceOption): { label: string; codec: string } | null {
+  const description = sourceDescription(source);
+  if (/\b(?:hevc|h\.?265|x265|hvc1|hev1)\b/i.test(description)) return { label: "HEVC", codec: "hvc1" };
+  if (/\b(?:av1|av01)\b/i.test(description)) return { label: "AV1", codec: "av01" };
+  if (/\b(?:h\.?264|x264|avc1|avc)\b/i.test(description)) return { label: "H.264", codec: "avc1" };
+  if (/\bvp9\b/i.test(description)) return { label: "VP9", codec: "vp09" };
+  if (/\bvp8\b/i.test(description)) return { label: "VP8", codec: "vp08" };
+  return null;
+}
+
+function registeredSourceProfile(source: RegisteredSourceOption): string | null {
+  const description = sourceDescription(source);
+  if (/\b(?:dolby[\s._-]?vision|dovi)\b/i.test(description)) return "Dolby Vision";
+  if (/\bhdr10\+?\b/i.test(description)) return "HDR10";
+  if (/\bhdr\b/i.test(description)) return "HDR";
+  if (/\b(?:hq|high[\s._-]?quality)\b/i.test(description)) return "HQ";
+  return null;
+}
+
+function registeredSourceBandwidth(source: RegisteredSourceOption, runtimeMinutes: number | null = null): number | null {
+  if (Number.isFinite(source.bitrate) && (source.bitrate || 0) > 0) return Math.round(source.bitrate!);
+  const duration = Number.isFinite(source.duration) && (source.duration || 0) > 0
+    ? source.duration!
+    : runtimeMinutes && runtimeMinutes > 0
+    ? runtimeMinutes * 60
+    : 0;
+  if (Number.isFinite(source.fileSize) && (source.fileSize || 0) > 0 && duration > 0) {
+    return Math.round(source.fileSize! * 8 / duration);
+  }
+  return null;
+}
+
+function registeredSourceVariantKey(source: RegisteredSourceOption): string {
+  const bandwidth = registeredSourceBandwidth(source);
+  const fileSizeBucket = source.fileSize && source.fileSize > 0
+    ? Math.round(source.fileSize / 100_000_000)
+    : "";
+  return [
+    sourceQuality(source).key,
+    registeredSourceProfile(source) || "",
+    registeredSourceCodec(source)?.label || "",
+    bandwidth ? Math.round(bandwidth / 100_000) : fileSizeBucket,
+  ].join("|");
+}
+
+function registeredSourceRenditionLabel(source: RegisteredSourceOption, runtimeMinutes: number | null): string {
+  const variant = [registeredSourceProfile(source), registeredSourceCodec(source)?.label].filter(Boolean);
+  const label = [sourceQuality(source).label, ...variant].join(" ");
+  const bandwidth = registeredSourceBandwidth(source, runtimeMinutes);
+  return bandwidth ? `${label} · ${(bandwidth / 1_000_000).toFixed(1)} Mbps` : label;
+}
+
 function estimatedSourceBandwidth(
   source: RegisteredSourceOption,
   height: number,
   runtimeMinutes: number | null,
-  completeSizeData: boolean,
 ): number {
-  if (completeSizeData && source.fileSize && source.fileSize > 0 && runtimeMinutes && runtimeMinutes > 0) {
-    return Math.round(source.fileSize * 8 / (runtimeMinutes * 60));
-  }
+  const measuredBandwidth = registeredSourceBandwidth(source, runtimeMinutes);
+  if (measuredBandwidth) return measuredBandwidth;
   if (height >= 2160) return 18_000_000;
   if (height >= 1440) return 9_000_000;
   if (height >= 1080) return 5_500_000;
@@ -239,14 +305,21 @@ async function resolveRegisteredQualityRenditions(
   sources: RegisteredSourceOption[],
   activeRendition: RegisteredQualityRendition,
 ): Promise<RegisteredQualityRendition[]> {
-  const groups = groupSourcesByQuality(sources.filter((source) => source.supportsStreaming === true))
-    .filter((group) => registeredSourceHeight(group.sources[0]) > 0);
-  if (groups.length < 2) return [activeRendition];
+  const variants = new Map<string, RegisteredSourceOption[]>();
+  for (const source of sources.filter((item) =>
+    item.supportsStreaming === true && registeredSourceHeight(item) > 0
+  )) {
+    const key = registeredSourceVariantKey(source);
+    const group = variants.get(key);
+    if (group) group.push(source);
+    else variants.set(key, [source]);
+  }
+  if (variants.size < 2) return [activeRendition];
 
-  const activeKey = sourceQuality(activeRendition.source).key;
-  const pending = groups
-    .filter((group) => group.key !== activeKey)
-    .map((group) => pickRandomSource(group.sources))
+  const activeKey = registeredSourceVariantKey(activeRendition.source);
+  const pending = [...variants.entries()]
+    .filter(([key]) => key !== activeKey)
+    .map(([, group]) => pickRandomSource(group))
     .filter((source): source is RegisteredSourceOption => source !== null);
   const resolved = await Promise.all(pending.map(async (source) => {
     try {
@@ -256,9 +329,17 @@ async function resolveRegisteredQualityRenditions(
       return null;
     }
   }));
-  return [activeRendition, ...resolved.filter((rendition): rendition is RegisteredQualityRendition =>
-    Boolean(rendition && rendition.height > 0))]
-    .sort((left, right) => right.height - left.height);
+  const unique = new Map<string, RegisteredQualityRendition>();
+  for (const rendition of [activeRendition, ...resolved]) {
+    if (!rendition || rendition.height <= 0) continue;
+    const key = registeredSourceVariantKey(rendition.source);
+    if (!unique.has(key)) unique.set(key, rendition);
+  }
+  return [...unique.values()].sort((left, right) =>
+    right.height - left.height ||
+    (registeredSourceBandwidth(right.source) || 0) - (registeredSourceBandwidth(left.source) || 0) ||
+    registeredSourceRenditionLabel(left.source, null).localeCompare(registeredSourceRenditionLabel(right.source, null))
+  );
 }
 
 async function resolveRegisteredSources(tmdbId: string, type: string, sourceId?: string, mediaId?: string) {
@@ -906,8 +987,6 @@ function CinePlayer(props: PlayerProps) {
   const streamingSources = registeredSources.filter((source) => source.supportsStreaming === true);
   const qualityGroups = groupSourcesByQuality(streamingSources);
   const activeQualityKey = activeRegisteredSource ? sourceQuality(activeRegisteredSource).key : '';
-  const completeRenditionSizeData = qualityRenditions.length > 1 &&
-    qualityRenditions.every((rendition) => Number.isFinite(rendition.source.fileSize) && (rendition.source.fileSize || 0) > 0);
 
   useEffect(() => {
     if (p2pActive || !src) {
@@ -997,14 +1076,21 @@ function CinePlayer(props: PlayerProps) {
     const player = playerRef.current;
     if (!player || qualityRenditions.length < 2) return;
     const onQualityChange = (event: Event) => {
-      const detail = (event as CustomEvent<{ auto?: boolean; height?: number }>).detail;
-      const height = detail?.height;
-      const rendition = qualityRenditions.find((item) => item.height === height);
+      const detail = (event as CustomEvent<{ auto?: boolean; height?: number; label?: string; src?: string }>).detail;
+      const rendition = detail?.src
+        ? qualityRenditions.find((item) => item.src === detail.src)
+        : detail?.label
+        ? qualityRenditions.find((item) =>
+          registeredSourceRenditionLabel(item.source, runtimeMinutes) === detail.label
+        )
+        : qualityRenditions.filter((item) => item.height === detail?.height).length === 1
+        ? qualityRenditions.find((item) => item.height === detail?.height)
+        : undefined;
       if (rendition) onRegisteredRenditionActive(rendition);
     };
     player.addEventListener('qualitychange', onQualityChange);
     return () => player.removeEventListener('qualitychange', onQualityChange);
-  }, [onRegisteredRenditionActive, qualityRenditions]);
+  }, [onRegisteredRenditionActive, qualityRenditions, runtimeMinutes]);
 
   useEffect(() => {
     const player = playerRef.current;
@@ -1224,9 +1310,9 @@ function CinePlayer(props: PlayerProps) {
                 rendition.source,
                 rendition.height,
                 runtimeMinutes,
-                completeRenditionSizeData,
               )}
-              data-label={sourceQuality(rendition.source).label}
+              data-label={registeredSourceRenditionLabel(rendition.source, runtimeMinutes)}
+              data-codec={registeredSourceCodec(rendition.source)?.codec}
             />
           )) : directSrcProxy && directSrc && directSrc !== directSrcProxy ? (
             // CDN direct-play with Render proxy fallback
@@ -1771,7 +1857,7 @@ export default function App() {
       setQualityRenditions((current) => current.length < 2
         ? []
         : current.map((rendition) =>
-          sourceQuality(rendition.source).key === sourceQuality(registered.rendition.source).key
+          registeredSourceVariantKey(rendition.source) === registeredSourceVariantKey(registered.rendition.source)
             ? registered.rendition
             : rendition));
     }
