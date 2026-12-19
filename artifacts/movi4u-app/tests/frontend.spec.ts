@@ -420,13 +420,19 @@ test("quality selectors group sources by resolution and randomly pick a matching
     const body = route.request().postDataJSON();
     const sourceId = body?.sourceId;
     if (typeof sourceId === "string") playbackSourceIds.push(sourceId);
+    const backupSourceIds: Record<string, string> = {
+      "source-480-a": "source-480-b",
+      "source-480-b": "source-480-c",
+      "source-480-c": "source-480-a",
+    };
+    const resolvedSourceId = backupSourceIds[sourceId] || sourceId;
     await route.fulfill({
       contentType: "application/json",
       body: JSON.stringify({
         playbackToken: `test-${sourceId}`,
         playbackType: "telegram",
-        sourceId,
-        streamUrl: `/api/telegram/stream/${sourceId}?token=test&mediaId=media-453395`,
+        sourceId: resolvedSourceId,
+        streamUrl: `/api/telegram/stream/${resolvedSourceId}?token=test&mediaId=media-453395`,
         mimeType: "video/mp4",
       }),
     });
@@ -510,6 +516,7 @@ test("quality selectors group sources by resolution and randomly pick a matching
   await expect(sourceSelect).toHaveValue("480p");
   await expect(playbackSourceSelect).toHaveValue("480p");
   await expect.poll(() => playbackSourceIds[playbackSourceIds.length - 1]).toMatch(/^source-480-[abc]$/);
+  await expect(page.getByText("A backup authorized source is being used.")).toHaveCount(0);
   await expect(downloadSourceSelect).toHaveValue("source-1080");
   await expect(sourceFacts).toContainText("Download quality: 1440p");
   await downloadSourceSelect.selectOption("source-720");

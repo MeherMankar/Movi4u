@@ -188,11 +188,9 @@ async function resolveRegisteredSources(tmdbId: string, type: string, sourceId?:
     if (playback.playbackType === 'telegram') {
       const streamUrl = playback.streamUrl as string | undefined;
       if (!streamUrl) return null;
-      const fallbackUsed = playback.sourceId && playback.sourceId !== source.id;
       return {
         resolvedMediaId,
         playbackToken: playback.playbackToken,
-        fallbackUsed: Boolean(fallbackUsed),
         src: `${API_BASE}${streamUrl.replace(/^\/api/, '')}`,
         mimeType: playback.mimeType || 'video/mp4',
         sources: resolvedSources,
@@ -200,11 +198,9 @@ async function resolveRegisteredSources(tmdbId: string, type: string, sourceId?:
       };
     }
     if (playback.playbackType === 'direct' && playback.streamUrl) {
-      const fallbackUsed = playback.sourceId && playback.sourceId !== source.id;
       return {
         resolvedMediaId,
         playbackToken: playback.playbackToken,
-        fallbackUsed: Boolean(fallbackUsed),
         src: `${API_BASE}${String(playback.streamUrl).replace(/^\/api/, '')}`,
         mimeType: playback.mimeType || 'video/mp4',
         sources: resolvedSources,
@@ -691,7 +687,6 @@ interface PlayerProps {
   onAutoFsDone?: () => void;
   initialPosition: number;
   onPlaybackUpdate: (position: number, duration: number) => void;
-  fallbackNotice: string;
   onRetry: () => void;
   registeredSources: RegisteredSourceOption[];
   activeRegisteredSource: RegisteredSourceOption | null;
@@ -707,7 +702,6 @@ function CinePlayer(props: PlayerProps) {
     autoFullscreen, onAutoFsDone,
     initialPosition,
     onPlaybackUpdate,
-    fallbackNotice,
     onRetry,
     registeredSources, activeRegisteredSource, onRegisteredSourceSelect,
   } = props;
@@ -882,10 +876,6 @@ function CinePlayer(props: PlayerProps) {
           ))}
         </MoviPlayer>
       ) : null}
-
-      {fallbackNotice && (
-        <div className="cine-fallback-notice" role="status">{fallbackNotice}</div>
-      )}
 
       {/* Left-edge lock button */}
       <button
@@ -1176,7 +1166,6 @@ export default function App() {
   const [activeRegisteredSource, setActiveRegisteredSource] = useState<RegisteredSourceOption | null>(null);
   const [resolvedMediaId, setResolvedMediaId] = useState<string>(mediaId);
   const [playbackToken, setPlaybackToken] = useState<string>('');
-  const [fallbackNotice, setFallbackNotice] = useState('');
   const [directMimeType, setDirectMimeType] = useState<string>('video/mp4');
   const [autoFs, setAutoFs] = useState(false);
   const vidlinkUrlRef = useRef<string>('');
@@ -1280,7 +1269,6 @@ export default function App() {
     if (registered) {
       setResolvedMediaId(registered.resolvedMediaId || mediaId);
       setPlaybackToken(registered.playbackToken || '');
-      setFallbackNotice(registered.fallbackUsed ? 'A backup authorized source is being used.' : '');
       setDirectMimeType(registered.mimeType);
       setDirectSrc(registered.src);
       setRegisteredSources(registered.sources || []);
@@ -1366,7 +1354,6 @@ export default function App() {
     if (!registered) return;
     setResolvedMediaId(registered.resolvedMediaId || mediaId);
     setPlaybackToken(registered.playbackToken || '');
-    setFallbackNotice(registered.fallbackUsed ? 'A backup authorized source is being used.' : '');
     setDirectMimeType(registered.mimeType);
     setDirectSrc(registered.src);
     setHlsSrc('');
@@ -1537,7 +1524,6 @@ export default function App() {
                   onAutoFsDone={() => setAutoFs(false)}
                   initialPosition={Number.isFinite(initPosition) ? initPosition : 0}
                   onPlaybackUpdate={updatePlayback}
-                  fallbackNotice={fallbackNotice}
                   onRetry={retryPlayback}
                   registeredSources={registeredSources}
                   activeRegisteredSource={activeRegisteredSource}
