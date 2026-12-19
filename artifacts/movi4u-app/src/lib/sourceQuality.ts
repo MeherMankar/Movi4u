@@ -18,7 +18,12 @@ export interface SourceQualityGroup<T extends QualitySource> {
 const resolutionPattern = /\b(4k|2160p|1440p|1080p|720p|480p|360p)\b/i;
 
 export function sourceQuality(source: QualitySource): { key: string; label: string } {
-  const rawQuality = [source.resolution, source.quality].filter(Boolean).join(" ");
+  const rawQuality = [
+    source.resolution,
+    source.quality,
+    source.label,
+    source.originalFilename,
+  ].filter(Boolean).join(" ");
   const match = rawQuality.match(resolutionPattern);
   if (match) {
     const normalized = match[1].toLowerCase();

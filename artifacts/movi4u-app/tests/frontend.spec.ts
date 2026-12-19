@@ -517,7 +517,8 @@ test("player exposes one rendition per quality plus adaptive Auto", async ({ pag
       sources: [
         { id: "source-1080", provider: "direct", sourceType: "direct_https", quality: "1440p", resolution: "1440p", language: "Hindi", label: "Instant DL", fileSize: Math.round(3.89 * 1024 ** 3), originalFilename: "Por.Thozil.2023.1440p.SONY.WEB-DL.Tamil.DDP.5.1.Atmos.448K.HEVC.H265-JeRi.mkv", supportsStreaming: false },
         { id: "source-stream-1080", provider: "telegram", sourceType: "telegram", quality: "1080p", resolution: "1080p", language: "Hindi", container: "mp4", fileSize: 2 * 1024 ** 3, supportsStreaming: true },
-        { id: "source-720", provider: "telegram", sourceType: "telegram", quality: "720p", resolution: "720p", language: "English", container: "mkv", fileSize: 1024 ** 3, label: "Ramayan", supportsStreaming: true },
+        { id: "source-720", provider: "telegram", sourceType: "telegram", quality: "720p", resolution: "720p", language: "English", container: "mkv", fileSize: 1024 ** 3, label: "Ramayan", supportsStreaming: false },
+        { id: "source-stream-720-filename", provider: "direct", sourceType: "direct_https", language: "Hindi", label: "Video file", originalFilename: "Ramayan.720p.WEB-DL.mkv", supportsStreaming: true },
         { id: "source-480-a", provider: "direct", sourceType: "direct_https", quality: "480p", resolution: "480p", language: "Hindi", label: "mobile A", supportsStreaming: true },
         { id: "source-480-b", provider: "direct", sourceType: "direct_https", quality: "480p", resolution: "480p", language: "Hindi", label: "mobile B", supportsStreaming: true },
         { id: "source-480-c", provider: "direct", sourceType: "direct_https", quality: "480p", resolution: "480p", language: "Hindi", label: "mobile C", supportsStreaming: true },
@@ -632,7 +633,7 @@ test("player exposes one rendition per quality plus adaptive Auto", async ({ pag
   , requested720Src)).toBe(true);
   const downloadSourceSelect = page.getByRole("combobox", { name: "Download source" });
   await expect(downloadSourceSelect).toBeVisible();
-  await expect(downloadSourceSelect.locator("option")).toHaveCount(6);
+  await expect(downloadSourceSelect.locator("option")).toHaveCount(7);
   await expect(downloadSourceSelect.locator("option").nth(0)).toContainText("Instant DL");
   await expect(downloadSourceSelect.locator("option").nth(0)).toContainText("1440p");
   await expect(downloadSourceSelect.locator('option[value="source-720"]')).toContainText("Ramayan");
