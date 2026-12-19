@@ -809,6 +809,20 @@ function CinePlayer(props: PlayerProps) {
       });
   }, [activeRegisteredSource, onRegisteredSourceSelect, qualityGroups]);
 
+  const handlePlayerErrorDisplay = useCallback((info: {
+    canRetry: boolean;
+    canTrySoftware: boolean;
+    message: string | null;
+    title: string | null;
+  }) => {
+    if (info.canTrySoftware && playerRef.current) {
+      void playerRef.current.enableSoftwareDecoding().catch(() => setPlaybackError(true));
+      return;
+    }
+
+    handleSourcePlaybackError();
+  }, [handleSourcePlaybackError]);
+
   const reportPlaybackProgress = useCallback((completed = false) => {
     const player = p2pActive ? p2pVideoRef.current : playerRef.current;
     if (!player) return;
@@ -905,8 +919,7 @@ function CinePlayer(props: PlayerProps) {
           objectfit="contain"
           controlslist="noquality"
           title={title}
-          onError={handleSourcePlaybackError}
-          onErrorDisplay={handleSourcePlaybackError}
+          onErrorDisplay={handlePlayerErrorDisplay}
         >
           <source src={src.src} type={src.type} />
           {subtitleTracks.map((track) => (

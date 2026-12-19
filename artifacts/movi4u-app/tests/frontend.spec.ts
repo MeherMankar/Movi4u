@@ -682,7 +682,7 @@ test("quality selectors group sources by resolution and randomly pick a matching
   expect(downloadSourceId).toBe("source-1080");
 });
 
-test("registered playback prefers H.264 and retries another source silently after a player error", async ({ page }) => {
+test("registered playback prefers H.264 and recovers from player error displays", async ({ page }) => {
   const playbackSourceIds: string[] = [];
   await page.route("**/api/auth/me", (route) => route.fulfill({
     status: 401,
@@ -744,13 +744,50 @@ test("registered playback prefers H.264 and retries another source silently afte
   expect(playbackSourceIds[0]).toBe("source-h264");
 
   await player.evaluate((element) => {
-    element.dispatchEvent(new Event("error", { bubbles: true }));
+    Object.defineProperty(element, "enableSoftwareDecoding", {
+      configurable: true,
+      value: () => {
+        element.setAttribute("data-software-fallback", "true");
+        return Promise.resolve();
+      },
+    });
+    element.dispatchEvent(new CustomEvent("errordisplay", {
+      bubbles: true,
+      detail: {
+        title: "Playback Error",
+        message: "The decoder stopped producing frames.",
+        canRetry: false,
+        canTrySoftware: true,
+      },
+    }));
+  });
+  await expect(player).toHaveAttribute("data-software-fallback", "true");
+  expect(playbackSourceIds).toHaveLength(1);
+
+  await player.evaluate((element) => {
+    element.dispatchEvent(new CustomEvent("errordisplay", {
+      bubbles: true,
+      detail: {
+        title: "Network Error",
+        message: "Could not load this source.",
+        canRetry: true,
+        canTrySoftware: false,
+      },
+    }));
   });
   await expect.poll(() => playbackSourceIds.length).toBeGreaterThanOrEqual(2);
   expect(playbackSourceIds[1]).toBe("source-hevc");
 
   await player.evaluate((element) => {
-    element.dispatchEvent(new Event("error", { bubbles: true }));
+    element.dispatchEvent(new CustomEvent("errordisplay", {
+      bubbles: true,
+      detail: {
+        title: "Network Error",
+        message: "Could not load this source.",
+        canRetry: true,
+        canTrySoftware: false,
+      },
+    }));
   });
   await expect(page.locator(".cine-playback-error")).toBeVisible();
   await expect(page.getByText("A backup authorized source is being used.")).toHaveCount(0);
