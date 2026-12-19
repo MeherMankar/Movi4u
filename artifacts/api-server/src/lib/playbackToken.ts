@@ -9,6 +9,15 @@ export interface PlaybackClaims {
   purpose?: "playback" | "download";
 }
 
+const MIN_PLAYBACK_SESSION_TTL_SECONDS = 6 * 60 * 60;
+
+export function getPlaybackSessionTtlSeconds(): number {
+  const configured = Number(process.env.PLAYBACK_SESSION_TTL_SECONDS);
+  return Number.isSafeInteger(configured) && configured > 0
+    ? Math.max(configured, MIN_PLAYBACK_SESSION_TTL_SECONDS)
+    : MIN_PLAYBACK_SESSION_TTL_SECONDS;
+}
+
 function secret() {
   const value = process.env.MEDIA_STREAM_SECRET;
   if (!value || value.length < 32) throw new Error("MEDIA_STREAM_SECRET must contain at least 32 characters.");
@@ -27,7 +36,7 @@ export function createPlaybackToken(
   mediaId: string,
   sourceId: string,
   userId: string,
-  ttlSeconds = 300,
+  ttlSeconds = getPlaybackSessionTtlSeconds(),
   purpose: "playback" | "download" = "playback",
 ) {
   const claims: PlaybackClaims = {

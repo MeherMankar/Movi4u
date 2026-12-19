@@ -24,7 +24,7 @@ import {
   createPlaybackFailure,
 } from "@workspace/db/mongo";
 import { optionalAuth, requireAuth, requireOwner, type AuthenticatedRequest } from "../lib/auth";
-import { createPlaybackToken } from "../lib/playbackToken";
+import { createPlaybackToken, getPlaybackSessionTtlSeconds } from "../lib/playbackToken";
 import { createHash, randomUUID } from "node:crypto";
 import { createRateLimiter } from "../lib/rateLimit";
 import { z } from "zod";
@@ -315,7 +315,7 @@ router.post("/media/:id/download", playbackLimiter, optionalAuth, async (req: Au
     return;
   }
 
-  const ttlSeconds = Number(process.env.PLAYBACK_SESSION_TTL_SECONDS || 300);
+  const ttlSeconds = getPlaybackSessionTtlSeconds();
   const expiresAt = new Date(Date.now() + ttlSeconds * 1000);
   const userId = String(req.authUser?.id ?? "anonymous");
   const token = createPlaybackToken(mediaId, String(source.id), userId, ttlSeconds, "download");
@@ -542,7 +542,7 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
       });
       return;
     }
-    const ttlSeconds = Number(process.env.PLAYBACK_SESSION_TTL_SECONDS || 300);
+    const ttlSeconds = getPlaybackSessionTtlSeconds();
     const expiresAt = new Date(Date.now() + ttlSeconds * 1000);
     const userId = String(req.authUser?.id ?? "anonymous");
     const token = createPlaybackToken(mediaId, sourceId, userId, ttlSeconds);

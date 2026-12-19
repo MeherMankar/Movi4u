@@ -40,7 +40,7 @@ import {
 } from "@workspace/db/mongo";
 import { assertPublicDestination, DirectMediaAdapter } from "../lib/sourceAdapters";
 import { scoreTmdbTitle, selectTmdbMatch } from "../lib/tmdbMatch";
-import { createPlaybackToken } from "../lib/playbackToken";
+import { createPlaybackToken, getPlaybackSessionTtlSeconds } from "../lib/playbackToken";
 import { createPlaybackSession } from "@workspace/db/mongo";
 import { createHash } from "node:crypto";
 import { logger } from "../lib/logger";
@@ -344,7 +344,7 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
   const adapter = new DirectMediaAdapter();
 
   async function createSourceStreamUrl(sourceId: string) {
-    const ttlSeconds = Number(process.env.PLAYBACK_SESSION_TTL_SECONDS || 300);
+    const ttlSeconds = getPlaybackSessionTtlSeconds();
     const expiresAt = new Date(Date.now() + ttlSeconds * 1000);
     const token = createPlaybackToken(mediaId, sourceId, "anonymous", ttlSeconds);
     await createPlaybackSession({

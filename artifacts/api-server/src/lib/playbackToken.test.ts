@@ -1,6 +1,25 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createPlaybackToken, verifyPlaybackToken } from "./playbackToken";
+import {
+  createPlaybackToken,
+  getPlaybackSessionTtlSeconds,
+  verifyPlaybackToken,
+} from "./playbackToken";
+
+test("playback sessions last through full-length media even with a legacy short TTL setting", () => {
+  const previousTtl = process.env.PLAYBACK_SESSION_TTL_SECONDS;
+  try {
+    delete process.env.PLAYBACK_SESSION_TTL_SECONDS;
+    assert.equal(getPlaybackSessionTtlSeconds(), 21600);
+    process.env.PLAYBACK_SESSION_TTL_SECONDS = "300";
+    assert.equal(getPlaybackSessionTtlSeconds(), 21600);
+    process.env.PLAYBACK_SESSION_TTL_SECONDS = "28800";
+    assert.equal(getPlaybackSessionTtlSeconds(), 28800);
+  } finally {
+    if (previousTtl === undefined) delete process.env.PLAYBACK_SESSION_TTL_SECONDS;
+    else process.env.PLAYBACK_SESSION_TTL_SECONDS = previousTtl;
+  }
+});
 
 test("download tokens cannot authorize playback streams", () => {
   const previousSecret = process.env.MEDIA_STREAM_SECRET;
