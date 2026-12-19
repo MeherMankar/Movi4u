@@ -128,6 +128,14 @@ interface RegisteredSourceOption {
   supportsStreaming?: boolean | null;
 }
 
+interface RegisteredQualityRendition {
+  source: RegisteredSourceOption;
+  src: string;
+  mimeType: string;
+  playbackToken: string;
+  height: number;
+}
+
 function moviSourceMimeType(mimeType: string, source: RegisteredSourceOption | null): string {
   const declaredType = String(mimeType || '').toLowerCase();
   if (declaredType.startsWith('video/') && declaredType !== 'video/object') return declaredType;
@@ -147,6 +155,90 @@ function moviSourceMimeType(mimeType: string, source: RegisteredSourceOption | n
     webm: 'video/webm',
   } as Record<string, string>)[container] || declaredType || 'application/octet-stream';
 }
+
+function registeredSourceHeight(source: RegisteredSourceOption): number {
+  const match = /^(\d{3,4})p$/.exec(sourceQuality(source).key);
+  return match ? Number(match[1]) : 0;
+}
+
+function estimatedSourceBandwidth(
+  source: RegisteredSourceOption,
+  height: number,
+  runtimeMinutes: number | null,
+  completeSizeData: boolean,
+): number {
+  if (completeSizeData && source.fileSize && source.fileSize > 0 && runtimeMinutes && runtimeMinutes > 0) {
+    return Math.round(source.fileSize * 8 / (runtimeMinutes * 60));
+  }
+  if (height >= 2160) return 18_000_000;
+  if (height >= 1440) return 9_000_000;
+  if (height >= 1080) return 5_500_000;
+  if (height >= 720) return 3_000_000;
+  if (height >= 480) return 1_500_000;
+  return 800_000;
+}
+
+async function authorizeRegisteredSource(
+  resolvedMediaId: string,
+  sources: RegisteredSourceOption[],
+  source: RegisteredSourceOption,
+): Promise<RegisteredQualityRendition | null> {
+  const csrf = document.cookie.split('; ').find((entry) => entry.startsWith('movi4u_csrf='))?.split('=')[1] || '';
+  const response = await fetch(`${API_BASE}/media/${encodeURIComponent(resolvedMediaId)}/playback`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
+    },
+    body: JSON.stringify({ sourceId: source.id }),
+    signal: AbortSignal.timeout(30000),
+  });
+  if (!response.ok) {
+    console.warn(`Could not authorize quality source ${source.id}: HTTP ${response.status}.`);
+    return null;
+  }
+
+  const playback = await response.json();
+  const streamUrl = typeof playback.streamUrl === 'string' ? playback.streamUrl : '';
+  if (!streamUrl || !['direct', 'telegram'].includes(playback.playbackType)) return null;
+  const activeSource = sources.find((item) => item.id === playback.sourceId) || source;
+  return {
+    source: { ...activeSource, supportsStreaming: true },
+    src: `${API_BASE}${streamUrl.replace(/^\/api/, '')}`,
+    mimeType: playback.mimeType || 'video/mp4',
+    playbackToken: typeof playback.playbackToken === 'string' ? playback.playbackToken : '',
+    height: registeredSourceHeight(activeSource),
+  };
+}
+
+async function resolveRegisteredQualityRenditions(
+  resolvedMediaId: string,
+  sources: RegisteredSourceOption[],
+  activeRendition: RegisteredQualityRendition,
+): Promise<RegisteredQualityRendition[]> {
+  const groups = groupSourcesByQuality(sources.filter((source) => source.supportsStreaming === true))
+    .filter((group) => registeredSourceHeight(group.sources[0]) > 0);
+  if (groups.length < 2) return [activeRendition];
+
+  const activeKey = sourceQuality(activeRendition.source).key;
+  const pending = groups
+    .filter((group) => group.key !== activeKey)
+    .map((group) => pickRandomSource(group.sources))
+    .filter((source): source is RegisteredSourceOption => source !== null);
+  const resolved = await Promise.all(pending.map(async (source) => {
+    try {
+      return await authorizeRegisteredSource(resolvedMediaId, sources, source);
+    } catch (error) {
+      console.warn(`Could not prepare Auto quality source ${source.id}.`, error);
+      return null;
+    }
+  }));
+  return [activeRendition, ...resolved.filter((rendition): rendition is RegisteredQualityRendition =>
+    Boolean(rendition && rendition.height > 0))]
+    .sort((left, right) => right.height - left.height);
+}
+
 async function resolveRegisteredSources(tmdbId: string, type: string, sourceId?: string, mediaId?: string) {
   try {
     const lookup = await fetch(mediaId
@@ -169,45 +261,20 @@ async function resolveRegisteredSources(tmdbId: string, type: string, sourceId?:
       : pickRandomSource(defaultQualitySources);
     if (!resolvedMediaId || !source?.id) return null;
 
-    const csrf = document.cookie.split('; ').find((entry) => entry.startsWith('movi4u_csrf='))?.split('=')[1] || '';
-    const response = await fetch(`${API_BASE}/media/${encodeURIComponent(resolvedMediaId)}/playback`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
-      },
-      body: JSON.stringify({ sourceId: source.id }),
-      signal: AbortSignal.timeout(30000),
-    });
-    if (!response.ok) return null;
-    const playback = await response.json();
+    const rendition = await authorizeRegisteredSource(resolvedMediaId, sources, source);
+    if (!rendition) return null;
     const resolvedSources = sources.map((item) =>
-      item.id === playback.sourceId ? { ...item, supportsStreaming: true } : item
+      item.id === rendition.source.id ? { ...item, supportsStreaming: true } : item
     );
-    if (playback.playbackType === 'telegram') {
-      const streamUrl = playback.streamUrl as string | undefined;
-      if (!streamUrl) return null;
-      return {
-        resolvedMediaId,
-        playbackToken: playback.playbackToken,
-        src: `${API_BASE}${streamUrl.replace(/^\/api/, '')}`,
-        mimeType: playback.mimeType || 'video/mp4',
-        sources: resolvedSources,
-        activeSource: resolvedSources.find((item) => item.id === playback.sourceId) || source,
-      };
-    }
-    if (playback.playbackType === 'direct' && playback.streamUrl) {
-      return {
-        resolvedMediaId,
-        playbackToken: playback.playbackToken,
-        src: `${API_BASE}${String(playback.streamUrl).replace(/^\/api/, '')}`,
-        mimeType: playback.mimeType || 'video/mp4',
-        sources: resolvedSources,
-        activeSource: resolvedSources.find((item) => item.id === playback.sourceId) || source,
-      };
-    }
-    return null;
+    return {
+      resolvedMediaId,
+      playbackToken: rendition.playbackToken,
+      src: rendition.src,
+      mimeType: rendition.mimeType,
+      sources: resolvedSources,
+      activeSource: rendition.source,
+      rendition,
+    };
   } catch {
     return null;
   }
@@ -690,6 +757,9 @@ interface PlayerProps {
   onRetry: () => void;
   registeredSources: RegisteredSourceOption[];
   activeRegisteredSource: RegisteredSourceOption | null;
+  qualityRenditions: RegisteredQualityRendition[];
+  runtimeMinutes: number | null;
+  onRegisteredRenditionActive: (rendition: RegisteredQualityRendition) => void;
   onRegisteredSourceSelect: (source: RegisteredSourceOption) => Promise<boolean> | boolean | void;
 }
 
@@ -703,7 +773,8 @@ function CinePlayer(props: PlayerProps) {
     initialPosition,
     onPlaybackUpdate,
     onRetry,
-    registeredSources, activeRegisteredSource, onRegisteredSourceSelect,
+    registeredSources, activeRegisteredSource, qualityRenditions, runtimeMinutes,
+    onRegisteredRenditionActive, onRegisteredSourceSelect,
   } = props;
 
   const playerRef = useRef<MoviElement>(null);
@@ -767,6 +838,20 @@ function CinePlayer(props: PlayerProps) {
   const streamingSources = registeredSources.filter((source) => source.supportsStreaming === true);
   const qualityGroups = groupSourcesByQuality(streamingSources);
   const activeQualityKey = activeRegisteredSource ? sourceQuality(activeRegisteredSource).key : '';
+  const completeRenditionSizeData = qualityRenditions.length > 1 &&
+    qualityRenditions.every((rendition) => Number.isFinite(rendition.source.fileSize) && (rendition.source.fileSize || 0) > 0);
+
+  useEffect(() => {
+    const player = playerRef.current;
+    if (!player || qualityRenditions.length < 2) return;
+    const onQualityChange = (event: Event) => {
+      const height = (event as CustomEvent<{ height?: number }>).detail?.height;
+      const rendition = qualityRenditions.find((item) => item.height === height);
+      if (rendition) onRegisteredRenditionActive(rendition);
+    };
+    player.addEventListener('qualitychange', onQualityChange);
+    return () => player.removeEventListener('qualitychange', onQualityChange);
+  }, [onRegisteredRenditionActive, qualityRenditions]);
 
   useEffect(() => {
     if (failedSourceQualityRef.current !== activeQualityKey) {
@@ -917,11 +1002,24 @@ function CinePlayer(props: PlayerProps) {
           autoplay
           playsinline
           objectfit="contain"
-          controlslist="noquality"
           title={title}
           onErrorDisplay={handlePlayerErrorDisplay}
         >
-          <source src={src.src} type={src.type} />
+          {qualityRenditions.length > 1 ? qualityRenditions.map((rendition) => (
+            <source
+              key={rendition.source.id}
+              src={rendition.src}
+              type={moviSourceMimeType(rendition.mimeType, rendition.source)}
+              data-height={rendition.height}
+              data-bandwidth={estimatedSourceBandwidth(
+                rendition.source,
+                rendition.height,
+                runtimeMinutes,
+                completeRenditionSizeData,
+              )}
+              data-label={sourceQuality(rendition.source).label}
+            />
+          )) : <source src={src.src} type={src.type} />}
           {subtitleTracks.map((track) => (
             <track
               key={track.id}
@@ -990,23 +1088,6 @@ function CinePlayer(props: PlayerProps) {
               <option value="off">Subtitles off</option>
               {subtitleTracks.map((track) => (
                 <option key={track.id} value={track.id}>{track.label}</option>
-              ))}
-            </select>
-          )}
-
-          {qualityGroups.length > 1 && (
-            <select
-              aria-label="Select video quality"
-              value={qualityGroups.some((group) => group.key === activeQualityKey) ? activeQualityKey : qualityGroups[0]?.key}
-              onChange={(event) => {
-                const group = qualityGroups.find((item) => item.key === event.target.value);
-                const source = group ? pickRandomSource(group.sources) : null;
-                if (source) onRegisteredSourceSelect(source);
-              }}
-              className="cine-source-select"
-            >
-              {qualityGroups.map((group) => (
-                <option key={group.key} value={group.key}>{group.label}</option>
               ))}
             </select>
           )}
@@ -1233,11 +1314,13 @@ export default function App() {
   const [directSrc, setDirectSrc] = useState('');
   const [registeredSources, setRegisteredSources] = useState<RegisteredSourceOption[]>([]);
   const [activeRegisteredSource, setActiveRegisteredSource] = useState<RegisteredSourceOption | null>(null);
+  const [qualityRenditions, setQualityRenditions] = useState<RegisteredQualityRendition[]>([]);
   const [resolvedMediaId, setResolvedMediaId] = useState<string>(mediaId);
   const [playbackToken, setPlaybackToken] = useState<string>('');
   const [directMimeType, setDirectMimeType] = useState<string>('video/mp4');
   const [autoFs, setAutoFs] = useState(false);
   const vidlinkUrlRef = useRef<string>('');
+  const playbackLoadIdRef = useRef(0);
 
   const [canP2P, setCanP2P] = useState(false);
   const [p2pActive, setP2pActive] = useState(false);
@@ -1275,6 +1358,7 @@ export default function App() {
     setIframeSrc('');
     setHlsSrc('');
     setDirectSrc('');
+    setQualityRenditions([]);
     setP2pActive(false);
 
     if (vidlinkUrlRef.current) {
@@ -1309,10 +1393,12 @@ export default function App() {
   }, [switchToMoviPlayer]);
 
   const load = useCallback(async (season: number, episode: number) => {
+    const playbackLoadId = ++playbackLoadIdRef.current;
     setAppMode('loading');
     setIframeSrc('');
     setHlsSrc('');
     setDirectSrc('');
+    setQualityRenditions([]);
     setP2pActive(false);
     vidlinkUrlRef.current = '';
     setPlayerMode('iframe');
@@ -1342,8 +1428,20 @@ export default function App() {
       setDirectSrc(registered.src);
       setRegisteredSources(registered.sources || []);
       setActiveRegisteredSource(registered.activeSource || null);
+      setQualityRenditions(registered.rendition ? [registered.rendition] : []);
       setPlayerMode('movi');
       setAppMode('playing');
+      if (registered.rendition) {
+        void resolveRegisteredQualityRenditions(
+          registered.resolvedMediaId,
+          registered.sources,
+          registered.rendition,
+        ).then((renditions) => {
+          if (playbackLoadIdRef.current === playbackLoadId) setQualityRenditions(renditions);
+        }).catch((error) => {
+          console.warn('Could not prepare automatic quality selection.', error);
+        });
+      }
       return;
     }
 
@@ -1429,8 +1527,23 @@ export default function App() {
     setIframeSrc('');
     setPlayerMode('movi');
     setActiveRegisteredSource(registered.activeSource || source);
+    if (registered.rendition) {
+      setQualityRenditions((current) => current.length < 2
+        ? []
+        : current.map((rendition) =>
+          sourceQuality(rendition.source).key === sourceQuality(registered.rendition.source).key
+            ? registered.rendition
+            : rendition));
+    }
     return true;
   }, [tmdbId, type, mediaId]);
+
+  const activateRegisteredRendition = useCallback((rendition: RegisteredQualityRendition) => {
+    setActiveRegisteredSource(rendition.source);
+    setPlaybackToken(rendition.playbackToken);
+    setDirectMimeType(rendition.mimeType);
+    setDirectSrc(rendition.src);
+  }, []);
 
   const downloadRegisteredSource = useCallback(async (source: RegisteredSourceOption) => {
     if (source.provider === 'direct' && source.telegramUrl) {
@@ -1597,6 +1710,9 @@ export default function App() {
                   onRetry={retryPlayback}
                   registeredSources={registeredSources}
                   activeRegisteredSource={activeRegisteredSource}
+                  qualityRenditions={qualityRenditions}
+                  runtimeMinutes={detailMeta?.runtime ?? null}
+                  onRegisteredRenditionActive={activateRegisteredRendition}
                   onRegisteredSourceSelect={selectRegisteredSource}
                 />
               </Suspense>

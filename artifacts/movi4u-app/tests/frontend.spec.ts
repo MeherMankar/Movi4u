@@ -399,7 +399,7 @@ test("subtitle menu can show, select, and disable a synthetic track", async ({ p
   await expect(subtitleSelect).toHaveValue("off");
 });
 
-test("quality selectors group sources by resolution and randomly pick a matching stream", async ({ page }) => {
+test("player exposes one rendition per quality plus adaptive Auto", async ({ page }) => {
   test.setTimeout(60000);
   let downloadSourceId = "";
   const playbackSourceIds: string[] = [];
@@ -516,11 +516,27 @@ test("quality selectors group sources by resolution and randomly pick a matching
   }));
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto("/?type=movie&id=453395&title=Ramayan");
-  const sourceSelect = page.getByRole("combobox", { name: "Select video quality" });
-  await expect(sourceSelect).toBeVisible();
-  await expect(sourceSelect.locator("option")).toHaveCount(2);
-  await expect(sourceSelect.locator("option")).toHaveText(["720p", "480p"]);
-  await expect(page.getByRole("combobox", { name: "Playback quality" })).toHaveCount(0);
+  const player = page.locator("movi-player");
+  const qualityRungs = player.locator(":scope > source");
+  await expect(qualityRungs).toHaveCount(2);
+  await expect(qualityRungs.nth(0)).toHaveAttribute("data-height", "720");
+  await expect(qualityRungs.nth(1)).toHaveAttribute("data-height", "480");
+  await expect(qualityRungs.nth(0)).toHaveAttribute("data-bandwidth", /^\d+$/);
+  await expect(qualityRungs.nth(1)).toHaveAttribute("data-bandwidth", /^\d+$/);
+  expect(playbackSourceIds.filter((sourceId) => sourceId.startsWith("source-480-"))).toHaveLength(1);
+  const qualityMenuText = await player.evaluate((element) => {
+    element.shadowRoot?.querySelector<HTMLButtonElement>(".movi-quality-btn")?.click();
+    return element.shadowRoot?.querySelector(".movi-quality-list")?.textContent || "";
+  });
+  expect(qualityMenuText).toContain("Auto");
+  expect(qualityMenuText).toContain("720p");
+  expect(qualityMenuText).toContain("480p");
+  await player.evaluate((element) => {
+    element.shadowRoot?.querySelector<HTMLElement>('.movi-quality-item[data-src="__auto__"]')?.click();
+  });
+  await expect.poll(() => player.evaluate((element) =>
+    Boolean(element.shadowRoot?.querySelector('.movi-quality-item[data-src="__auto__"]')?.classList.contains("movi-quality-active"))
+  )).toBe(true);
   const downloadSourceSelect = page.getByRole("combobox", { name: "Download source" });
   await expect(downloadSourceSelect).toBeVisible();
   await expect(downloadSourceSelect.locator("option")).toHaveCount(5);
@@ -540,9 +556,6 @@ test("quality selectors group sources by resolution and randomly pick a matching
     "src",
     "https://image.tmdb.org/t/p/w500/sidebar-poster.jpg",
   );
-  await sourceSelect.selectOption("480p");
-  await expect(sourceSelect).toHaveValue("480p");
-  await expect.poll(() => playbackSourceIds[playbackSourceIds.length - 1]).toMatch(/^source-480-[abc]$/);
   await expect(page.getByText("A backup authorized source is being used.")).toHaveCount(0);
   await expect(downloadSourceSelect).toHaveValue("source-1080");
 
@@ -556,7 +569,6 @@ test("quality selectors group sources by resolution and randomly pick a matching
   await expect(titleInfo.getByText("Hindi", { exact: true })).toBeVisible();
   await expect(titleInfo.getByText("English", { exact: true })).toBeVisible();
   await downloadSourceSelect.selectOption("source-1080");
-  await expect(sourceSelect).toHaveValue("480p");
   await expect(titleInfo.getByRole("button", { name: "Download" })).toBeVisible();
   const recommendation = page.getByRole("link", { name: /The Odyssey/ }).first();
   await expect(recommendation).toHaveAttribute("href", /type=movie.*id=999/);
