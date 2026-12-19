@@ -1048,6 +1048,7 @@ function CinePlayer(props: PlayerProps) {
           poster={backdrop ? posterUrl(backdrop, 'w1280') : poster ? posterUrl(poster, 'w780') : undefined}
           controls={!controlsLocked}
           autoplay
+          backgroundplay
           playsinline
           objectfit="contain"
           controlslist="noquality"
