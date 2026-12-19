@@ -825,12 +825,54 @@ function CinePlayer(props: PlayerProps) {
       : setTimeout(() => setControlsVisible(false), 3500);
   }, [controlsLocked]);
 
+  const handlePlayerKeyDown = useCallback((event: KeyboardEvent) => {
+    const player = p2pActive ? p2pVideoRef.current : playerRef.current;
+    if (!player || event.altKey || event.ctrlKey || event.metaKey) return;
+
+    const target = event.target;
+    if (target instanceof HTMLElement &&
+      target.closest('input, textarea, select, [contenteditable="true"]')) return;
+
+    const key = event.key.toLowerCase();
+    let handled = true;
+    if ((key === ' ' || key === 'k') && !event.repeat) {
+      if (player.paused) void player.play().catch(() => setPlaybackError(true));
+      else player.pause();
+    } else if (key === 'arrowleft' || key === 'j' || key === 'arrowright' || key === 'l') {
+      if (!Number.isFinite(player.currentTime)) return;
+      const direction = key === 'arrowleft' || key === 'j' ? -1 : 1;
+      const distance = key === 'j' || key === 'l' ? 10 : 5;
+      const duration = Number.isFinite(player.duration) ? player.duration : Infinity;
+      player.currentTime = Math.max(0, Math.min(duration, player.currentTime + direction * distance));
+    } else if (key === 'arrowup' || key === 'arrowdown') {
+      const direction = key === 'arrowup' ? 1 : -1;
+      player.volume = Math.max(0, Math.min(1, player.volume + direction * 0.05));
+    } else if (key === 'm' && !event.repeat) {
+      player.muted = !player.muted;
+    } else {
+      handled = false;
+    }
+
+    if (handled) {
+      event.preventDefault();
+      event.stopPropagation();
+      revealControls();
+    }
+  }, [p2pActive, p2pVideoRef, revealControls]);
+
   useEffect(() => {
     revealControls();
     return () => {
       if (controlsTimerRef.current) clearTimeout(controlsTimerRef.current);
     };
   }, [revealControls]);
+
+  useEffect(() => {
+    const shell = shellRef.current;
+    if (!shell) return;
+    shell.addEventListener('keydown', handlePlayerKeyDown, true);
+    return () => shell.removeEventListener('keydown', handlePlayerKeyDown, true);
+  }, [handlePlayerKeyDown]);
 
   const handleShare = () => {
     void navigator.clipboard?.writeText(window.location.href).then(() => {
@@ -1123,6 +1165,7 @@ function CinePlayer(props: PlayerProps) {
     <div
       ref={shellRef}
       className={`cine-player-shell${controlsLocked ? ' is-locked' : ''}`}
+      tabIndex={0}
       onPointerMove={revealControls}
       onPointerDown={revealControls}
     >

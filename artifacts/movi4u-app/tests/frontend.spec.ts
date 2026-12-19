@@ -722,6 +722,43 @@ test("player exposes one rendition per quality plus adaptive Auto", async ({ pag
   await page.getByRole("button", { name: "Unlock player controls" }).click();
   await expect(player).not.toHaveAttribute("data-controls-locked");
 
+  await player.evaluate((element) => {
+    let playhead = 42;
+    let paused = true;
+    Object.defineProperties(element, {
+      currentTime: {
+        configurable: true,
+        get: () => playhead,
+        set: (value: number) => { playhead = value; },
+      },
+      duration: { configurable: true, value: 180 },
+      paused: { configurable: true, get: () => paused },
+      play: {
+        configurable: true,
+        value: () => {
+          paused = false;
+          return Promise.resolve();
+        },
+      },
+      pause: {
+        configurable: true,
+        value: () => { paused = true; },
+      },
+    });
+  });
+  await page.locator(".cine-player-shell").focus();
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(() => player.evaluate((element) => element.currentTime)).toBe(47);
+  await page.keyboard.press("k");
+  await expect.poll(() => player.evaluate((element) => element.paused)).toBe(false);
+  await page.keyboard.press("k");
+  await expect.poll(() => player.evaluate((element) => element.paused)).toBe(true);
+  await player.evaluate((element) => {
+    for (const property of ["currentTime", "duration", "paused", "play", "pause"]) {
+      Reflect.deleteProperty(element, property);
+    }
+  });
+
   const qualityLabels = player.locator(".movi-quality-item .movi-quality-label");
   await qualityButton.click();
   await expect(qualityLabels).toHaveCount(4);
