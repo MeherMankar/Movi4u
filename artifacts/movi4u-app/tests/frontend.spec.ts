@@ -524,16 +524,10 @@ test("player exposes one rendition per quality plus adaptive Auto", async ({ pag
   await expect(qualityRungs.nth(0)).toHaveAttribute("data-bandwidth", /^\d+$/);
   await expect(qualityRungs.nth(1)).toHaveAttribute("data-bandwidth", /^\d+$/);
   expect(playbackSourceIds.filter((sourceId) => sourceId.startsWith("source-480-"))).toHaveLength(1);
-  const qualityMenuText = await player.evaluate((element) => {
-    element.shadowRoot?.querySelector<HTMLButtonElement>(".movi-quality-btn")?.click();
-    return element.shadowRoot?.querySelector(".movi-quality-list")?.textContent || "";
-  });
-  expect(qualityMenuText).toContain("Auto");
-  expect(qualityMenuText).toContain("720p");
-  expect(qualityMenuText).toContain("480p");
-  await player.evaluate((element) => {
-    element.shadowRoot?.querySelector<HTMLElement>('.movi-quality-item[data-src="__auto__"]')?.click();
-  });
+  const qualitySelect = page.getByRole("combobox", { name: "Select video quality" });
+  await expect(qualitySelect.locator("option")).toHaveText(["Auto", "720p", "480p"]);
+  await qualitySelect.selectOption("auto");
+  await expect(qualitySelect).toHaveValue("auto");
   await expect.poll(() => player.evaluate((element) =>
     Boolean(element.shadowRoot?.querySelector('.movi-quality-item[data-src="__auto__"]')?.classList.contains("movi-quality-active"))
   )).toBe(true);

@@ -786,6 +786,7 @@ function CinePlayer(props: PlayerProps) {
   const [controlsLocked, setControlsLocked] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [copied, setCopied] = useState(false);
+  const [qualitySelection, setQualitySelection] = useState('');
   const [subtitleTracks, setSubtitleTracks] = useState<Array<{ id: string; language: string; label: string; default?: boolean }>>([]);
   const [selectedSubtitle, setSelectedSubtitle] = useState<string | "off">("off");
   const controlsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -842,16 +843,41 @@ function CinePlayer(props: PlayerProps) {
     qualityRenditions.every((rendition) => Number.isFinite(rendition.source.fileSize) && (rendition.source.fileSize || 0) > 0);
 
   useEffect(() => {
+    setQualitySelection(activeQualityKey);
+  }, [directSrc, hlsSrc]);
+
+  useEffect(() => {
     const player = playerRef.current;
     if (!player || qualityRenditions.length < 2) return;
     const onQualityChange = (event: Event) => {
-      const height = (event as CustomEvent<{ height?: number }>).detail?.height;
+      const detail = (event as CustomEvent<{ auto?: boolean; height?: number }>).detail;
+      const height = detail?.height;
       const rendition = qualityRenditions.find((item) => item.height === height);
       if (rendition) onRegisteredRenditionActive(rendition);
+      setQualitySelection(detail?.auto ? 'auto' : rendition ? sourceQuality(rendition.source).key : '');
     };
     player.addEventListener('qualitychange', onQualityChange);
     return () => player.removeEventListener('qualitychange', onQualityChange);
   }, [onRegisteredRenditionActive, qualityRenditions]);
+
+  const selectPlaybackQuality = (value: string) => {
+    const player = playerRef.current;
+    const root = player?.shadowRoot;
+    if (!player || !root) return;
+
+    root.querySelector<HTMLButtonElement>('.movi-quality-btn')?.click();
+    const option = Array.from(root.querySelectorAll<HTMLElement>('.movi-quality-item'))
+      .find((item) => item.dataset.src === (value === 'auto'
+        ? '__auto__'
+        : qualityRenditions.find((rendition) => sourceQuality(rendition.source).key === value)?.src));
+    if (!option) {
+      setQualitySelection(activeQualityKey);
+      return;
+    }
+
+    setQualitySelection(value);
+    option.click();
+  };
 
   useEffect(() => {
     if (failedSourceQualityRef.current !== activeQualityKey) {
@@ -968,6 +994,11 @@ function CinePlayer(props: PlayerProps) {
   const languagesLabel = [...new Set(
     registeredSources.map((source) => source.language).filter((language): language is string => Boolean(language))
   )].join(', ');
+  const qualitySelectionValue = qualitySelection === 'auto'
+    ? 'auto'
+    : qualityRenditions.some((rendition) => sourceQuality(rendition.source).key === qualitySelection)
+      ? qualitySelection
+      : qualityRenditions[0] ? sourceQuality(qualityRenditions[0].source).key : '';
   const subline = [
     year,
     languagesLabel,
@@ -1002,6 +1033,7 @@ function CinePlayer(props: PlayerProps) {
           autoplay
           playsinline
           objectfit="contain"
+          controlslist="noquality"
           title={title}
           onErrorDisplay={handlePlayerErrorDisplay}
         >
@@ -1078,6 +1110,22 @@ function CinePlayer(props: PlayerProps) {
         </div>
 
         <div className="watch-player-top-actions">
+          {qualityRenditions.length > 1 && (
+            <select
+              aria-label="Select video quality"
+              className="cine-source-select"
+              value={qualitySelectionValue}
+              onChange={(event) => selectPlaybackQuality(event.target.value)}
+            >
+              <option value="auto">Auto</option>
+              {qualityRenditions.map((rendition) => (
+                <option key={rendition.source.id} value={sourceQuality(rendition.source).key}>
+                  {sourceQuality(rendition.source).label}
+                </option>
+              ))}
+            </select>
+          )}
+
           {subtitleTracks.length > 0 && (
             <select
               className="cine-source-select"
@@ -1542,7 +1590,6 @@ export default function App() {
     setActiveRegisteredSource(rendition.source);
     setPlaybackToken(rendition.playbackToken);
     setDirectMimeType(rendition.mimeType);
-    setDirectSrc(rendition.src);
   }, []);
 
   const downloadRegisteredSource = useCallback(async (source: RegisteredSourceOption) => {
