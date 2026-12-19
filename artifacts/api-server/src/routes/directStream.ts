@@ -2,12 +2,13 @@ import { Router, type IRouter, type Request, type Response as ExpressResponse } 
 import { createHash } from "node:crypto";
 import { optionalAuth, type AuthenticatedRequest } from "../lib/auth";
 import { verifyPlaybackToken } from "../lib/playbackToken";
-import { getPlaybackSession, getMediaSourceById } from "@workspace/db/mongo";
+import { getPlaybackSession, getMediaSourceById, updateMediaSource } from "@workspace/db/mongo";
 import {
   assertPublicDestination,
   requiresProviderPageResolution,
   resolveProviderPage,
 } from "../lib/sourceAdapters";
+import { extractVideoQuality, rankVideoQualityLinks } from "../lib/sourceMetadata";
 import { bypassUrl } from "../lib/bypassClient";
 import { parseByteRange } from "../lib/httpRange";
 import { createRateLimiter } from "../lib/rateLimit";
@@ -47,15 +48,34 @@ function canRefreshSource(source: Record<string, unknown>): boolean {
 }
 
 function needsSourceRefresh(response: globalThis.Response): boolean {
-  return response.status === 401 || response.status === 403 ||
+  return [401, 403, 404, 410].includes(response.status) ||
     /text\/html|application\/json/i.test(response.headers.get("content-type") || "");
 }
 
-async function resolveSourceFromBypass(source: Record<string, unknown>, rejectedUrl: string): Promise<string | null> {
+function responseIsMedia(response: globalThis.Response): boolean {
+  return (response.ok || response.status === 206) &&
+    !/text\/html|application\/json/i.test(response.headers.get("content-type") || "");
+}
+
+function isIncompleteResponse(source: Record<string, unknown>, response: globalThis.Response): boolean {
+  const rangeSize = response.headers.get("content-range")?.match(/\/(\d+)$/)?.[1];
+  const length = response.headers.get("content-length");
+  const size = rangeSize ? Number(rangeSize) : length ? Number(length) : NaN;
+  const expectedSize = Number(source.fileSize);
+  return Number.isFinite(expectedSize) && expectedSize > 1024 * 1024 &&
+    Number.isFinite(size) && size < expectedSize / 100;
+}
+
+async function resolveSourceCandidatesFromBypass(source: Record<string, unknown>, rejectedUrl: string): Promise<string[]> {
   const references = [...new Set([source.originUrl, source.sourceReference]
     .filter((reference): reference is string => typeof reference === "string" && reference.length > 0))];
-  const quality = String(source.quality || "");
+  const quality = extractVideoQuality(
+    String(source.resolution || ""),
+    String(source.quality || ""),
+    String(source.originalFilename || ""),
+  );
   let lastBypassError = "";
+  const resolvedCandidates: string[] = [];
 
   for (const reference of references) {
     let publicReference: URL;
@@ -65,42 +85,114 @@ async function resolveSourceFromBypass(source: Record<string, unknown>, rejected
       continue;
     }
 
-    const bypass = await bypassUrl(publicReference.toString(), { force: true });
+    let bypass: Awaited<ReturnType<typeof bypassUrl>>;
+    try {
+      bypass = await bypassUrl(publicReference.toString(), { force: true });
+    } catch (error) {
+      lastBypassError = error instanceof Error ? error.message : String(error);
+      continue;
+    }
     if (!bypass.success) {
       lastBypassError = bypass.error;
       continue;
     }
 
-    const candidates = bypass.links
-      .filter((link) => link.url !== rejectedUrl)
-      .sort((left, right) => {
-        if (!quality) return 0;
-        const target = quality.toLowerCase();
-        const leftMatches = [left.quality, left.name, left.fileName].some((value) =>
-          value?.toLowerCase().includes(target)
-        );
-        const rightMatches = [right.quality, right.name, right.fileName].some((value) =>
-          value?.toLowerCase().includes(target)
-        );
-        return Number(rightMatches) - Number(leftMatches);
-      });
-
-    for (const candidate of candidates) {
+    for (const candidate of rankVideoQualityLinks(quality, bypass.links)) {
       let publicUrl: URL;
       try {
         publicUrl = await assertPublicDestination(candidate.url);
       } catch {
         continue;
       }
-      const url = requiresProviderPageResolution(publicUrl.toString())
-        ? await resolveProviderPage(publicUrl.toString(), quality, true)
-        : publicUrl.toString();
-      if (url !== rejectedUrl) return url;
+      let url: string;
+      try {
+        url = requiresProviderPageResolution(publicUrl.toString())
+          ? await resolveProviderPage(publicUrl.toString(), quality || "", true)
+          : publicUrl.toString();
+      } catch {
+        continue;
+      }
+      if (url === rejectedUrl || resolvedCandidates.includes(url)) continue;
+      resolvedCandidates.push(url);
     }
   }
 
-  if (lastBypassError) throw new Error(`Could not refresh the provider link: ${lastBypassError}`);
+  if (!resolvedCandidates.length && lastBypassError) {
+    throw new Error(`Could not refresh the provider link: ${lastBypassError}`);
+  }
+  return resolvedCandidates;
+}
+
+async function fetchSourceProbe(url: string): Promise<globalThis.Response> {
+  let response = await fetchWithValidatedRedirect(url, { method: "HEAD" });
+  if ([400, 405, 501].includes(response.status)) {
+    await response.body?.cancel();
+    response = await fetchWithValidatedRedirect(url, {
+      method: "GET",
+      headers: { Range: "bytes=0-0" },
+    });
+  }
+  return response;
+}
+
+async function refreshSourceReference(
+  source: Record<string, unknown>,
+  sourceId: string,
+  rejectedUrl: string,
+  init: RequestInit,
+): Promise<{ url: string; response: globalThis.Response } | null> {
+  let candidates: string[];
+  try {
+    candidates = await resolveSourceCandidatesFromBypass(source, rejectedUrl);
+  } catch (error) {
+    await updateMediaSource(sourceId, {
+      status: "expired",
+      isAvailable: false,
+      lastCheckedAt: new Date(),
+    });
+    throw error;
+  }
+
+  for (const url of candidates) {
+    let response: globalThis.Response;
+    try {
+      response = init.method === "HEAD"
+        ? await fetchSourceProbe(url)
+        : await fetchWithValidatedRedirect(url, init);
+    } catch {
+      continue;
+    }
+    if (responseIsMedia(response) && !isIncompleteResponse(source, response)) {
+      const contentType = response.headers.get("content-type")?.split(";")[0].trim();
+      await updateMediaSource(sourceId, {
+        sourceReference: url,
+        status: "available",
+        isAvailable: true,
+        supportsStreaming: true,
+        supportsRange: response.status === 206 || response.headers.get("accept-ranges")?.toLowerCase() === "bytes",
+        mimeType: contentType || null,
+        expiresAt: null,
+        lastCheckedAt: new Date(),
+      });
+      return { url, response };
+    }
+    await response.body?.cancel();
+  }
+
+  await updateMediaSource(sourceId, {
+    status: "expired",
+    isAvailable: false,
+    lastCheckedAt: new Date(),
+  });
   return null;
+}
+
+async function markSourceUnavailable(sourceId: string, status: "expired" | "unauthorized"): Promise<void> {
+  await updateMediaSource(sourceId, {
+    status,
+    isAvailable: false,
+    lastCheckedAt: new Date(),
+  });
 }
 
 async function fetchWithValidatedRedirect(rawUrl: string, init: RequestInit): Promise<globalThis.Response> {
@@ -141,11 +233,11 @@ async function authorize(req: AuthenticatedRequest, res: ExpressResponse, mediaI
     res.status(403).json({ error: "Source is not authorized for this media item." });
     return null;
   }
-  if (source.isActive === false || source.isAvailable === false) {
+  if (source.isActive === false || (source.isAvailable === false && !canRefreshSource(source))) {
     res.status(410).json({ error: "Source is disabled or unavailable." });
     return null;
   }
-  if (source.expiresAt && new Date(String(source.expiresAt)).getTime() <= Date.now()) {
+  if (source.expiresAt && new Date(String(source.expiresAt)).getTime() <= Date.now() && !canRefreshSource(source)) {
     res.status(410).json({ error: "Source has expired." });
     return null;
   }
@@ -168,17 +260,28 @@ async function handle(req: AuthenticatedRequest, res: ExpressResponse, headOnly:
   const download = req.query.download === "1";
 
   try {
-    let rawUrl = await resolveProviderPage(
-      String(source.sourceReference),
-      String(source.quality || ""),
-    );
-    let head = await fetchWithValidatedRedirect(rawUrl, { method: "HEAD" });
-    if ([400, 405, 501].includes(head.status)) {
-      await head.body?.cancel();
-      head = await fetchWithValidatedRedirect(rawUrl, {
-        method: "GET",
-        headers: { Range: "bytes=0-0" },
-      });
+    let rawUrl: string;
+    let head: globalThis.Response;
+    try {
+      rawUrl = await resolveProviderPage(
+        String(source.sourceReference),
+        String(source.quality || ""),
+      );
+      head = await fetchSourceProbe(rawUrl);
+    } catch (error) {
+      if (!canRefreshSource(source)) throw error;
+      const refreshed = await refreshSourceReference(
+        source,
+        sourceId,
+        String(source.sourceReference),
+        { method: "HEAD" },
+      );
+      if (!refreshed) {
+        res.status(410).json({ error: "The direct source is no longer available." });
+        return;
+      }
+      rawUrl = refreshed.url;
+      head = refreshed.response;
     }
     if (
       (head.status === 401 || head.status === 403) &&
@@ -199,21 +302,23 @@ async function handle(req: AuthenticatedRequest, res: ExpressResponse, headOnly:
       const landingUrl = head.url;
       await head.body?.cancel();
       rawUrl = await resolveProviderPage(landingUrl, String(source.quality || ""), true);
-      head = await fetchWithValidatedRedirect(rawUrl, { method: "HEAD" });
+      head = await fetchSourceProbe(rawUrl);
     }
     if (needsSourceRefresh(head) && canRefreshSource(source)) {
       await head.body?.cancel();
-      const refreshedUrl = await resolveSourceFromBypass(source, rawUrl);
-      if (refreshedUrl && refreshedUrl !== rawUrl) {
-        rawUrl = refreshedUrl;
-        head = await fetchWithValidatedRedirect(rawUrl, { method: "HEAD" });
+      const refreshed = await refreshSourceReference(source, sourceId, rawUrl, { method: "HEAD" });
+      if (refreshed) {
+        rawUrl = refreshed.url;
+        head = refreshed.response;
       }
     }
     if (head.status === 401 || head.status === 403) {
+      await markSourceUnavailable(sourceId, "unauthorized");
       res.status(403).json({ error: "The provider requires authorization." });
       return;
     }
     if (head.status === 404 || head.status === 410) {
+      await markSourceUnavailable(sourceId, "expired");
       res.status(410).json({ error: "The direct source is no longer available." });
       return;
     }
@@ -304,17 +409,23 @@ async function handle(req: AuthenticatedRequest, res: ExpressResponse, headOnly:
     }
     if (needsSourceRefresh(upstream) && canRefreshSource(source)) {
       await upstream.body?.cancel();
-      const refreshedUrl = await resolveSourceFromBypass(source, rawUrl);
-      if (refreshedUrl && refreshedUrl !== rawUrl) {
-        rawUrl = refreshedUrl;
-        upstream = await fetchWithValidatedRedirect(rawUrl, {
-          method: "GET",
-          headers: rangeHeader ? { Range: rangeHeader } : {},
-        });
+      const refreshed = await refreshSourceReference(source, sourceId, rawUrl, {
+        method: "GET",
+        headers: rangeHeader ? { Range: rangeHeader } : {},
+      });
+      if (refreshed) {
+        rawUrl = refreshed.url;
+        upstream = refreshed.response;
       }
     }
     if (upstream.status === 401 || upstream.status === 403) {
+      await markSourceUnavailable(sourceId, "unauthorized");
       res.status(403).json({ error: "The provider requires authorization." });
+      return;
+    }
+    if (upstream.status === 404 || upstream.status === 410) {
+      await markSourceUnavailable(sourceId, "expired");
+      res.status(410).json({ error: "The direct source is no longer available." });
       return;
     }
     if (!upstream.ok && upstream.status !== 206) {

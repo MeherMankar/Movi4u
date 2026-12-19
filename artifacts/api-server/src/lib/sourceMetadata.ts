@@ -45,6 +45,27 @@ export function extractVideoQuality(...values: Array<string | undefined>): strin
   return null;
 }
 
+export interface VideoQualityLink {
+  quality?: string;
+  name?: string;
+  fileName?: string;
+}
+
+export function rankVideoQualityLinks<T extends VideoQualityLink>(
+  targetQuality: string | null,
+  links: readonly T[],
+): T[] {
+  const quality = targetQuality ? extractVideoQuality(targetQuality) : null;
+  return links
+    .map((link) => ({
+      link,
+      quality: extractVideoQuality(link.quality, link.name, link.fileName),
+    }))
+    .filter((item) => !quality || !item.quality || item.quality === quality)
+    .sort((left, right) => Number(right.quality === quality) - Number(left.quality === quality))
+    .map((item) => item.link);
+}
+
 export function extractVideoContainer(...values: Array<string | undefined>): string | null {
   for (const value of values) {
     const extension = value?.match(/\.([a-z0-9]{2,5})(?:$|[?#\s])/i)?.[1];

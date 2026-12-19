@@ -5,6 +5,7 @@ import {
   extractVideoQuality,
   isCamOrTheaterPrint,
   parseReportedFileSize,
+  rankVideoQualityLinks,
 } from "./sourceMetadata";
 
 test("parses reported byte and unit-based file sizes", () => {
@@ -18,6 +19,18 @@ test("extracts resolution and container metadata from bypass filenames", () => {
   const filename = "Por.Thozil.2023.1440p.SONY.WEB-DL.Tamil.DDP.5.1.Atmos.448K.HEVC.H265-JeRi.mkv";
   assert.equal(extractVideoQuality(filename), "1440p");
   assert.equal(extractVideoContainer(filename), "mkv");
+});
+
+test("refresh candidates keep the indexed resolution and prefer matching bypass links", () => {
+  const links = [
+    { url: "https://files.example/720p.mkv", name: "720p" },
+    { url: "https://files.example/unknown.mkv", name: "Download" },
+    { url: "https://files.example/1080p.mkv", name: "1080p" },
+  ];
+  assert.deepEqual(
+    rankVideoQualityLinks("1080p", links).map((link) => link.url),
+    ["https://files.example/1080p.mkv", "https://files.example/unknown.mkv"],
+  );
 });
 
 test("ignores unavailable or unsafe file-size descriptions", () => {

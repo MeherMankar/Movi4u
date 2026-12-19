@@ -33,7 +33,7 @@ import {
   requiresProviderPageResolution,
   TelegramMediaAdapter,
 } from "../lib/sourceAdapters";
-import { isCamOrTheaterPrint } from "../lib/sourceMetadata";
+import { extractVideoQuality, isCamOrTheaterPrint, rankVideoQualityLinks } from "../lib/sourceMetadata";
 import { telegramExternalUrl } from "../lib/telegramStream";
 import { logger } from "../lib/logger";
 
@@ -358,6 +358,7 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
   }
 
   let provider = String(source.provider);
+  const requestedSourceId = sourceId;
 
   let reference = String(source.sourceReference);
   const adapter = findSourceAdapter(provider, reference);
@@ -368,9 +369,17 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
   }
 
   try {
-    const resolved = await adapter.resolve(reference, String(source.quality || ""));
-    let result = await adapter.validate(resolved);
-    if (result.status === "available") {
+    let result: Awaited<ReturnType<typeof adapter.validate>> | null = null;
+    try {
+      const resolved = await adapter.resolve(reference, String(source.quality || ""));
+      result = await adapter.validate(resolved);
+    } catch (error) {
+      logger.warn(
+        { err: error instanceof Error ? error.message : String(error), sourceId },
+        "source resolution failed; attempting refresh",
+      );
+    }
+    if (result?.status === "available") {
       await updateMediaSource(sourceId, {
         supportsStreaming: true,
         supportsRange: result.source.supportsRange,
@@ -378,7 +387,7 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
         status: "available",
         lastCheckedAt: new Date(),
       });
-    } else if (result.status === "unsupported") {
+    } else if (result?.status === "unsupported") {
       await updateMediaSource(sourceId, {
         supportsStreaming: false,
         status: "unsupported",
@@ -389,50 +398,51 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
     // ── Auto-refresh expired/unavailable direct sources ───────────────────────
     // If the CDN link is dead and we have the original bypass page URL stored,
     // re-call the bypass API to get a fresh CDN link, then update the source in DB.
+    const refreshReference = typeof source.originUrl === "string" && source.originUrl
+      ? source.originUrl
+      : provider === "direct" && requiresProviderPageResolution(reference)
+      ? reference
+      : null;
     if (
-      result.status !== "available" &&
-      result.status !== "unsupported" &&
+      (!result || (result.status !== "available" && result.status !== "unsupported")) &&
       provider === "direct" &&
-      source.originUrl &&
-      typeof source.originUrl === "string"
+      refreshReference
     ) {
       try {
-        const refreshed = await bypassUrl(String(source.originUrl), { force: true });
+        const refreshed = await bypassUrl(refreshReference, { force: true });
         if (refreshed.success && refreshed.links.length > 0) {
-          // Pick the best matching link — same quality label if available, else first
-          const qualityLabel = typeof source.quality === "string" ? source.quality.toLowerCase() : null;
-          const matchedLink = qualityLabel
-            ? (refreshed.links.find((l) =>
-                (l.quality ?? l.name ?? "").toLowerCase().includes(qualityLabel)
-              ) ?? refreshed.links[0])
-            : refreshed.links[0];
+          const quality = extractVideoQuality(
+            String(source.resolution || ""),
+            String(source.quality || ""),
+            String(source.originalFilename || ""),
+          );
+          const candidates = rankVideoQualityLinks(quality, refreshed.links);
 
-          const newUrl = matchedLink.url;
-          // Update the source reference in DB to the fresh CDN URL
-          await updateMediaSource(sourceId, {
-            sourceReference: newUrl,
-            status: "available",
-            lastCheckedAt: new Date(),
-            expiresAt: null,
-          });
+          for (const candidate of candidates) {
+            try {
+              const freshResolved = await adapter.resolve(candidate.url, String(source.quality || ""));
+              const freshResult = await adapter.validate(freshResolved);
+              if (freshResult.status !== "available") continue;
 
-          reference = newUrl;
-          const freshResolved = await adapter.resolve(reference, String(source.quality || ""));
-          result = await adapter.validate(freshResolved);
-          if (result.status === "available") {
-            await updateMediaSource(sourceId, {
-              supportsStreaming: true,
-              supportsRange: result.source.supportsRange,
-              mimeType: result.source.mimeType ?? null,
-              status: "available",
-              lastCheckedAt: new Date(),
-            });
-          } else if (result.status === "unsupported") {
-            await updateMediaSource(sourceId, {
-              supportsStreaming: false,
-              status: "unsupported",
-              lastCheckedAt: new Date(),
-            });
+              reference = candidate.url;
+              result = freshResult;
+              await updateMediaSource(sourceId, {
+                sourceReference: reference,
+                supportsStreaming: true,
+                supportsRange: result.source.supportsRange,
+                mimeType: result.source.mimeType ?? null,
+                status: "available",
+                isAvailable: true,
+                lastCheckedAt: new Date(),
+                expiresAt: null,
+              });
+              break;
+            } catch (candidateError) {
+              logger.warn(
+                { err: candidateError instanceof Error ? candidateError.message : String(candidateError), sourceId },
+                "refreshed source validation failed",
+              );
+            }
           }
         }
       } catch (refreshErr) {
@@ -441,10 +451,18 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
       }
     }
 
-    if (result.status !== "available") {
+    if ((!result || result.status !== "available") && result?.status !== "unsupported") {
+      await updateMediaSource(requestedSourceId, {
+        status: result?.status || "expired",
+        isAvailable: false,
+        lastCheckedAt: new Date(),
+      });
+    }
+
+    if (!result || result.status !== "available") {
       const candidates = (await getMediaSourcesByMediaId(mediaId))
         .filter((candidate) =>
-          String(candidate.id) !== sourceId &&
+          String(candidate.id) !== requestedSourceId &&
           candidate.isActive !== false &&
           candidate.isAvailable !== false &&
           candidate.supportsStreaming !== false &&
@@ -497,12 +515,13 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
       }
     }
 
-    if (result.status !== "available") {
-      const category = result.status === "unauthorized" ? "authorization" : result.status === "expired" ? "expired_session" : "source_unavailable";
-      await recordPlaybackFailure({ mediaId, sourceId, category, safeMessage: result.status });
-      if (result.status !== "unsupported") {
+    if (!result || result.status !== "available") {
+      const status = result?.status || "unavailable";
+      const category = status === "unauthorized" ? "authorization" : status === "expired" ? "expired_session" : "source_unavailable";
+      await recordPlaybackFailure({ mediaId, sourceId, category, safeMessage: status });
+      if (status !== "unsupported") {
         await updateMediaSource(sourceId, {
-          status: result.status,
+          status,
           isAvailable: false,
           lastCheckedAt: new Date(),
         }).catch((error) => {
@@ -510,16 +529,16 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
         });
       }
       res.status(
-        result.status === "expired"
+        status === "expired"
           ? 410
-          : result.status === "unauthorized"
+          : status === "unauthorized"
           ? 403
-          : result.status === "unsupported"
+          : status === "unsupported"
           ? 422
           : 502,
       ).json({
-        error: result.status,
-        supportsStreaming: result.status === "unsupported" ? false : undefined,
+        error: status,
+        supportsStreaming: status === "unsupported" ? false : undefined,
       });
       return;
     }
