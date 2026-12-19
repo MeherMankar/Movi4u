@@ -684,6 +684,10 @@ test("player exposes distinct codec variants with bitrate labels", async ({ page
   const player = page.locator("movi-player");
   const rungs = player.locator(":scope > source");
   await expect(rungs).toHaveCount(4);
+  await expect(player).toHaveAttribute("engine", "native wasm");
+  const defaultRung = player.locator(":scope > source[data-default]");
+  await expect(defaultRung).toHaveCount(1);
+  await expect(defaultRung).toHaveAttribute("data-codec", "avc1");
   await expect(rungs.nth(0)).toHaveAttribute("data-label", "1080p HQ H.264 · 4.1 Mbps");
   await expect(rungs.nth(1)).toHaveAttribute("data-label", "1080p · 3.0 Mbps");
   await expect(rungs.nth(2)).toHaveAttribute("data-label", "1080p HEVC · 2.0 Mbps");
@@ -698,8 +702,14 @@ test("player exposes distinct codec variants with bitrate labels", async ({ page
   await expect(qualityLabels.filter({ hasText: "1080p HEVC" })).toHaveCount(1);
   await expect(qualityLabels.filter({ hasText: "3.0 Mbps" })).toHaveCount(1);
   const hevcOption = player.locator(".movi-quality-item").filter({ hasText: "1080p HEVC" });
+  await player.evaluate((element) => {
+    element.addEventListener("qualitychange", (event) => {
+      const label = (event as CustomEvent<{ label?: string }>).detail?.label || "";
+      element.setAttribute("data-last-quality-change", label);
+    }, { once: true });
+  });
   await hevcOption.click();
-  await expect(hevcOption).toHaveClass(/movi-quality-active/);
+  await expect(player).toHaveAttribute("data-last-quality-change", "1080p HEVC · 2.0 Mbps");
 });
 
 test("player exposes one rendition per unique variant plus adaptive Auto", async ({ page }) => {

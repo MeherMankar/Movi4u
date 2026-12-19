@@ -984,6 +984,7 @@ function CinePlayer(props: PlayerProps) {
     : directSrc
     ? { src: directSrc, type: moviSourceMimeType(directMimeType, activeRegisteredSource) }
     : null;
+  const nativePlayableMimeType = ['video/mp4', 'video/webm', 'video/quicktime'].includes(src?.type || '');
   const streamingSources = registeredSources.filter((source) => source.supportsStreaming === true);
   const qualityGroups = groupSourcesByQuality(streamingSources);
   const activeQualityKey = activeRegisteredSource ? sourceQuality(activeRegisteredSource).key : '';
@@ -1286,7 +1287,7 @@ function CinePlayer(props: PlayerProps) {
           ref={playerRef}
           className="cine-media-player"
           wasmurl={moviWasmUrl}
-          engine={hlsSrc ? 'shaka hlsjs native wasm' : undefined}
+          engine={hlsSrc ? 'shaka hlsjs native wasm' : nativePlayableMimeType ? 'native wasm' : undefined}
           buffersize={250}
           poster={backdrop ? posterUrl(backdrop, 'w1280') : poster ? posterUrl(poster, 'w780') : undefined}
           controls
@@ -1313,6 +1314,7 @@ function CinePlayer(props: PlayerProps) {
               )}
               data-label={registeredSourceRenditionLabel(rendition.source, runtimeMinutes)}
               data-codec={registeredSourceCodec(rendition.source)?.codec}
+              data-default={rendition.source.id === activeRegisteredSource?.id ? '' : undefined}
             />
           )) : directSrcProxy && directSrc && directSrc !== directSrcProxy ? (
             // CDN direct-play with Render proxy fallback
