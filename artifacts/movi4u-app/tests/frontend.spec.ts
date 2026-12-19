@@ -603,6 +603,7 @@ test("player exposes one rendition per quality plus adaptive Auto", async ({ pag
   await page.goto("/?type=movie&id=453395&title=Ramayan");
   const player = page.locator("movi-player");
   const qualityRungs = player.locator(":scope > source");
+  await expect(player).toHaveAttribute("buffersize", "32");
   await expect(qualityRungs).toHaveCount(3);
   await expect(qualityRungs.nth(0)).toHaveAttribute("data-height", "1080");
   await expect(qualityRungs.nth(1)).toHaveAttribute("data-height", "720");
