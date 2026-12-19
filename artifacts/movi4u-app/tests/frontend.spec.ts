@@ -62,6 +62,15 @@ test("catalog and movie detail route render with mocked API", async ({ page }) =
   await expect(page.getByRole("button", { name: "No authorized source" })).toBeDisabled();
 });
 
+test("Telegram source deep links open their original Telegram post", async ({ page }) => {
+  await page.route("https://t.me/c/1234567890/42", (route) => route.fulfill({
+    contentType: "text/html",
+    body: "Telegram post",
+  }));
+  await page.goto("/?source=telegram%3Achannel%3A-1001234567890%3A42");
+  await expect(page).toHaveURL("https://t.me/c/1234567890/42");
+});
+
 test("catalog filters apply quality, language and year to indexed media search", async ({ page }) => {
   const requests: string[] = [];
   await page.route("**/api/indexed-media*", async (route) => {
@@ -306,7 +315,13 @@ test("subtitle menu can show, select, and disable a synthetic track", async ({ p
     contentType: "application/json",
     body: JSON.stringify({
       media: { id: "media-453395" },
-      sources: [{ id: "source-1", provider: "telegram", sourceType: "telegram", supportsStreaming: true }],
+      sources: [{
+        id: "source-1",
+        provider: "telegram",
+        sourceType: "telegram",
+        supportsStreaming: true,
+        telegramUrl: "https://t.me/c/1234567890/42",
+      }],
     }),
   }));
   await page.route("**/api/media/media-453395/playback", (route) => route.fulfill({
@@ -332,6 +347,10 @@ test("subtitle menu can show, select, and disable a synthetic track", async ({ p
   await expect(page.locator("movi-player")).toBeVisible();
   await expect(page.locator("movi-player source")).toHaveAttribute("type", "video/mp4");
   await expect(page.locator("movi-player")).toHaveAttribute("wasmurl", /\.wasm(?:$|\?)/);
+  await expect(page.getByRole("link", { name: "Open in Telegram" })).toHaveAttribute(
+    "href",
+    "https://t.me/c/1234567890/42",
+  );
   const subtitleSelect = page.getByRole("combobox", { name: "Subtitle track" });
   await expect(subtitleSelect).toBeVisible();
   await subtitleSelect.selectOption("en-main");

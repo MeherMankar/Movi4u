@@ -1,5 +1,6 @@
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
+import { bypassUrl } from "./bypassClient";
 
 export type SourceStatus = "available" | "expired" | "unsupported" | "unavailable" | "unauthorized" | "invalid";
 export type PlaybackType = "direct" | "telegram" | "hls";
@@ -45,11 +46,99 @@ export interface ResolvedSource {
   metadata: Record<string, unknown>;
 }
 
+const providerPageCache = new Map<string, { url: string; expiresAt: number }>();
+const providerPageResolutions = new Map<string, Promise<string>>();
+
+export function requiresProviderPageResolution(reference: string): boolean {
+  try {
+    const hostname = new URL(reference).hostname.toLowerCase();
+    return ["buzzheavier.com", "vikingfile.com", "nexdrive.fit"]
+      .some((domain) => hostname === domain || hostname.endsWith(`.${domain}`));
+  } catch {
+    return false;
+  }
+}
+
+async function resolveProviderPageUncached(current: URL, quality: string): Promise<string> {
+  for (let attempt = 0; requiresProviderPageResolution(current.toString()) && attempt < 3; attempt += 1) {
+    const bypass = await bypassUrl(current.toString(), { force: true });
+    if (!bypass.success) {
+      throw new Error(`Provider link could not be resolved: ${bypass.error}`);
+    }
+
+    const candidates = bypass.links
+      .filter((link) => {
+        try {
+          const candidate = new URL(link.url);
+          return ["http:", "https:"].includes(candidate.protocol) && candidate.href !== current.href;
+        } catch {
+          return false;
+        }
+      })
+      .sort((left, right) => {
+        if (!quality) return 0;
+        const target = quality.toLowerCase();
+        const leftMatches = [left.quality, left.name, left.fileName].some((value) =>
+          value?.toLowerCase().includes(target)
+        );
+        const rightMatches = [right.quality, right.name, right.fileName].some((value) =>
+          value?.toLowerCase().includes(target)
+        );
+        return Number(rightMatches) - Number(leftMatches);
+      });
+
+    let resolved: URL | null = null;
+    for (const candidate of candidates) {
+      try {
+        resolved = await assertPublicDestination(candidate.url);
+        break;
+      } catch {
+        continue;
+      }
+    }
+    if (!resolved) throw new Error("Provider bypass returned no public file URL.");
+    current = resolved;
+  }
+  if (requiresProviderPageResolution(current.toString())) {
+    throw new Error("Provider bypass did not resolve to a file URL.");
+  }
+  return current.toString();
+}
+
+export async function resolveProviderPage(rawUrl: string, quality = "", forceRefresh = false): Promise<string> {
+  let current = await assertPublicDestination(rawUrl);
+  if (!requiresProviderPageResolution(current.toString())) return current.toString();
+
+  const key = `${current.href}|${quality.toLowerCase()}|${forceRefresh}`;
+  const cached = providerPageCache.get(key);
+  if (!forceRefresh && cached && cached.expiresAt > Date.now()) return cached.url;
+
+  let pending = providerPageResolutions.get(key);
+  if (!pending) {
+    pending = resolveProviderPageUncached(current, quality).then((url) => {
+      providerPageCache.set(key, { url, expiresAt: Date.now() + 60_000 });
+      if (forceRefresh) {
+        providerPageCache.set(`${current.href}|${quality.toLowerCase()}|false`, {
+          url,
+          expiresAt: Date.now() + 60_000,
+        });
+      }
+      if (providerPageCache.size > 500) {
+        const oldestKey = providerPageCache.keys().next().value;
+        if (oldestKey) providerPageCache.delete(oldestKey);
+      }
+      return url;
+    }).finally(() => providerPageResolutions.delete(key));
+    providerPageResolutions.set(key, pending);
+  }
+  return pending;
+}
+
 export interface MediaSourceAdapter {
   provider: string;
   capabilities: SourceCapabilities;
   canResolve(reference: string): boolean;
-  resolve(reference: string): Promise<ResolvedSource>;
+  resolve(reference: string, quality?: string): Promise<ResolvedSource>;
   validate(source: ResolvedSource): Promise<{ status: SourceStatus; source: ResolvedSource }>;
 }
 
@@ -135,8 +224,11 @@ export class DirectMediaAdapter implements MediaSourceAdapter {
     }
   }
 
-  async resolve(reference: string): Promise<ResolvedSource> {
-    const url = await assertPublicDestination(reference);
+  async resolve(reference: string, quality = ""): Promise<ResolvedSource> {
+    const publicUrl = await assertPublicDestination(reference);
+    const url = requiresProviderPageResolution(publicUrl.toString())
+      ? new URL(await resolveProviderPage(publicUrl.toString(), quality))
+      : publicUrl;
     return {
       provider: this.provider,
       playbackType: "direct",

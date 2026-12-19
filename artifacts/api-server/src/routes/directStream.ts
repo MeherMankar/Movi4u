@@ -3,7 +3,11 @@ import { createHash } from "node:crypto";
 import { optionalAuth, type AuthenticatedRequest } from "../lib/auth";
 import { verifyPlaybackToken } from "../lib/playbackToken";
 import { getPlaybackSession, getMediaSourceById } from "@workspace/db/mongo";
-import { assertPublicDestination } from "../lib/sourceAdapters";
+import {
+  assertPublicDestination,
+  requiresProviderPageResolution,
+  resolveProviderPage,
+} from "../lib/sourceAdapters";
 import { parseByteRange } from "../lib/httpRange";
 import { createRateLimiter } from "../lib/rateLimit";
 
@@ -14,6 +18,11 @@ const streamLimiter = createRateLimiter({
   limit: Number(process.env.STREAM_RATE_LIMIT || 120),
   name: "direct-stream",
 });
+
+function looksLikeProviderError(body: Uint8Array): boolean {
+  const prefix = Buffer.from(body.subarray(0, 512)).toString("utf8").replace(/^\uFEFF/, "").trimStart().toLowerCase();
+  return /^<!doctype\s+html|^<html\b|^\{\s*["'](?:error|message|success)["']\s*:/.test(prefix);
+}
 
 function downloadFilename(label: unknown, sourceId: string, contentType: string): string {
   const base = String(label || `movi4u-${sourceId}`)
@@ -97,7 +106,10 @@ async function handle(req: AuthenticatedRequest, res: ExpressResponse, headOnly:
   const download = req.query.download === "1";
 
   try {
-    const rawUrl = String(source.sourceReference);
+    let rawUrl = await resolveProviderPage(
+      String(source.sourceReference),
+      String(source.quality || ""),
+    );
     let head = await fetchWithValidatedRedirect(rawUrl, { method: "HEAD" });
     if ([400, 405, 501].includes(head.status)) {
       await head.body?.cancel();
@@ -105,6 +117,27 @@ async function handle(req: AuthenticatedRequest, res: ExpressResponse, headOnly:
         method: "GET",
         headers: { Range: "bytes=0-0" },
       });
+    }
+    if (
+      (head.status === 401 || head.status === 403) &&
+      requiresProviderPageResolution(String(source.sourceReference))
+    ) {
+      await head.body?.cancel();
+      rawUrl = await resolveProviderPage(
+        String(source.sourceReference),
+        String(source.quality || ""),
+        true,
+      );
+      head = await fetchWithValidatedRedirect(rawUrl, { method: "HEAD" });
+    }
+    if (
+      requiresProviderPageResolution(head.url) &&
+      (head.status === 401 || head.status === 403 || /text\/html|application\/json/i.test(head.headers.get("content-type") || ""))
+    ) {
+      const landingUrl = head.url;
+      await head.body?.cancel();
+      rawUrl = await resolveProviderPage(landingUrl, String(source.quality || ""), true);
+      head = await fetchWithValidatedRedirect(rawUrl, { method: "HEAD" });
     }
     if (head.status === 401 || head.status === 403) {
       res.status(403).json({ error: "The provider requires authorization." });
@@ -128,6 +161,17 @@ async function handle(req: AuthenticatedRequest, res: ExpressResponse, headOnly:
     const lengthHeader = head.headers.get("content-length");
     const totalFromRange = head.headers.get("content-range")?.match(/\/(\d+)$/)?.[1];
     const size = totalFromRange ? Number(totalFromRange) : lengthHeader ? Number(lengthHeader) : NaN;
+    const expectedSize = Number(source.fileSize);
+    if (Number.isFinite(expectedSize) && expectedSize > 1024 * 1024 && Number.isFinite(size) && size < expectedSize / 100) {
+      await head.body?.cancel();
+      res.status(502).json({ error: "Provider returned an incomplete response instead of the indexed media file." });
+      return;
+    }
+    if (/text\/html|application\/json/i.test(contentType)) {
+      await head.body?.cancel();
+      res.status(502).json({ error: "Provider returned a web page instead of the media file." });
+      return;
+    }
     const acceptsRanges = head.status === 206 || head.headers.get("accept-ranges")?.toLowerCase() === "bytes";
     const rangeHeader = typeof req.headers.range === "string" ? req.headers.range : undefined;
     await head.body?.cancel();
@@ -158,10 +202,36 @@ async function handle(req: AuthenticatedRequest, res: ExpressResponse, headOnly:
       return;
     }
 
-    const upstream = await fetchWithValidatedRedirect(rawUrl, {
+    let upstream = await fetchWithValidatedRedirect(rawUrl, {
       method: "GET",
       headers: rangeHeader ? { Range: rangeHeader } : {},
     });
+    if (
+      (upstream.status === 401 || upstream.status === 403) &&
+      requiresProviderPageResolution(String(source.sourceReference))
+    ) {
+      await upstream.body?.cancel();
+      rawUrl = await resolveProviderPage(
+        String(source.sourceReference),
+        String(source.quality || ""),
+        true,
+      );
+      upstream = await fetchWithValidatedRedirect(rawUrl, {
+        method: "GET",
+        headers: rangeHeader ? { Range: rangeHeader } : {},
+      });
+    } else if (
+      requiresProviderPageResolution(upstream.url) &&
+      /text\/html|application\/json/i.test(upstream.headers.get("content-type") || "")
+    ) {
+      const landingUrl = upstream.url;
+      await upstream.body?.cancel();
+      rawUrl = await resolveProviderPage(landingUrl, String(source.quality || ""));
+      upstream = await fetchWithValidatedRedirect(rawUrl, {
+        method: "GET",
+        headers: rangeHeader ? { Range: rangeHeader } : {},
+      });
+    }
     if (upstream.status === 401 || upstream.status === 403) {
       res.status(403).json({ error: "The provider requires authorization." });
       return;
@@ -172,6 +242,25 @@ async function handle(req: AuthenticatedRequest, res: ExpressResponse, headOnly:
     }
 
     const responseType = upstream.headers.get("content-type")?.split(";")[0].trim() || contentType;
+    if (/text\/html|application\/json/i.test(responseType)) {
+      await upstream.body?.cancel();
+      res.status(502).json({ error: "Provider returned a web page instead of the media file." });
+      return;
+    }
+    if (!upstream.body) {
+      res.setHeader("Content-Type", responseType);
+      res.status(upstream.status === 206 ? 206 : 200).end();
+      return;
+    }
+
+    const reader = upstream.body.getReader();
+    const firstChunk = await reader.read();
+    if (!firstChunk.done && looksLikeProviderError(firstChunk.value)) {
+      await reader.cancel();
+      res.status(502).json({ error: "Provider returned an error page instead of the media file." });
+      return;
+    }
+
     res.setHeader("Accept-Ranges", upstream.headers.get("accept-ranges") || (acceptsRanges ? "bytes" : "none"));
     res.setHeader("Content-Type", responseType);
     res.setHeader("Cache-Control", "private, no-store");
@@ -185,17 +274,14 @@ async function handle(req: AuthenticatedRequest, res: ExpressResponse, headOnly:
     if (lastModified) res.setHeader("Last-Modified", lastModified);
 
     res.status(upstream.status === 206 ? 206 : 200);
-    if (!upstream.body) {
-      res.end();
-      return;
-    }
-
     const streamKey = `${req.ip}:${sourceId}`;
     activeStreams.add(streamKey);
     let cancelled = false;
     req.on("close", () => { cancelled = true; });
-    const reader = upstream.body.getReader();
     try {
+      if (!firstChunk.done && !res.write(Buffer.from(firstChunk.value)) && !res.destroyed) {
+        await new Promise<void>((resolve) => res.once("drain", resolve));
+      }
       while (!cancelled && !res.destroyed) {
         const { done, value } = await reader.read();
         if (done) break;

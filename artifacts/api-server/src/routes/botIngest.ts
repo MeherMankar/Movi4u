@@ -389,7 +389,7 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
       supportsRange: false,
     };
     try {
-      const resolved = await adapter.resolve(link.url);
+      const resolved = await adapter.resolve(link.url, String(qualityLabel || ""));
       const checked = await adapter.validate(resolved);
       streamCheck = {
         status: checked.status,

@@ -28,8 +28,13 @@ import { createPlaybackToken } from "../lib/playbackToken";
 import { createHash, randomUUID } from "node:crypto";
 import { createRateLimiter } from "../lib/rateLimit";
 import { z } from "zod";
-import { DirectMediaAdapter, TelegramMediaAdapter } from "../lib/sourceAdapters";
+import {
+  DirectMediaAdapter,
+  requiresProviderPageResolution,
+  TelegramMediaAdapter,
+} from "../lib/sourceAdapters";
 import { isCamOrTheaterPrint } from "../lib/sourceMetadata";
+import { telegramPostUrl } from "../lib/telegramStream";
 import { logger } from "../lib/logger";
 
 const router: IRouter = Router();
@@ -103,6 +108,24 @@ const sourceCreateSchema = z.object({
 });
 
 function safeSource(source: Record<string, unknown>) {
+  const providerPageResolvable = source.provider === "direct" &&
+    typeof source.sourceReference === "string" &&
+    requiresProviderPageResolution(source.sourceReference);
+  const telegramUrl = source.provider === "telegram" && typeof source.sourceReference === "string"
+    ? telegramPostUrl(source.sourceReference)
+    : null;
+  const supportsStreaming = source.provider === "telegram" || providerPageResolvable
+    ? true
+    : typeof source.supportsStreaming === "boolean"
+    ? source.supportsStreaming
+    : null;
+  const streamable = source.streamable === true
+    ? true
+    : source.streamable === false
+    ? providerPageResolvable
+    : source.provider === "telegram"
+    ? false
+    : null;
   return {
     id: source.id,
     provider: source.provider,
@@ -122,19 +145,10 @@ function safeSource(source: Record<string, unknown>) {
     isActive: source.isActive !== false,
     isAvailable: source.isAvailable !== false,
     supportsRange: source.supportsRange === true,
-    supportsStreaming: source.provider === "telegram"
-      ? true
-      : typeof source.supportsStreaming === "boolean"
-      ? source.supportsStreaming
-      : null,
-    streamable: source.streamable === true
-      ? true
-      : source.streamable === false
-      ? false
-      : source.provider === "telegram"
-      ? false           // telegram has its own stream endpoint, not direct
-      : null,           // unknown — let the player try
+    supportsStreaming,
+    streamable,
     expiresAt: source.expiresAt ?? null,
+    telegramUrl,
   };
 }
 
@@ -315,7 +329,10 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
     res.status(404).json({ error: "Authorized source not found for this media item." });
     return;
   }
-  if (source.supportsStreaming === false) {
+  if (
+    source.supportsStreaming === false &&
+    !(source.provider === "direct" && requiresProviderPageResolution(String(source.sourceReference)))
+  ) {
     res.status(422).json({ error: "Source does not support streaming.", supportsStreaming: false });
     return;
   }
@@ -331,7 +348,7 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
   }
 
   try {
-    const resolved = await adapter.resolve(reference);
+    const resolved = await adapter.resolve(reference, String(source.quality || ""));
     let result = await adapter.validate(resolved);
     if (result.status === "available") {
       await updateMediaSource(sourceId, {
@@ -380,7 +397,7 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
           });
 
           reference = newUrl;
-          const freshResolved = await adapter.resolve(reference);
+          const freshResolved = await adapter.resolve(reference, String(source.quality || ""));
           result = await adapter.validate(freshResolved);
           if (result.status === "available") {
             await updateMediaSource(sourceId, {
@@ -425,7 +442,7 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
         const candidateAdapter = findSourceAdapter(candidateProvider, candidateReference);
         if (!candidateAdapter) continue;
         try {
-          const candidateResolved = await candidateAdapter.resolve(candidateReference);
+          const candidateResolved = await candidateAdapter.resolve(candidateReference, String(candidate.quality || ""));
           const candidateResult = await candidateAdapter.validate(candidateResolved);
           if (candidateResult.status === "unauthorized") {
             result = candidateResult;
@@ -679,7 +696,7 @@ router.post("/sources/:sourceId/check", requireAuth, requireOwner, async (req, r
   const provider = String(source.provider);
   const adapter = provider === "telegram" ? new TelegramMediaAdapter() : new DirectMediaAdapter();
   try {
-    const resolved = await adapter.resolve(String(source.sourceReference));
+    const resolved = await adapter.resolve(String(source.sourceReference), String(source.quality || ""));
     const checked = await adapter.validate(resolved);
     const health = await updateSourceHealth(sourceId, {
       status: checked.status,

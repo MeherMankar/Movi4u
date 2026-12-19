@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DirectMediaAdapter, TelegramMediaAdapter } from "./sourceAdapters";
+import { DirectMediaAdapter, requiresProviderPageResolution, TelegramMediaAdapter } from "./sourceAdapters";
 
 test("direct adapter accepts only recognized HTTP(S) URLs", () => {
   const adapter = new DirectMediaAdapter();
@@ -18,6 +18,14 @@ test("telegram adapter requires an explicit Telegram reference", () => {
   const adapter = new TelegramMediaAdapter();
   assert.equal(adapter.canResolve("telegram:channel:-100123:42"), true);
   assert.equal(adapter.canResolve("https://t.me/c/123/42"), false);
+});
+
+test("known file-host landing pages require bypass resolution", () => {
+  assert.equal(requiresProviderPageResolution("https://buzzheavier.com/abc"), true);
+  assert.equal(requiresProviderPageResolution("https://www.vikingfile.com/file/abc"), true);
+  assert.equal(requiresProviderPageResolution("https://nexdrive.fit/abc"), true);
+  assert.equal(requiresProviderPageResolution("https://example.com/movie.mkv"), false);
+  assert.equal(requiresProviderPageResolution("https://buzzheavier.com.example.org/file"), false);
 });
 
 test("direct adapter validates with a bounded Range GET", async () => {

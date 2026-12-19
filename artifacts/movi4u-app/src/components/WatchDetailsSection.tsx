@@ -63,6 +63,7 @@ export interface SourceSummary {
   container?: string | null;
   fileSize?: number | null;
   supportsStreaming?: boolean | null;
+  telegramUrl?: string | null;
 }
 
 interface WatchDetailsSectionProps {
@@ -359,6 +360,11 @@ export default function WatchDetailsSection({
                 <span><strong>Language:</strong>{" "}{formatLanguageLabel(downloadSource.language)}</span>
               ) : null}
               <span><strong>Source:</strong>{" "}{sourceDescription(downloadSource)}</span>
+              {downloadSource.telegramUrl ? (
+                <a href={downloadSource.telegramUrl} target="_blank" rel="noopener noreferrer">
+                  Open in Telegram
+                </a>
+              ) : null}
             </div>
           ) : null}
 

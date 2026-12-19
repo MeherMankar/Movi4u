@@ -10,11 +10,23 @@ export interface TelegramMediaReference {
 }
 
 export function parseTelegramReference(sourceId: string): TelegramMediaReference | null {
-  const match = /^telegram:channel:(-100\d+):(\d+)$/.exec(decodeURIComponent(sourceId));
+  let decodedSourceId: string;
+  try {
+    decodedSourceId = decodeURIComponent(sourceId);
+  } catch {
+    return null;
+  }
+  const match = /^telegram:channel:(-100\d+):(\d+)$/.exec(decodedSourceId);
   if (!match) return null;
   const messageId = Number(match[2]);
   if (!Number.isSafeInteger(messageId) || messageId <= 0) return null;
   return { chatId: match[1], messageId };
+}
+
+export function telegramPostUrl(sourceId: string): string | null {
+  const reference = parseTelegramReference(sourceId);
+  if (!reference) return null;
+  return `https://t.me/c/${reference.chatId.slice(4)}/${reference.messageId}`;
 }
 
 export async function getTelegramClient(): Promise<TelegramClient> {

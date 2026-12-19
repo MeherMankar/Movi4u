@@ -123,6 +123,7 @@ interface RegisteredSourceOption {
   fileSize?: number | null;
   format?: string | null;
   mimeType?: string | null;
+  telegramUrl?: string | null;
   supportsStreaming?: boolean | null;
 }
 
@@ -1254,12 +1255,16 @@ export default function App() {
 
     if (sourceId) {
       if (sourceId.startsWith('telegram:')) {
-        setDirectMimeType('video/mp4');
-        setDirectSrc(`${API_BASE}/telegram/stream/${encodeURIComponent(sourceId)}`);
-      } else {
-        setDirectMimeType(importedVideoMimeType(sourceId));
-        setDirectSrc(`${API_BASE}/imported-movies?source=${encodeURIComponent(sourceId)}`);
+        const telegramReference = /^telegram:channel:(-100\d+):(\d+)$/.exec(sourceId);
+        if (telegramReference) {
+          window.location.replace(`https://t.me/c/${telegramReference[1].slice(4)}/${telegramReference[2]}`);
+          return;
+        }
+        setAppMode('error');
+        return;
       }
+      setDirectMimeType(importedVideoMimeType(sourceId));
+      setDirectSrc(`${API_BASE}/imported-movies?source=${encodeURIComponent(sourceId)}`);
       setPlayerMode('movi');
       setAppMode('playing');
       return;
