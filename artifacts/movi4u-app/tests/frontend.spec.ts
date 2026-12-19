@@ -520,8 +520,7 @@ test("quality selectors group sources by resolution and randomly pick a matching
   await expect(sourceSelect).toBeVisible();
   await expect(sourceSelect.locator("option")).toHaveCount(2);
   await expect(sourceSelect.locator("option")).toHaveText(["720p", "480p"]);
-  const playbackSourceSelect = page.getByRole("combobox", { name: "Playback quality" });
-  await expect(playbackSourceSelect.locator("option")).toHaveCount(2);
+  await expect(page.getByRole("combobox", { name: "Playback quality" })).toHaveCount(0);
   const downloadSourceSelect = page.getByRole("combobox", { name: "Download source" });
   await expect(downloadSourceSelect).toBeVisible();
   await expect(downloadSourceSelect.locator("option")).toHaveCount(5);
@@ -543,7 +542,6 @@ test("quality selectors group sources by resolution and randomly pick a matching
   );
   await sourceSelect.selectOption("480p");
   await expect(sourceSelect).toHaveValue("480p");
-  await expect(playbackSourceSelect).toHaveValue("480p");
   await expect.poll(() => playbackSourceIds[playbackSourceIds.length - 1]).toMatch(/^source-480-[abc]$/);
   await expect(page.getByText("A backup authorized source is being used.")).toHaveCount(0);
   await expect(downloadSourceSelect).toHaveValue("source-1080");

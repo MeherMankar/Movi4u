@@ -1606,7 +1606,6 @@ export default function App() {
             detail={detailMeta}
             activeSource={activeRegisteredSource}
             availableSources={registeredSources}
-            onSelectSource={selectRegisteredSource}
             onDownloadSource={downloadRegisteredSource}
             onOpenEpisodes={isTV ? () => setShowEpisodePanel(true) : undefined}
             onSwitchPlayer={() => switchPlayer(currentSeason, currentEpisode)}

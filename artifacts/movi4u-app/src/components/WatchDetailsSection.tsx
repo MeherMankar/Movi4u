@@ -10,7 +10,6 @@ import {
   X,
 } from "lucide-react";
 import { PosterArt } from "./PosterArt";
-import { groupSourcesByQuality, pickRandomSource, sourceQuality } from "../lib/sourceQuality";
 
 export interface CastMember {
   id: number;
@@ -83,7 +82,6 @@ interface WatchDetailsSectionProps {
   detail: WatchDetailMeta | null;
   activeSource: SourceSummary | null;
   availableSources?: SourceSummary[];
-  onSelectSource?: (source: SourceSummary) => void;
   onDownloadSource?: (source: SourceSummary) => Promise<void>;
   onOpenEpisodes?: () => void;
   onSwitchPlayer?: () => void;
@@ -176,7 +174,6 @@ export default function WatchDetailsSection({
   detail,
   activeSource,
   availableSources = [],
-  onSelectSource,
   onDownloadSource,
   onOpenEpisodes,
   onSwitchPlayer,
@@ -209,9 +206,6 @@ export default function WatchDetailsSection({
   const formattedDate = formatReleaseDate(resolvedReleaseRaw);
   const numericTmdbId = /^\d+$/.test(tmdbId) ? Number(tmdbId) : null;
   const qualityBadge = activeSource?.resolution || activeSource?.quality || "";
-  const streamSources = availableSources.filter((source) => source.supportsStreaming === true);
-  const streamQualityGroups = groupSourcesByQuality(streamSources);
-  const activeQualityKey = activeSource ? sourceQuality(activeSource).key : "";
   const downloadSource = availableSources.find((source) => source.id === downloadSourceId)
     || availableSources[0]
     || activeSource
@@ -312,25 +306,6 @@ export default function WatchDetailsSection({
               </span>
             ) : null}
           </div>
-
-          {streamQualityGroups.length > 1 && onSelectSource ? (
-            <label className="watch-source-picker">
-              <span>Playback quality</span>
-              <select
-                aria-label="Playback quality"
-                value={streamQualityGroups.some((group) => group.key === activeQualityKey) ? activeQualityKey : streamQualityGroups[0]?.key || ""}
-                onChange={(event) => {
-                  const group = streamQualityGroups.find((item) => item.key === event.target.value);
-                  const source = group ? pickRandomSource(group.sources) : null;
-                  if (source) onSelectSource(source);
-                }}
-              >
-                {streamQualityGroups.map((group) => (
-                  <option key={group.key} value={group.key}>{group.label}</option>
-                ))}
-              </select>
-            </label>
-          ) : null}
 
           {downloadSource && availableSources.length > 1 ? (
             <label className="watch-source-picker">
