@@ -283,11 +283,7 @@ test("core responsive viewports have no document horizontal overflow", async ({ 
   }
 });
 
-test("homepage network loading shows whether Vidstack is eager", async ({ page }) => {
-  const vidstackRequests: string[] = [];
-  page.on("request", (request) => {
-    if (/vidstack|Vidstack/i.test(request.url())) vidstackRequests.push(request.url());
-  });
+test("homepage does not load the player before playback", async ({ page }) => {
   await page.route("**/api/indexed-media*", (route) => route.fulfill({
     contentType: "application/json",
     body: JSON.stringify({ results: [], page: 1, totalPages: 1, totalResults: 0 }),
@@ -297,7 +293,7 @@ test("homepage network loading shows whether Vidstack is eager", async ({ page }
     body: JSON.stringify({ user: null }),
   }));
   await page.goto("/", { waitUntil: "domcontentloaded" });
-  expect(vidstackRequests.length).toBeGreaterThan(0);
+  expect(await page.evaluate(() => Boolean(customElements.get("movi-player")))).toBe(false);
 });
 
 test("subtitle menu can show, select, and disable a synthetic track", async ({ page }) => {
@@ -333,6 +329,9 @@ test("subtitle menu can show, select, and disable a synthetic track", async ({ p
   }));
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto("/?type=movie&id=453395&title=Doctor%20Strange");
+  await expect(page.locator("movi-player")).toBeVisible();
+  await expect(page.locator("movi-player source")).toHaveAttribute("type", "video/mp4");
+  await expect(page.locator("movi-player")).toHaveAttribute("wasmurl", /\.wasm(?:$|\?)/);
   const subtitleSelect = page.getByRole("combobox", { name: "Subtitle track" });
   await expect(subtitleSelect).toBeVisible();
   await subtitleSelect.selectOption("en-main");
@@ -488,7 +487,7 @@ test("source selector exposes multiple indexed quality variants", async ({ page 
       viewportWidth: window.innerWidth,
     };
   });
-  expect(playerLayout.position).toBe("relative");
+  expect(playerLayout.position).toBe("absolute");
   expect(playerLayout.width).toBeLessThan(playerLayout.viewportWidth);
   expect(Math.abs(playerLayout.width / playerLayout.height - 16 / 9)).toBeLessThan(0.03);
 
@@ -535,39 +534,23 @@ test("source selector exposes multiple indexed quality variants", async ({ page 
   ]) {
     await page.setViewportSize(viewport);
     const navbarLayer = await page.evaluate(() => {
-      const shell = document.querySelector<HTMLElement>(".m4u-page-shell")!;
-      const navbar = document.querySelector<HTMLElement>(".m4u-navbar")!;
-      const player = document.querySelector<HTMLElement>(".cine-media-player")!;
+      const stage = document.querySelector<HTMLElement>(".watch-stage")!;
+      const playerShell = document.querySelector<HTMLElement>(".cine-player-shell")!;
       const alert = document.createElement("div");
       alert.className = "cine-playback-error";
       alert.innerHTML = "<strong>Playback error</strong><span>Test alert</span>";
-      player.append(alert);
+      playerShell.append(alert);
 
-      shell.scrollTop = 0;
-      const navbarBeforeScroll = navbar.getBoundingClientRect();
-      const playerBeforeScroll = player.getBoundingClientRect();
-      shell.scrollTop += playerBeforeScroll.top + playerBeforeScroll.height / 2 -
-        (navbarBeforeScroll.top + navbarBeforeScroll.height / 2);
-
-      const navbarRect = navbar.getBoundingClientRect();
+      const stageRect = stage.getBoundingClientRect();
       const alertRect = alert.getBoundingClientRect();
-      const overlapLeft = Math.max(navbarRect.left, alertRect.left);
-      const overlapTop = Math.max(navbarRect.top, alertRect.top);
-      const overlapRight = Math.min(navbarRect.right, alertRect.right);
-      const overlapBottom = Math.min(navbarRect.bottom, alertRect.bottom);
-      const overlaps = overlapLeft < overlapRight && overlapTop < overlapBottom;
-      const topElement = overlaps
-        ? document.elementFromPoint((overlapLeft + overlapRight) / 2, (overlapTop + overlapBottom) / 2)
-        : null;
-      const navbarIsOnTop = topElement ? navbar.contains(topElement) : false;
-      const navbarZIndex = Number.parseInt(getComputedStyle(navbar).zIndex, 10);
-      const alertZIndex = Number.parseInt(getComputedStyle(alert).zIndex, 10);
+      const contained = alertRect.left >= stageRect.left &&
+        alertRect.right <= stageRect.right &&
+        alertRect.top >= stageRect.top &&
+        alertRect.bottom <= stageRect.bottom;
       alert.remove();
-      return { overlaps, navbarIsOnTop, navbarZIndex, alertZIndex };
+      return contained;
     });
-    expect(navbarLayer.overlaps, `Playback alert should intersect navbar at ${viewport.width}px`).toBe(true);
-    expect(navbarLayer.navbarIsOnTop, `Navbar should remain on top at ${viewport.width}px`).toBe(true);
-    expect(navbarLayer.navbarZIndex).toBeGreaterThan(navbarLayer.alertZIndex);
+    expect(navbarLayer, `Playback alert should stay inside the player at ${viewport.width}px`).toBe(true);
   }
 
   await page.setViewportSize({ width: 768, height: 1024 });

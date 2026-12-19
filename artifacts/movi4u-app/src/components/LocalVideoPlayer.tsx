@@ -1,7 +1,27 @@
-import { useEffect, useRef, useState, type ChangeEvent } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ChangeEvent } from "react";
 import { FolderOpen, X } from "lucide-react";
+import moviWasmUrl from "movi-player/movi.wasm?url";
+
+const MoviPlayer = lazy(() => import("movi-player/react/slim").then((module) => ({ default: module.MoviPlayer })));
 
 const VIDEO_FILE_TYPES = ".3g2,.3gp,.asf,.avi,.f4v,.flv,.m2ts,.m4v,.mkv,.mov,.mp4,.mpeg,.mpg,.mts,.ogv,.ts,.vob,.webm,.wmv,video/*";
+
+function mediaMimeType(file: File): string {
+  if (file.type.startsWith("video/")) return file.type;
+  const extension = file.name.split(".").pop()?.toLowerCase() || "";
+  return ({
+    avi: "video/x-msvideo",
+    m4v: "video/mp4",
+    mkv: "video/x-matroska",
+    mov: "video/quicktime",
+    mp4: "video/mp4",
+    mpeg: "video/mpeg",
+    mpg: "video/mpeg",
+    ogv: "video/ogg",
+    ts: "video/mp2t",
+    webm: "video/webm",
+  } as Record<string, string>)[extension] || "application/octet-stream";
+}
 
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "";
@@ -89,15 +109,19 @@ export default function LocalVideoPlayer() {
           </button>
         </div>
         {file && source && (
-          <video
-            className="local-player-video"
-            src={source}
-            controls
-            autoPlay
-            playsInline
-            aria-label={`Play ${file.name}`}
-            onError={() => setPlaybackError("This browser could not decode the selected file. Browser support depends on its audio and video codecs; try another browser or a player such as VLC.")}
-          />
+          <Suspense fallback={<div className="local-player-loading">Loading player...</div>}>
+            <MoviPlayer
+              className="local-player-video"
+              wasmurl={moviWasmUrl}
+              controls
+              autoplay
+              playsinline
+              title={file.name}
+              onError={() => setPlaybackError("This browser could not decode the selected file. Browser support depends on its audio and video codecs; try another browser or a player such as VLC.")}
+            >
+              <source src={source} type={mediaMimeType(file)} />
+            </MoviPlayer>
+          </Suspense>
         )}
         {playbackError && <p className="local-player-error" role="alert">{playbackError}</p>}
         <p className="local-player-note">Played directly on your device. Nothing is uploaded.</p>

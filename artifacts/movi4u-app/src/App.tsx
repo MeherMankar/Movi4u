@@ -1,8 +1,6 @@
-import { useEffect, useRef, useState, useCallback } from 'react';
-import { MediaPlayer, MediaProvider, useMediaStore, isVideoProvider, type MediaPlayerInstance } from '@vidstack/react';
-import { DefaultVideoLayout, defaultLayoutIcons } from '@vidstack/react/player/layouts/default';
-import '@vidstack/react/player/styles/default/theme.css';
-import '@vidstack/react/player/styles/default/layouts/video.css';
+import { lazy, Suspense, useEffect, useRef, useState, useCallback } from 'react';
+import type { MoviElement } from 'movi-player/react/slim';
+import moviWasmUrl from 'movi-player/movi.wasm?url';
 import { ArrowLeft, Check, Lock, Maximize2, Play, Share2, Unlock } from 'lucide-react';
 import LibraryHome from './components/LibraryHome';
 import DiscoverHome from './components/DiscoverHome';
@@ -18,33 +16,22 @@ import {
 } from './lib/library';
 
 const API_BASE = '/api';
-const IMPORTED_VIDEO_MIME_TYPES = {
-  '3g2': 'video/object',
-  '3gp': 'video/3gp',
-  'asf': 'video/object',
-  'avi': 'video/avi',
-  'f4v': 'video/object',
-  'flv': 'video/object',
-  'm2ts': 'video/object',
-  'm4v': 'video/mp4',
-  'mkv': 'video/object',
-  'mov': 'video/object',
-  'mpg': 'video/mpeg',
-  'mpeg': 'video/mpeg',
-  'mp4': 'video/mp4',
-  'mts': 'video/object',
-  'ogv': 'video/ogg',
-  'ts': 'video/object',
-  'vob': 'video/mpeg',
-  'webm': 'video/webm',
-  'wmv': 'video/object',
-} as const;
-type ImportedVideoMimeType = (typeof IMPORTED_VIDEO_MIME_TYPES)[keyof typeof IMPORTED_VIDEO_MIME_TYPES];
+const MoviPlayer = lazy(() => import('movi-player/react/slim').then((module) => ({ default: module.MoviPlayer })));
 
-function importedVideoMimeType(source: string): ImportedVideoMimeType {
+function importedVideoMimeType(source: string): string {
   const extension = source.split('.').pop()?.toLowerCase() || '';
-  return Object.entries(IMPORTED_VIDEO_MIME_TYPES)
-    .find(([supportedExtension]) => supportedExtension === extension)?.[1] || 'video/object';
+  return ({
+    avi: 'video/x-msvideo',
+    m4v: 'video/mp4',
+    mkv: 'video/x-matroska',
+    mov: 'video/quicktime',
+    mp4: 'video/mp4',
+    mpeg: 'video/mpeg',
+    mpg: 'video/mpeg',
+    ogv: 'video/ogg',
+    ts: 'video/mp2t',
+    webm: 'video/webm',
+  } as Record<string, string>)[extension] || 'application/octet-stream';
 }
 
 function posterUrl(poster: string, size: string): string {
@@ -135,9 +122,29 @@ interface RegisteredSourceOption {
   container?: string | null;
   fileSize?: number | null;
   format?: string | null;
+  mimeType?: string | null;
   supportsStreaming?: boolean | null;
 }
 
+function moviSourceMimeType(mimeType: string, source: RegisteredSourceOption | null): string {
+  const declaredType = String(mimeType || '').toLowerCase();
+  if (declaredType.startsWith('video/') && declaredType !== 'video/object') return declaredType;
+
+  const container = String(source?.container || source?.originalFilename?.split('.').pop() || '').toLowerCase();
+  return ({
+    avi: 'video/x-msvideo',
+    m4v: 'video/mp4',
+    mkv: 'video/x-matroska',
+    matroska: 'video/x-matroska',
+    mov: 'video/quicktime',
+    mp4: 'video/mp4',
+    mpeg: 'video/mpeg',
+    mpg: 'video/mpeg',
+    ogv: 'video/ogg',
+    ts: 'video/mp2t',
+    webm: 'video/webm',
+  } as Record<string, string>)[container] || declaredType || 'application/octet-stream';
+}
 async function resolveRegisteredSources(tmdbId: string, type: string, sourceId?: string, mediaId?: string) {
   try {
     const lookup = await fetch(mediaId
@@ -643,14 +650,14 @@ function EpisodePanel({ tmdbId, currentSeason, currentEpisode, onSelect, onClose
   );
 }
 
-// ── Vidstack inline theater player ─────────────────────────────────────────────
+// ── Movi Player theater surface ────────────────────────────────────────────────
 
 interface PlayerProps {
   mediaId?: string;
   playbackToken?: string;
   hlsSrc?: string;
   directSrc?: string;
-  directMimeType: ImportedVideoMimeType;
+  directMimeType: string;
   p2pVideoRef: React.RefObject<HTMLVideoElement | null>;
   poster: string;
   backdrop: string;
@@ -699,13 +706,16 @@ function CinePlayer(props: PlayerProps) {
     registeredSources, activeRegisteredSource, onRegisteredSourceSelect,
   } = props;
 
-  const playerRef = useRef<MediaPlayerInstance>(null);
-  const topBarRef = useRef<HTMLDivElement>(null);
+  const playerRef = useRef<MoviElement>(null);
+  const shellRef = useRef<HTMLDivElement>(null);
   const [playbackError, setPlaybackError] = useState(false);
   const [controlsLocked, setControlsLocked] = useState(false);
+  const [controlsVisible, setControlsVisible] = useState(true);
   const [copied, setCopied] = useState(false);
   const [subtitleTracks, setSubtitleTracks] = useState<Array<{ id: string; language: string; label: string; default?: boolean }>>([]);
   const [selectedSubtitle, setSelectedSubtitle] = useState<string | "off">("off");
+  const controlsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastSavedPositionRef = useRef(0);
 
   useEffect(() => {
     setSubtitleTracks([]);
@@ -724,80 +734,20 @@ function CinePlayer(props: PlayerProps) {
 
   useEffect(() => { setPlaybackError(false); }, [hlsSrc, directSrc]);
 
-  const autoFsRef = useRef(autoFullscreen ?? false);
-  autoFsRef.current = autoFullscreen ?? false;
-
-  const { controlsVisible } = useMediaStore(playerRef);
-
-  useEffect(() => {
-    const el = topBarRef.current;
-    if (!el) return;
-    const show = controlsVisible && !controlsLocked;
-    el.style.opacity = show ? '1' : '0';
-    el.style.pointerEvents = show ? 'auto' : 'none';
-  }, [controlsVisible, controlsLocked]);
-
-  const onProviderChange = useCallback((provider: MediaPlayerInstance['provider']) => {
-    if (isVideoProvider(provider)) {
-      (p2pVideoRef as { current: HTMLVideoElement | null }).current = provider.video;
-      const video = provider.video;
-      if (initialPosition > 5 && Number.isFinite(initialPosition) && !video.dataset.movi4uResumeApplied) {
-        video.dataset.movi4uResumeApplied = '1';
-        const resume = () => {
-          if (video.currentTime === 0 && video.duration > initialPosition) {
-            video.currentTime = initialPosition;
-          }
-        };
-        if (video.readyState >= 1) resume();
-        else video.addEventListener('loadedmetadata', resume, { once: true });
-      }
-      if (!video.dataset.movi4uProgressBound) {
-        video.dataset.movi4uProgressBound = '1';
-        let lastSaved = 0;
-        video.addEventListener('timeupdate', () => {
-          if (!Number.isFinite(video.currentTime) || !Number.isFinite(video.duration) || video.duration <= 0) return;
-          if (video.currentTime - lastSaved < 5 && video.currentTime < video.duration - 2) return;
-          lastSaved = video.currentTime;
-          onPlaybackUpdate(video.currentTime, video.duration);
-        });
-        video.addEventListener('ended', () => onPlaybackUpdate(video.duration, video.duration));
-      }
-    }
-  }, [p2pVideoRef, onPlaybackUpdate, initialPosition]);
+  const revealControls = useCallback(() => {
+    setControlsVisible(true);
+    if (controlsTimerRef.current) clearTimeout(controlsTimerRef.current);
+    controlsTimerRef.current = controlsLocked
+      ? null
+      : setTimeout(() => setControlsVisible(false), 3500);
+  }, [controlsLocked]);
 
   useEffect(() => {
-    if (!autoFsRef.current) return;
-    autoFsRef.current = false;
-    onAutoFsDone?.();
-    setTimeout(() => {
-      try { playerRef.current?.el?.requestFullscreen(); } catch (_) {}
-    }, 300);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hlsSrc, directSrc]);
-
-  const unmutedRef = useRef(false);
-  useEffect(() => { unmutedRef.current = false; }, [hlsSrc, directSrc]);
-
-  const onPlay = useCallback(() => {
-    if (unmutedRef.current) return;
-    unmutedRef.current = true;
-    const p = playerRef.current;
-    const video = p && isVideoProvider(p.provider) ? p.provider.video : null;
-    if (!video || !video.muted) return;
-    try { video.muted = false; } catch (_) {}
-    try { if (p?.muted) p.muted = false; } catch (_) {}
-  }, []);
-
-  const onAutoPlayFail = useCallback(() => {
-    unmutedRef.current = true;
-    const p = playerRef.current;
-    const video = p && isVideoProvider(p.provider) ? p.provider.video : null;
-    if (!video) return;
-    video.muted = true;
-    video.play()
-      .then(() => { try { video.muted = false; } catch (_) {} })
-      .catch(() => {});
-  }, []);
+    revealControls();
+    return () => {
+      if (controlsTimerRef.current) clearTimeout(controlsTimerRef.current);
+    };
+  }, [revealControls]);
 
   const handleShare = () => {
     void navigator.clipboard?.writeText(window.location.href).then(() => {
@@ -807,12 +757,67 @@ function CinePlayer(props: PlayerProps) {
   };
 
   const src = hlsSrc
-    ? { src: hlsSrc, type: 'application/x-mpegurl' as const }
+    ? { src: hlsSrc, type: 'application/x-mpegurl' }
     : directSrc
-    ? { src: directSrc, type: directMimeType }
+    ? { src: directSrc, type: moviSourceMimeType(directMimeType, activeRegisteredSource) }
     : null;
 
-  if (!src) return null;
+  const reportPlaybackProgress = useCallback((completed = false) => {
+    const player = p2pActive ? p2pVideoRef.current : playerRef.current;
+    if (!player) return;
+    const duration = player.duration;
+    if (!Number.isFinite(duration) || duration <= 0) return;
+    const position = completed ? duration : player.currentTime;
+    if (!Number.isFinite(position)) return;
+    if (!completed && position - lastSavedPositionRef.current < 5 && position < duration - 2) return;
+    lastSavedPositionRef.current = position;
+    onPlaybackUpdate(position, duration);
+  }, [p2pActive, p2pVideoRef, onPlaybackUpdate]);
+
+  useEffect(() => {
+    lastSavedPositionRef.current = 0;
+    const player = p2pActive ? p2pVideoRef.current : playerRef.current;
+    if (!player) return;
+    const onTimeUpdate = () => reportPlaybackProgress();
+    const onEnded = () => reportPlaybackProgress(true);
+    const resume = () => {
+      if (initialPosition > 5 && Number.isFinite(initialPosition) &&
+          player.currentTime === 0 && player.duration > initialPosition) {
+        player.currentTime = initialPosition;
+      }
+    };
+    player.addEventListener('timeupdate', onTimeUpdate);
+    player.addEventListener('ended', onEnded);
+    if (player.readyState >= 1) resume();
+    else player.addEventListener('loadedmetadata', resume, { once: true });
+    return () => {
+      player.removeEventListener('timeupdate', onTimeUpdate);
+      player.removeEventListener('ended', onEnded);
+      player.removeEventListener('loadedmetadata', resume);
+    };
+  }, [p2pActive, p2pVideoRef, directSrc, hlsSrc, initialPosition, reportPlaybackProgress]);
+
+  useEffect(() => {
+    if (!autoFullscreen) return;
+    onAutoFsDone?.();
+    const timeout = setTimeout(() => {
+      void shellRef.current?.requestFullscreen?.().catch(() => {});
+    }, 300);
+    return () => clearTimeout(timeout);
+  }, [autoFullscreen, onAutoFsDone, p2pActive, directSrc, hlsSrc]);
+
+  useEffect(() => {
+    const player = playerRef.current;
+    const textTracks = player?.textTracks;
+    if (!textTracks) return;
+    for (let index = 0; index < textTracks.length; index += 1) {
+      const track = textTracks[index];
+      track.mode = selectedSubtitle !== "off" &&
+        subtitleTracks[index]?.id === selectedSubtitle
+        ? "showing"
+        : "disabled";
+    }
+  }, [selectedSubtitle, subtitleTracks, directSrc, hlsSrc]);
 
   const languagesLabel = [...new Set(
     registeredSources.map((source) => source.language).filter((language): language is string => Boolean(language))
@@ -823,45 +828,61 @@ function CinePlayer(props: PlayerProps) {
     isTV ? `S${String(currentSeason).padStart(2, '0')} · E${String(currentEpisode).padStart(2, '0')}` : '',
   ].filter(Boolean).join(' · ');
 
+  if (!src && !p2pActive) return null;
+
   return (
-    <MediaPlayer
-      ref={playerRef}
-      className={`cine-media-player${controlsLocked ? ' is-locked' : ''}`}
-      src={src}
-      poster={backdrop ? posterUrl(backdrop, 'w1280') : poster ? posterUrl(poster, 'w780') : undefined}
-      autoPlay
-      playsInline
-      title={title}
-      onProviderChange={onProviderChange}
-      onPlay={onPlay}
-      onAutoPlayFail={onAutoPlayFail}
-      onError={() => setPlaybackError(true)}
+    <div
+      ref={shellRef}
+      className={`cine-player-shell${controlsLocked ? ' is-locked' : ''}`}
+      onPointerMove={revealControls}
+      onPointerDown={revealControls}
     >
-      {selectedSubtitle !== "off" && subtitleTracks
-        .filter((track) => track.id === selectedSubtitle)
-        .map((track) => (
-          <track
-            key={track.id}
-            kind="subtitles"
-            src={`${API_BASE}/media/${encodeURIComponent(mediaId || "")}/subtitles/${encodeURIComponent(track.id)}/content?token=${encodeURIComponent(playbackToken || "")}`}
-            srcLang={track.language}
-            label={track.label}
-            default={track.default === true}
-          />
-        ))}
+      {p2pActive ? (
+        <video
+          ref={p2pVideoRef}
+          className="cine-media-player cine-p2p-player"
+          controls={!controlsLocked}
+          autoPlay
+          playsInline
+          onError={() => setPlaybackError(true)}
+        />
+      ) : src ? (
+        <MoviPlayer
+          ref={playerRef}
+          className="cine-media-player"
+          wasmurl={moviWasmUrl}
+          poster={backdrop ? posterUrl(backdrop, 'w1280') : poster ? posterUrl(poster, 'w780') : undefined}
+          controls={!controlsLocked}
+          autoplay
+          playsinline
+          objectfit="contain"
+          title={title}
+          onError={() => setPlaybackError(true)}
+          onErrorDisplay={() => setPlaybackError(true)}
+        >
+          <source src={src.src} type={src.type} />
+          {subtitleTracks.map((track) => (
+            <track
+              key={track.id}
+              kind="subtitles"
+              src={`${API_BASE}/media/${encodeURIComponent(mediaId || "")}/subtitles/${encodeURIComponent(track.id)}/content?token=${encodeURIComponent(playbackToken || "")}`}
+              srcLang={track.language}
+              label={track.label}
+              default={track.default === true}
+            />
+          ))}
+        </MoviPlayer>
+      ) : null}
 
       {fallbackNotice && (
         <div className="cine-fallback-notice" role="status">{fallbackNotice}</div>
       )}
 
-      <MediaProvider />
-      <DefaultVideoLayout icons={defaultLayoutIcons} />
-
-      {/* Left-edge lock button (matches screenshot) */}
+      {/* Left-edge lock button */}
       <button
         type="button"
         className={`watch-player-lock-btn${controlsVisible || controlsLocked ? ' is-visible' : ''}`}
-        onClick={() => setControlsLocked((v) => !v)}
+        onClick={() => setControlsLocked((value) => !value)}
         aria-label={controlsLocked ? 'Unlock player controls' : 'Lock player controls'}
         title={controlsLocked ? 'Unlock controls' : 'Lock controls'}
       >
@@ -880,7 +901,7 @@ function CinePlayer(props: PlayerProps) {
       )}
 
       {/* Top overlay inside player */}
-      <div ref={topBarRef} className="watch-player-topbar" style={{ opacity: 0, pointerEvents: 'none' }}>
+      <div className={`watch-player-topbar${controlsVisible && !controlsLocked ? ' is-visible' : ''}`}>
         <a href={import.meta.env.BASE_URL} className="watch-player-icon-btn" aria-label="Back to catalog">
           <ArrowLeft size={16} />
         </a>
@@ -991,14 +1012,14 @@ function CinePlayer(props: PlayerProps) {
           onClose={onCloseEpisodePanel}
         />
       )}
-    </MediaPlayer>
+    </div>
   );
 }
 
 // ── App ────────────────────────────────────────────────────────────────────────
 
 type AppMode = 'loading' | 'playing' | 'error';
-type PlayerMode = 'iframe' | 'vidstack';
+type PlayerMode = 'iframe' | 'movi';
 
 export default function App() {
   const p = new URLSearchParams(window.location.search);
@@ -1149,7 +1170,7 @@ export default function App() {
   const [resolvedMediaId, setResolvedMediaId] = useState<string>(mediaId);
   const [playbackToken, setPlaybackToken] = useState<string>('');
   const [fallbackNotice, setFallbackNotice] = useState('');
-  const [directMimeType, setDirectMimeType] = useState<ImportedVideoMimeType>('video/mp4');
+  const [directMimeType, setDirectMimeType] = useState<string>('video/mp4');
   const [autoFs, setAutoFs] = useState(false);
   const vidlinkUrlRef = useRef<string>('');
 
@@ -1184,8 +1205,8 @@ export default function App() {
     return spUrl;
   }, [imdbId, isTV]);
 
-  const switchToVidstack = useCallback(async (season: number, episode: number) => {
-    setPlayerMode('vidstack');
+  const switchToMoviPlayer = useCallback(async (season: number, episode: number) => {
+    setPlayerMode('movi');
     setIframeSrc('');
     setHlsSrc('');
     setDirectSrc('');
@@ -1219,8 +1240,8 @@ export default function App() {
   }, [tmdbId, type, isTV]);
 
   const switchPlayer = useCallback((season: number, episode: number) => {
-    void switchToVidstack(season, episode);
-  }, [switchToVidstack]);
+    void switchToMoviPlayer(season, episode);
+  }, [switchToMoviPlayer]);
 
   const load = useCallback(async (season: number, episode: number) => {
     setAppMode('loading');
@@ -1239,7 +1260,7 @@ export default function App() {
         setDirectMimeType(importedVideoMimeType(sourceId));
         setDirectSrc(`${API_BASE}/imported-movies?source=${encodeURIComponent(sourceId)}`);
       }
-      setPlayerMode('vidstack');
+      setPlayerMode('movi');
       setAppMode('playing');
       return;
     }
@@ -1253,7 +1274,7 @@ export default function App() {
       setDirectSrc(registered.src);
       setRegisteredSources(registered.sources || []);
       setActiveRegisteredSource(registered.activeSource || null);
-      setPlayerMode('vidstack');
+      setPlayerMode('movi');
       setAppMode('playing');
       return;
     }
@@ -1295,7 +1316,7 @@ export default function App() {
       });
       if (url) {
         setHlsSrc(url);
-        setPlayerMode('vidstack');
+        setPlayerMode('movi');
         setAppMode('playing');
       } else {
         setAppMode('error');
@@ -1312,7 +1333,7 @@ export default function App() {
         setDirectSrc(videoProxyUrl(rd.url));
         setHlsSrc('');
         setIframeSrc('');
-        setPlayerMode('vidstack');
+        setPlayerMode('movi');
       }
     }).catch(() => {});
 
@@ -1339,7 +1360,7 @@ export default function App() {
     setDirectSrc(registered.src);
     setHlsSrc('');
     setIframeSrc('');
-    setPlayerMode('vidstack');
+    setPlayerMode('movi');
     setActiveRegisteredSource(source);
   }, [tmdbId, type, mediaId]);
 
@@ -1467,45 +1488,47 @@ export default function App() {
                 onSwitchPlayer={() => switchPlayer(currentSeason, currentEpisode)}
               />
             ) : (
-              <CinePlayer
-                mediaId={resolvedMediaId || undefined}
-                playbackToken={playbackToken || undefined}
-                hlsSrc={hlsSrc || undefined}
-                directSrc={directSrc || undefined}
-                directMimeType={directMimeType}
-                p2pVideoRef={videoRef}
-                poster={resolvedPoster}
-                backdrop={resolvedBackdrop}
-                title={resolvedTitle}
-                year={resolvedYear}
-                canP2P={canP2P}
-                p2pActive={p2pActive}
-                p2pProgress={p2pProg}
-                p2pSpeed={p2pSpeed}
-                onP2P={triggerP2P}
-                qualities={qualities}
-                activeQ={activeQ}
-                onQuality={switchQuality}
-                isTV={isTV}
-                currentSeason={currentSeason}
-                currentEpisode={currentEpisode}
-                hasNextEpisode={hasNextEpisode}
-                onNextEpisode={isTV ? goNextEpisode : undefined}
-                onOpenEpisodes={isTV ? () => setShowEpisodePanel(true) : undefined}
-                showEpisodePanel={showEpisodePanel}
-                tmdbId={tmdbId}
-                onSelectEpisode={selectEpisode}
-                onCloseEpisodePanel={() => setShowEpisodePanel(false)}
-                autoFullscreen={autoFs}
-                onAutoFsDone={() => setAutoFs(false)}
-                initialPosition={Number.isFinite(initPosition) ? initPosition : 0}
-                onPlaybackUpdate={updatePlayback}
-                fallbackNotice={fallbackNotice}
-                onRetry={retryPlayback}
-                registeredSources={registeredSources}
-                activeRegisteredSource={activeRegisteredSource}
-                onRegisteredSourceSelect={selectRegisteredSource}
-              />
+              <Suspense fallback={<StageLoading backdrop={resolvedBackdrop} title={resolvedTitle} />}>
+                <CinePlayer
+                  mediaId={resolvedMediaId || undefined}
+                  playbackToken={playbackToken || undefined}
+                  hlsSrc={hlsSrc || undefined}
+                  directSrc={directSrc || undefined}
+                  directMimeType={directMimeType}
+                  p2pVideoRef={videoRef}
+                  poster={resolvedPoster}
+                  backdrop={resolvedBackdrop}
+                  title={resolvedTitle}
+                  year={resolvedYear}
+                  canP2P={canP2P}
+                  p2pActive={p2pActive}
+                  p2pProgress={p2pProg}
+                  p2pSpeed={p2pSpeed}
+                  onP2P={triggerP2P}
+                  qualities={qualities}
+                  activeQ={activeQ}
+                  onQuality={switchQuality}
+                  isTV={isTV}
+                  currentSeason={currentSeason}
+                  currentEpisode={currentEpisode}
+                  hasNextEpisode={hasNextEpisode}
+                  onNextEpisode={isTV ? goNextEpisode : undefined}
+                  onOpenEpisodes={isTV ? () => setShowEpisodePanel(true) : undefined}
+                  showEpisodePanel={showEpisodePanel}
+                  tmdbId={tmdbId}
+                  onSelectEpisode={selectEpisode}
+                  onCloseEpisodePanel={() => setShowEpisodePanel(false)}
+                  autoFullscreen={autoFs}
+                  onAutoFsDone={() => setAutoFs(false)}
+                  initialPosition={Number.isFinite(initPosition) ? initPosition : 0}
+                  onPlaybackUpdate={updatePlayback}
+                  fallbackNotice={fallbackNotice}
+                  onRetry={retryPlayback}
+                  registeredSources={registeredSources}
+                  activeRegisteredSource={activeRegisteredSource}
+                  onRegisteredSourceSelect={selectRegisteredSource}
+                />
+              </Suspense>
             )}
           </div>
 
