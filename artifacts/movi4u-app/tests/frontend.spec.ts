@@ -382,6 +382,11 @@ test("subtitle menu can show, select, and disable a synthetic track", async ({ p
   await expect(page.locator("movi-player")).toBeVisible();
   await expect(page.locator("movi-player source")).toHaveAttribute("type", "video/mp4");
   await expect(page.locator("movi-player")).toHaveAttribute("wasmurl", /\.wasm(?:$|\?)/);
+  await expect(page.locator("movi-player")).toHaveAttribute("controlslist", "noquality");
+  await expect.poll(() => page.locator("movi-player").evaluate((element) => {
+    const qualityControl = element.shadowRoot?.querySelector(".movi-quality-container");
+    return qualityControl ? getComputedStyle(qualityControl).display : null;
+  })).toBe("none");
   await expect(page.getByRole("link", { name: "Open in Telegram" })).toHaveAttribute(
     "href",
     "https://t.me/c/1234567890/42",

@@ -903,6 +903,7 @@ function CinePlayer(props: PlayerProps) {
           autoplay
           playsinline
           objectfit="contain"
+          controlslist="noquality"
           title={title}
           onError={handleSourcePlaybackError}
           onErrorDisplay={handleSourcePlaybackError}
