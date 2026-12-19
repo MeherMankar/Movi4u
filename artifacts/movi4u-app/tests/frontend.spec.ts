@@ -495,20 +495,40 @@ test("player exposes one rendition per quality plus adaptive Auto", async ({ pag
   await page.route("**/api/indexed-media*", (route) => route.fulfill({
     contentType: "application/json",
     body: JSON.stringify({
-      results: [{
-        id: "media-777",
-        tmdbId: 777,
-        mediaType: "movie",
-        title: "Sidebar Poster Test",
-        releaseYear: 2025,
-        overview: "",
-        sourceCount: 1,
-        posterPath: "https://image.tmdb.org/t/p/w500/sidebar-poster.jpg",
-      }],
+      results: [
+        {
+          id: "media-777",
+          tmdbId: 777,
+          mediaType: "movie",
+          title: "Sidebar Poster Test",
+          releaseYear: 2025,
+          overview: "",
+          sourceCount: 1,
+          posterPath: "https://image.tmdb.org/t/p/w500/sidebar-poster.jpg",
+        },
+        {
+          id: "media-778",
+          tmdbId: 778,
+          mediaType: "movie",
+          title: "No Backdrop Poster Test",
+          releaseYear: 2025,
+          overview: "",
+          sourceCount: 1,
+          posterPath: "https://image.tmdb.org/t/p/w500/no-backdrop-poster.jpg",
+        },
+      ],
       page: 1,
       totalPages: 1,
-      totalResults: 1,
+      totalResults: 2,
     }),
+  }));
+  await page.route("**/api/movie-detail/777", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ posterPath: "/sidebar-poster.jpg", backdropPath: "/sidebar-landscape.jpg", rating: 7 }),
+  }));
+  await page.route("**/api/movie-detail/778", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ posterPath: "/no-backdrop-poster.jpg", backdropPath: null, rating: 6 }),
   }));
   await page.route("**/api/media/by-tmdb/453395/movie", (route) => route.fulfill({
     contentType: "application/json",
@@ -672,8 +692,13 @@ test("player exposes one rendition per quality plus adaptive Auto", async ({ pag
   await expect(page.getByRole("complementary", { name: "More like this" })).toBeVisible();
   const posterOnlyCard = page.getByRole("link", { name: /Sidebar Poster Test/ });
   await expect(posterOnlyCard.locator(".watch-related-thumb")).toHaveCSS("aspect-ratio", "16 / 9");
-  await expect(posterOnlyCard.locator(".watch-related-thumb img")).toHaveCount(0);
-  await expect(posterOnlyCard.locator(".watch-related-thumb-fallback")).toBeVisible();
+  await expect(posterOnlyCard.locator(".watch-related-landscape")).toHaveAttribute(
+    "src",
+    "https://image.tmdb.org/t/p/w300/sidebar-landscape.jpg",
+  );
+  const noBackdropCard = page.getByRole("link", { name: /No Backdrop Poster Test/ });
+  await expect(noBackdropCard.locator(".watch-related-thumb img")).toHaveCount(0);
+  await expect(noBackdropCard.locator(".watch-related-thumb-fallback")).toBeVisible();
   const sidebarBackdropCard = page.getByRole("link", { name: /The Odyssey/ }).first();
   await expect(sidebarBackdropCard.locator(".watch-related-thumb")).toHaveCSS("aspect-ratio", "16 / 9");
   await expect(sidebarBackdropCard.locator(".watch-related-landscape")).toHaveAttribute(

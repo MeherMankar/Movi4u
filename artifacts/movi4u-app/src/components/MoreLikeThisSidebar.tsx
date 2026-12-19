@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { WatchRecommendation } from "./WatchDetailsSection";
+import { fetchTmdbPreviewMeta } from "./PosterArt";
 
 interface IndexedItem {
   id: string;
@@ -22,6 +23,7 @@ interface MoreLikeThisSidebarProps {
 
 interface SidebarEntry {
   key: string;
+  tmdbId: number | null;
   title: string;
   mediaType: "movie" | "tv";
   year: string;
@@ -75,6 +77,7 @@ export default function MoreLikeThisSidebar({
   recommendations,
 }: MoreLikeThisSidebarProps) {
   const [indexedItems, setIndexedItems] = useState<IndexedItem[]>([]);
+  const [fetchedBackdrops, setFetchedBackdrops] = useState<Record<string, string | null>>({});
 
   useEffect(() => {
     const controller = new AbortController();
@@ -100,6 +103,7 @@ export default function MoreLikeThisSidebar({
       seen.add(dedupeKey);
       list.push({
         key: dedupeKey,
+        tmdbId: item.tmdbId,
         title: item.title,
         mediaType: item.mediaType,
         year: item.releaseYear ? String(item.releaseYear) : "",
@@ -147,6 +151,7 @@ export default function MoreLikeThisSidebar({
       seen.add(dedupeKey);
       list.push({
         key: dedupeKey,
+        tmdbId: rec.id,
         title: rec.title,
         mediaType: rec.mediaType,
         year,
@@ -168,6 +173,29 @@ export default function MoreLikeThisSidebar({
     return list.slice(0, 12);
   }, [indexedItems, recommendations, currentTitle, currentTmdbId]);
 
+  useEffect(() => {
+    const missingBackdrops = entries.filter((entry) =>
+      !entry.backdropPath && entry.tmdbId && !(entry.key in fetchedBackdrops)
+    );
+    if (missingBackdrops.length === 0) return;
+
+    let active = true;
+    void Promise.all(missingBackdrops.map(async (entry) => {
+      const meta = await fetchTmdbPreviewMeta(entry.tmdbId, entry.mediaType);
+      return [entry.key, meta?.backdropPath ?? null] as const;
+    })).then((results) => {
+      if (!active) return;
+      setFetchedBackdrops((current) => ({
+        ...current,
+        ...Object.fromEntries(results),
+      }));
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [entries, fetchedBackdrops]);
+
   if (entries.length === 0) return null;
 
   return (
@@ -179,10 +207,10 @@ export default function MoreLikeThisSidebar({
         {entries.map((entry) => (
           <a key={entry.key} className="watch-related-card" href={entry.href}>
             <div className="watch-related-thumb">
-              {entry.backdropPath ? (
+              {entry.backdropPath || fetchedBackdrops[entry.key] ? (
                 <img
                   className="watch-related-landscape"
-                  src={tmdbImageUrl(entry.backdropPath, "w300")}
+                  src={tmdbImageUrl(entry.backdropPath || fetchedBackdrops[entry.key] || "", "w300")}
                   alt={entry.title}
                   loading="lazy"
                 />
