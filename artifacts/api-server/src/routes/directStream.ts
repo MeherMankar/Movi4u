@@ -9,6 +9,8 @@ import {
   resolveProviderPage,
 } from "../lib/sourceAdapters";
 import { extractVideoQuality, rankVideoQualityLinks } from "../lib/sourceMetadata";
+import { persistRefreshedSourceReference } from "../lib/sourceReferenceUpdate";
+import { logger } from "../lib/logger";
 import { bypassUrl } from "../lib/bypassClient";
 import { parseByteRange } from "../lib/httpRange";
 import { createRateLimiter } from "../lib/rateLimit";
@@ -164,8 +166,7 @@ async function refreshSourceReference(
     }
     if (responseIsMedia(response) && !isIncompleteResponse(source, response)) {
       const contentType = response.headers.get("content-type")?.split(";")[0].trim();
-      await updateMediaSource(sourceId, {
-        sourceReference: url,
+      const changes = {
         status: "available",
         isAvailable: true,
         supportsStreaming: true,
@@ -173,7 +174,16 @@ async function refreshSourceReference(
         mimeType: contentType || null,
         expiresAt: null,
         lastCheckedAt: new Date(),
-      });
+      };
+      const referencePersisted = await persistRefreshedSourceReference(
+        sourceId,
+        url,
+        changes,
+        updateMediaSource,
+      );
+      if (!referencePersisted) {
+        logger.warn({ sourceId }, "refreshed source URL is already assigned to another source");
+      }
       return { url, response };
     }
     await response.body?.cancel();

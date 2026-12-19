@@ -36,6 +36,7 @@ import {
 import { extractVideoQuality, isCamOrTheaterPrint, rankVideoQualityLinks, sameVideoQuality } from "../lib/sourceMetadata";
 import { telegramExternalUrl } from "../lib/telegramStream";
 import { logger } from "../lib/logger";
+import { persistRefreshedSourceReference } from "../lib/sourceReferenceUpdate";
 
 const router: IRouter = Router();
 const playbackLimiter = createRateLimiter({
@@ -427,8 +428,7 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
 
               reference = candidate.url;
               result = freshResult;
-              await updateMediaSource(sourceId, {
-                sourceReference: reference,
+              const changes = {
                 supportsStreaming: true,
                 supportsRange: result.source.supportsRange,
                 mimeType: result.source.mimeType ?? null,
@@ -436,7 +436,16 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
                 isAvailable: true,
                 lastCheckedAt: new Date(),
                 expiresAt: null,
-              });
+              };
+              const referencePersisted = await persistRefreshedSourceReference(
+                sourceId,
+                reference,
+                changes,
+                updateMediaSource,
+              );
+              if (!referencePersisted) {
+                logger.warn({ sourceId }, "refreshed source URL is already assigned to another source");
+              }
               break;
             } catch (candidateError) {
               logger.warn(
