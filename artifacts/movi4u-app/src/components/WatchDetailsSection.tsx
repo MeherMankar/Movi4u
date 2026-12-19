@@ -10,6 +10,7 @@ import {
   X,
 } from "lucide-react";
 import { PosterArt } from "./PosterArt";
+import { groupSourcesByQuality, pickRandomSource, sourceQuality } from "../lib/sourceQuality";
 
 export interface CastMember {
   id: number;
@@ -209,6 +210,8 @@ export default function WatchDetailsSection({
   const numericTmdbId = /^\d+$/.test(tmdbId) ? Number(tmdbId) : null;
   const qualityBadge = activeSource?.resolution || activeSource?.quality || "";
   const streamSources = availableSources.filter((source) => source.supportsStreaming === true);
+  const streamQualityGroups = groupSourcesByQuality(streamSources);
+  const activeQualityKey = activeSource ? sourceQuality(activeSource).key : "";
   const downloadSource = availableSources.find((source) => source.id === downloadSourceId)
     || availableSources[0]
     || activeSource
@@ -310,21 +313,20 @@ export default function WatchDetailsSection({
             ) : null}
           </div>
 
-          {streamSources.length > 1 && onSelectSource ? (
+          {streamQualityGroups.length > 1 && onSelectSource ? (
             <label className="watch-source-picker">
-              <span>Playback source</span>
+              <span>Playback quality</span>
               <select
-                aria-label="Playback source"
-                value={activeSource?.id || streamSources[0]?.id || ""}
+                aria-label="Playback quality"
+                value={streamQualityGroups.some((group) => group.key === activeQualityKey) ? activeQualityKey : streamQualityGroups[0]?.key || ""}
                 onChange={(event) => {
-                  const source = streamSources.find((item) => item.id === event.target.value);
+                  const group = streamQualityGroups.find((item) => item.key === event.target.value);
+                  const source = group ? pickRandomSource(group.sources) : null;
                   if (source) onSelectSource(source);
                 }}
               >
-                {streamSources.map((source, index) => (
-                  <option key={source.id} value={source.id}>
-                    {sourceOptionLabel(source, index)}
-                  </option>
+                {streamQualityGroups.map((group) => (
+                  <option key={group.key} value={group.key}>{group.label}</option>
                 ))}
               </select>
             </label>

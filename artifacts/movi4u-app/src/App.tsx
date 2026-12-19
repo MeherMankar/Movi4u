@@ -14,6 +14,7 @@ import {
   updateLibraryPlayback,
   type LibraryEntry,
 } from './lib/library';
+import { groupSourcesByQuality, pickRandomSource, sourceQuality } from './lib/sourceQuality';
 
 const API_BASE = '/api';
 const MoviPlayer = lazy(() => import('movi-player/react/slim').then((module) => ({ default: module.MoviPlayer })));
@@ -127,36 +128,6 @@ interface RegisteredSourceOption {
   supportsStreaming?: boolean | null;
 }
 
-function formatSourceSize(bytes: number): string {
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-  let value = bytes;
-  let unitIndex = 0;
-  while (value >= 1024 && unitIndex < units.length - 1) {
-    value /= 1024;
-    unitIndex += 1;
-  }
-  return `${value.toFixed(unitIndex > 0 && value < 10 ? 1 : 0)} ${units[unitIndex]}`;
-}
-
-function sourceOptionLabel(source: RegisteredSourceOption, index: number): string {
-  const details: string[] = [];
-  const addDetail = (value: string | null | undefined) => {
-    const detail = value?.trim();
-    if (detail && !details.some((existing) => existing.toLowerCase() === detail.toLowerCase())) {
-      details.push(detail);
-    }
-  };
-  addDetail(source.quality);
-  addDetail(source.resolution);
-  addDetail(source.language);
-  addDetail(source.container);
-  if (Number.isFinite(source.fileSize) && Number(source.fileSize) > 0) {
-    addDetail(formatSourceSize(Number(source.fileSize)));
-  }
-  addDetail(source.label || source.originalFilename);
-  return [`Source ${index + 1}`, ...details].join(' · ');
-}
-
 function moviSourceMimeType(mimeType: string, source: RegisteredSourceOption | null): string {
   const declaredType = String(mimeType || '').toLowerCase();
   if (declaredType.startsWith('video/') && declaredType !== 'video/object') return declaredType;
@@ -189,9 +160,13 @@ async function resolveRegisteredSources(tmdbId: string, type: string, sourceId?:
     const resolvedMediaId = (data?.media?.id as string | undefined) || mediaId;
     const sources = (data?.sources as RegisteredSourceOption[] | undefined) || [];
     const streamSources = sources.filter((item) => item.supportsStreaming === true);
+    const defaultSource = streamSources[0];
+    const defaultQualitySources = defaultSource
+      ? streamSources.filter((item) => sourceQuality(item).key === sourceQuality(defaultSource).key)
+      : [];
     const source = sourceId
       ? streamSources.find((item) => item.id === sourceId)
-      : streamSources[0];
+      : pickRandomSource(defaultQualitySources);
     if (!resolvedMediaId || !source?.id) return null;
 
     const csrf = document.cookie.split('; ').find((entry) => entry.startsWith('movi4u_csrf='))?.split('=')[1] || '';
@@ -792,6 +767,9 @@ function CinePlayer(props: PlayerProps) {
     : directSrc
     ? { src: directSrc, type: moviSourceMimeType(directMimeType, activeRegisteredSource) }
     : null;
+  const streamingSources = registeredSources.filter((source) => source.supportsStreaming === true);
+  const qualityGroups = groupSourcesByQuality(streamingSources);
+  const activeQualityKey = activeRegisteredSource ? sourceQuality(activeRegisteredSource).key : '';
 
   const reportPlaybackProgress = useCallback((completed = false) => {
     const player = p2pActive ? p2pVideoRef.current : playerRef.current;
@@ -957,21 +935,20 @@ function CinePlayer(props: PlayerProps) {
             </select>
           )}
 
-          {registeredSources.filter((source) => source.supportsStreaming === true).length > 1 && (
+          {qualityGroups.length > 1 && (
             <select
-              aria-label="Select video source"
-              value={activeRegisteredSource?.id || registeredSources.find((source) => source.supportsStreaming === true)?.id}
+              aria-label="Select video quality"
+              value={qualityGroups.some((group) => group.key === activeQualityKey) ? activeQualityKey : qualityGroups[0]?.key}
               onChange={(event) => {
-                const source = registeredSources.find((item) =>
-                  item.id === event.target.value && item.supportsStreaming === true
-                );
+                const group = qualityGroups.find((item) => item.key === event.target.value);
+                const source = group ? pickRandomSource(group.sources) : null;
                 if (source) onRegisteredSourceSelect(source);
               }}
               className="cine-source-select"
             >
-              {registeredSources.filter((source) => source.supportsStreaming === true).map((source, index) => {
-                return <option key={source.id} value={source.id}>{sourceOptionLabel(source, index)}</option>;
-              })}
+              {qualityGroups.map((group) => (
+                <option key={group.key} value={group.key}>{group.label}</option>
+              ))}
             </select>
           )}
 
@@ -1395,7 +1372,7 @@ export default function App() {
     setHlsSrc('');
     setIframeSrc('');
     setPlayerMode('movi');
-    setActiveRegisteredSource(source);
+    setActiveRegisteredSource(registered.activeSource || source);
   }, [tmdbId, type, mediaId]);
 
   const downloadRegisteredSource = useCallback(async (source: RegisteredSourceOption) => {

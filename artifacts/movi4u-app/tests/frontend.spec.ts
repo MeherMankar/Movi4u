@@ -394,9 +394,10 @@ test("subtitle menu can show, select, and disable a synthetic track", async ({ p
   await expect(subtitleSelect).toHaveValue("off");
 });
 
-test("source selector exposes multiple indexed quality variants", async ({ page }) => {
+test("quality selectors group sources by resolution and randomly pick a matching stream", async ({ page }) => {
   test.setTimeout(60000);
   let downloadSourceId = "";
+  const playbackSourceIds: string[] = [];
   await page.route("**/api/auth/me", (route) => route.fulfill({
     status: 401,
     contentType: "application/json",
@@ -409,13 +410,16 @@ test("source selector exposes multiple indexed quality variants", async ({ page 
       sources: [
         { id: "source-1080", provider: "direct", sourceType: "direct_https", quality: "1440p", resolution: "1440p", language: "Hindi", label: "Instant DL", fileSize: Math.round(3.89 * 1024 ** 3), originalFilename: "Por.Thozil.2023.1440p.SONY.WEB-DL.Tamil.DDP.5.1.Atmos.448K.HEVC.H265-JeRi.mkv", supportsStreaming: false },
         { id: "source-720", provider: "telegram", sourceType: "telegram", quality: "720p", resolution: "720p", language: "English", container: "mkv", fileSize: 1024 ** 3, label: "Ramayan", supportsStreaming: true },
-        { id: "source-480", provider: "direct", sourceType: "direct_https", quality: "480p", language: "Hindi", label: "mobile", supportsStreaming: true },
+        { id: "source-480-a", provider: "direct", sourceType: "direct_https", quality: "480p", resolution: "480p", language: "Hindi", label: "mobile A", supportsStreaming: true },
+        { id: "source-480-b", provider: "direct", sourceType: "direct_https", quality: "480p", resolution: "480p", language: "Hindi", label: "mobile B", supportsStreaming: true },
+        { id: "source-480-c", provider: "direct", sourceType: "direct_https", quality: "480p", resolution: "480p", language: "Hindi", label: "mobile C", supportsStreaming: true },
       ],
     }),
   }));
   await page.route("**/api/media/media-453395/playback", async (route) => {
     const body = route.request().postDataJSON();
     const sourceId = body?.sourceId;
+    if (typeof sourceId === "string") playbackSourceIds.push(sourceId);
     await route.fulfill({
       contentType: "application/json",
       body: JSON.stringify({
@@ -483,16 +487,15 @@ test("source selector exposes multiple indexed quality variants", async ({ page 
   }));
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto("/?type=movie&id=453395&title=Ramayan");
-  const sourceSelect = page.getByRole("combobox", { name: "Select video source" });
+  const sourceSelect = page.getByRole("combobox", { name: "Select video quality" });
   await expect(sourceSelect).toBeVisible();
   await expect(sourceSelect.locator("option")).toHaveCount(2);
-  await expect(sourceSelect.locator("option")).toContainText(["720p", "480p"]);
-  await expect(sourceSelect.locator("option").first()).toHaveText("Source 1 · 720p · English · mkv · 1.0 GB · Ramayan");
-  const playbackSourceSelect = page.getByRole("combobox", { name: "Playback source" });
+  await expect(sourceSelect.locator("option")).toHaveText(["720p", "480p"]);
+  const playbackSourceSelect = page.getByRole("combobox", { name: "Playback quality" });
   await expect(playbackSourceSelect.locator("option")).toHaveCount(2);
   const downloadSourceSelect = page.getByRole("combobox", { name: "Download source" });
   await expect(downloadSourceSelect).toBeVisible();
-  await expect(downloadSourceSelect.locator("option")).toHaveCount(3);
+  await expect(downloadSourceSelect.locator("option")).toHaveCount(5);
   await expect(downloadSourceSelect.locator("option").nth(0)).toContainText("Instant DL");
   await expect(downloadSourceSelect.locator("option").nth(0)).toContainText("1440p");
   await expect(downloadSourceSelect.locator("option").nth(1)).toContainText("Ramayan");
@@ -503,9 +506,10 @@ test("source selector exposes multiple indexed quality variants", async ({ page 
   await expect(sourceFacts).toContainText("Por.Thozil.2023.1440p.SONY.WEB-DL.Tamil.DDP.5.1.Atmos.448K.HEVC.H265-JeRi.mkv");
   await expect(page.getByText("Hindi, English")).toBeVisible();
   await expect(page.getByRole("complementary", { name: "More like this" })).toBeVisible();
-  await sourceSelect.selectOption("source-480");
-  await expect(sourceSelect).toHaveValue("source-480");
-  await expect(playbackSourceSelect).toHaveValue("source-480");
+  await sourceSelect.selectOption("480p");
+  await expect(sourceSelect).toHaveValue("480p");
+  await expect(playbackSourceSelect).toHaveValue("480p");
+  await expect.poll(() => playbackSourceIds[playbackSourceIds.length - 1]).toMatch(/^source-480-[abc]$/);
   await expect(downloadSourceSelect).toHaveValue("source-1080");
   await expect(sourceFacts).toContainText("Download quality: 1440p");
   await downloadSourceSelect.selectOption("source-720");
@@ -517,7 +521,7 @@ test("source selector exposes multiple indexed quality variants", async ({ page 
   await expect(titleInfo.getByText("Hindi", { exact: true })).toBeVisible();
   await expect(titleInfo.getByText("English", { exact: true })).toBeVisible();
   await downloadSourceSelect.selectOption("source-1080");
-  await expect(sourceSelect).toHaveValue("source-480");
+  await expect(sourceSelect).toHaveValue("480p");
   await expect(titleInfo.getByRole("button", { name: "Download" })).toBeVisible();
   const recommendation = page.getByRole("link", { name: /The Odyssey/ }).first();
   await expect(recommendation).toHaveAttribute("href", /type=movie.*id=999/);
