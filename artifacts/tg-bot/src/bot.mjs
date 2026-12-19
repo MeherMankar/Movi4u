@@ -71,7 +71,7 @@ import {
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 const TMDB_KEY = process.env.TMDB_API_KEY;
 const OWNER_ID = process.env.OWNER_ID ? String(process.env.OWNER_ID) : '';
-const BUY_ME_A_COFFEE_URL = process.env.BUY_ME_A_COFFEE_URL || '';
+const BUY_ME_A_COFFEE_URL = 'https://buymeacoffee.com/meherpatilz';
 const TMDB_BASE = 'https://api.themoviedb.org/3';
 const IMG_BASE = 'https://image.tmdb.org/t/p/w500';
 const PLAYER_URL = process.env.PLAYER_URL ||
@@ -337,7 +337,7 @@ function buildWatchButtons(mediaType, title, trailerUrl, infoUrl, { imdbId = '',
     const label = infoUrl.includes('imdb.com') ? 'ℹ️ IMDB' : 'ℹ️ TMDB';
     bottomRow.push({ text: label, url: infoUrl });
   }
-  if (BUY_ME_A_COFFEE_URL) bottomRow.push({ text: '☕ Support', url: BUY_ME_A_COFFEE_URL });
+  bottomRow.push({ text: '☕ Support', url: BUY_ME_A_COFFEE_URL });
   if (bottomRow.length) buttons.push(bottomRow);
   return buttons;
 }

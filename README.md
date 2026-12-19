@@ -65,7 +65,7 @@ For private Telegram source playback, the API's optional streaming feature is se
 - `BOT_INGEST_KEY` authenticates approved-channel and forwarded multi-link ingestion through `/api/bot/ingest`; the Render Blueprint generates it.
 - `BYPASS_API_URL` and `BYPASS_TIMEOUT_MS` have code defaults and usually do not need to be set.
 
-Optional tuning variables include `MOVIE_STORAGE_DIR`, `MAX_IMPORTED_VIDEO_BYTES`, `BUY_ME_A_COFFEE_URL`, and the API/indexer rate and timeout settings. See `.env.example` for their defaults.
+Optional tuning variables include `MOVIE_STORAGE_DIR`, `MAX_IMPORTED_VIDEO_BYTES`, and the API/indexer rate and timeout settings. See `.env.example` for their defaults.
 
 After `/login`, the indexer automatically checks approved channels every 15 minutes by default. Change `INDEXER_AUTO_SCAN_INTERVAL_MS` to adjust the interval in milliseconds.
 
