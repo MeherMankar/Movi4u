@@ -1116,6 +1116,16 @@ button {
   align-items: start;
 }
 
+.m4u-grid.is-centered {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.m4u-grid.is-centered > * {
+  flex: 0 1 182px;
+}
+
 .m4u-card {
   display: flex;
   flex-direction: column;
@@ -2680,6 +2690,9 @@ video {
   .m4u-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 18px 12px;
+  }
+  .m4u-grid.is-centered > * {
+    flex-basis: calc((100% - 12px) / 2);
   }
   .detail-hero {
     grid-template-columns: 1fr;

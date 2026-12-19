@@ -62,6 +62,61 @@ test("catalog and movie detail route render with mocked API", async ({ page }) =
   await expect(page.getByRole("button", { name: "No authorized source" })).toBeDisabled();
 });
 
+test("centers the incomplete final row of catalog cards", async ({ page }) => {
+  await page.route("**/api/indexed-media*", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        results: Array.from({ length: 13 }, (_, index) => ({
+          id: `media-${index + 1}`,
+          tmdbId: null,
+          mediaType: "movie",
+          title: `Catalog title ${index + 1}`,
+          releaseYear: 2026,
+          overview: "",
+          sourceCount: 1,
+        })),
+        page: 1,
+        totalPages: 8,
+        totalResults: 153,
+      }),
+    });
+  });
+  await page.route("**/api/catalog/genres*", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ genres: [] }),
+  }));
+  await page.route("**/api/auth/me", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ user: null }),
+  }));
+
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.goto("/");
+
+  const grid = page.locator('[aria-label="Indexed media catalog"]');
+  const cards = grid.locator(".m4u-card");
+  await expect(cards).toHaveCount(13);
+  await expect(page.getByText("Page 1 of 8")).toBeVisible();
+
+  const layout = await grid.evaluate((element) => {
+    const gridRect = element.getBoundingClientRect();
+    const cards = Array.from(element.querySelectorAll(".m4u-card"), (card) => {
+      const rect = card.getBoundingClientRect();
+      return { x: rect.x, y: rect.y, width: rect.width };
+    });
+    const firstRowY = cards[0].y;
+    const firstRowCount = cards.filter((card) => Math.abs(card.y - firstRowY) < 1).length;
+    const lastRow = cards.slice(firstRowCount);
+    const lastRowCenter = (lastRow[0].x + lastRow[lastRow.length - 1].x + lastRow[lastRow.length - 1].width) / 2;
+    return { firstRowCount, lastRowCount: lastRow.length, lastRowCenter, gridCenter: gridRect.x + gridRect.width / 2 };
+  });
+
+  expect(layout.firstRowCount).toBe(7);
+  expect(layout.lastRowCount).toBe(6);
+  expect(Math.abs(layout.lastRowCenter - layout.gridCenter)).toBeLessThan(2);
+});
+
 test("Telegram source deep links open their original Telegram post", async ({ page }) => {
   await page.route("https://t.me/c/1234567890/42", (route) => route.fulfill({
     contentType: "text/html",

@@ -405,7 +405,7 @@ export default function DiscoverHome() {
         )}
 
         {loading && (
-          <div className="m4u-grid" aria-busy="true" aria-label="Loading catalog">
+          <div className="m4u-grid is-centered" aria-busy="true" aria-label="Loading catalog">
             {Array.from({ length: 10 }, (_, index) => (
               <div className="m4u-card-skeleton" key={index}>
                 <div className="m4u-skeleton-poster" />
@@ -460,7 +460,7 @@ export default function DiscoverHome() {
               </h2>
             </div>
 
-            <div className="m4u-grid" aria-label="Indexed media catalog">
+            <div className="m4u-grid is-centered" aria-label="Indexed media catalog">
               {catalog.results.map((item) => (
                 <CatalogCard key={item.id} item={item} />
               ))}
