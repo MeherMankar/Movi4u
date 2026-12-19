@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import type { MoviElement } from 'movi-player/react/slim';
 import moviWasmUrl from 'movi-player/movi.wasm?url';
 import { ArrowLeft, Check, Lock, Maximize2, Play, Share2, Unlock } from 'lucide-react';
@@ -785,6 +786,7 @@ function CinePlayer(props: PlayerProps) {
 
   const playerRef = useRef<MoviElement>(null);
   const shellRef = useRef<HTMLDivElement>(null);
+  const [lockControlTarget, setLockControlTarget] = useState<HTMLElement | null>(null);
   const failedSourceIdsRef = useRef(new Set<string>());
   const failedSourceQualityRef = useRef('');
   const sourceFallbackInProgressRef = useRef(false);
@@ -847,6 +849,90 @@ function CinePlayer(props: PlayerProps) {
   const activeQualityKey = activeRegisteredSource ? sourceQuality(activeRegisteredSource).key : '';
   const completeRenditionSizeData = qualityRenditions.length > 1 &&
     qualityRenditions.every((rendition) => Number.isFinite(rendition.source.fileSize) && (rendition.source.fileSize || 0) > 0);
+
+  useEffect(() => {
+    if (p2pActive || !src) {
+      setLockControlTarget(null);
+      return;
+    }
+
+    const root = playerRef.current?.shadowRoot;
+    if (!root) return;
+
+    let target: HTMLDivElement | null = null;
+    let onLockClick: (() => void) | null = null;
+    const style = document.createElement('style');
+    style.textContent = `
+      .movi-player-lock-slot {
+        display: flex;
+        align-items: center;
+      }
+      .movi-player-lock-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 36px;
+        height: 36px;
+        border: 1px solid rgba(255, 255, 255, 0.2);
+        border-radius: 8px;
+        background: rgba(10, 10, 12, 0.72);
+        color: #fff;
+        cursor: pointer;
+      }
+      .movi-player-lock-btn:hover {
+        border-color: rgba(255, 255, 255, 0.4);
+        background: rgba(10, 10, 12, 0.9);
+      }
+      :host([data-controls-locked]) .movi-controls-bar {
+        opacity: 1 !important;
+        visibility: visible !important;
+        pointer-events: auto !important;
+      }
+      :host([data-controls-locked]) .movi-controls-left,
+      :host([data-controls-locked]) .movi-controls-center,
+      :host([data-controls-locked]) .movi-controls-right > *:not(.movi-player-lock-slot) {
+        display: none !important;
+      }
+    `;
+    root.append(style);
+
+    const installLockControl = () => {
+      const controls = root.querySelector<HTMLElement>('.movi-controls-right');
+      if (!controls) return false;
+      target = document.createElement('div');
+      target.className = 'movi-player-lock-slot';
+      onLockClick = () => setControlsLocked((value) => !value);
+      target.addEventListener('click', onLockClick);
+      controls.append(target);
+      setLockControlTarget(target);
+      return true;
+    };
+
+    if (installLockControl()) {
+      return () => {
+        if (target) {
+          if (onLockClick) target.removeEventListener('click', onLockClick);
+          setLockControlTarget((current) => current === target ? null : current);
+          target.remove();
+        }
+        style.remove();
+      };
+    }
+
+    const observer = new MutationObserver(() => {
+      if (installLockControl()) observer.disconnect();
+    });
+    observer.observe(root, { childList: true, subtree: true });
+    return () => {
+      observer.disconnect();
+      if (target) {
+        if (onLockClick) target.removeEventListener('click', onLockClick);
+        setLockControlTarget((current) => current === target ? null : current);
+        target.remove();
+      }
+      style.remove();
+    };
+  }, [Boolean(src), p2pActive]);
 
   useEffect(() => {
     const player = playerRef.current;
@@ -1056,7 +1142,8 @@ function CinePlayer(props: PlayerProps) {
           wasmurl={moviWasmUrl}
           buffersize={250}
           poster={backdrop ? posterUrl(backdrop, 'w1280') : poster ? posterUrl(poster, 'w780') : undefined}
-          controls={!controlsLocked}
+          controls
+          data-controls-locked={controlsLocked ? 'true' : undefined}
           autoplay
           backgroundplay
           playsinline
@@ -1093,16 +1180,28 @@ function CinePlayer(props: PlayerProps) {
         </MoviPlayer>
       ) : null}
 
-      {/* Left-edge lock button */}
-      <button
-        type="button"
-        className={`watch-player-lock-btn${controlsVisible || controlsLocked ? ' is-visible' : ''}`}
-        onClick={() => setControlsLocked((value) => !value)}
-        aria-label={controlsLocked ? 'Unlock player controls' : 'Lock player controls'}
-        title={controlsLocked ? 'Unlock controls' : 'Lock controls'}
-      >
-        {controlsLocked ? <Unlock size={15} /> : <Lock size={15} />}
-      </button>
+      {lockControlTarget && createPortal(
+        <button
+          type="button"
+          className="movi-player-lock-btn"
+          aria-label={controlsLocked ? 'Unlock player controls' : 'Lock player controls'}
+          title={controlsLocked ? 'Unlock controls' : 'Lock controls'}
+        >
+          {controlsLocked ? <Unlock size={15} /> : <Lock size={15} />}
+        </button>,
+        lockControlTarget,
+      )}
+      {p2pActive && (
+        <button
+          type="button"
+          className={`watch-player-lock-btn${controlsVisible || controlsLocked ? ' is-visible' : ''}`}
+          onClick={() => setControlsLocked((value) => !value)}
+          aria-label={controlsLocked ? 'Unlock player controls' : 'Lock player controls'}
+          title={controlsLocked ? 'Unlock controls' : 'Lock controls'}
+        >
+          {controlsLocked ? <Unlock size={15} /> : <Lock size={15} />}
+        </button>
+      )}
 
       {playbackError && (
         <div className="cine-playback-error" role="alert">

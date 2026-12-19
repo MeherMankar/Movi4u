@@ -2901,8 +2901,8 @@ video {
 .watch-player-lock-btn {
   position: absolute;
   z-index: 26;
-  top: 50%;
-  left: 20px;
+  right: 20px;
+  bottom: 64px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2913,7 +2913,6 @@ video {
   background: rgba(10, 10, 12, 0.72);
   color: #fff;
   opacity: 0;
-  transform: translateY(-50%);
   transition: opacity 140ms ease, background-color 140ms ease;
 }
 

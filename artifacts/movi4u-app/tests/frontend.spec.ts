@@ -702,12 +702,25 @@ test("player exposes one rendition per quality plus adaptive Auto", async ({ pag
     const root = element.shadowRoot;
     const quality = root?.querySelector(".movi-quality-container");
     const audio = root?.querySelector(".movi-audio-track-container");
+    const lock = root?.querySelector(".movi-player-lock-btn");
     return {
       inControlsBar: Boolean(quality?.closest(".movi-controls-bar")),
       besideAudioSelection: Boolean(audio?.nextElementSibling === quality),
+      lockInControlsBar: Boolean(lock?.closest(".movi-controls-bar")),
     };
   });
-  expect(qualityControlLayout).toEqual({ inControlsBar: true, besideAudioSelection: true });
+  expect(qualityControlLayout).toEqual({
+    inControlsBar: true,
+    besideAudioSelection: true,
+    lockInControlsBar: true,
+  });
+  const lockButton = page.getByRole("button", { name: "Lock player controls" });
+  await expect(lockButton).toBeVisible();
+  await lockButton.click();
+  await expect(page.getByRole("button", { name: "Unlock player controls" })).toBeVisible();
+  await expect(player).toHaveAttribute("data-controls-locked", "true");
+  await page.getByRole("button", { name: "Unlock player controls" }).click();
+  await expect(player).not.toHaveAttribute("data-controls-locked");
 
   const qualityLabels = player.locator(".movi-quality-item .movi-quality-label");
   await qualityButton.click();
