@@ -178,23 +178,14 @@ export default function MoreLikeThisSidebar({
       <div className="watch-related-list">
         {entries.map((entry) => (
           <a key={entry.key} className="watch-related-card" href={entry.href}>
-            <div className={`watch-related-thumb${entry.backdropPath ? "" : " is-poster"}`}>
-              {entry.posterPath || entry.backdropPath ? (
-                <>
-                  <img
-                    className="watch-related-landscape"
-                    src={tmdbImageUrl(entry.backdropPath || entry.posterPath || "", "w300")}
-                    alt={entry.title}
-                    loading="lazy"
-                  />
-                  <img
-                    className="watch-related-poster"
-                    src={tmdbImageUrl(entry.posterPath || entry.backdropPath || "", "w342")}
-                    alt=""
-                    aria-hidden="true"
-                    loading="lazy"
-                  />
-                </>
+            <div className="watch-related-thumb">
+              {entry.backdropPath ? (
+                <img
+                  className="watch-related-landscape"
+                  src={tmdbImageUrl(entry.backdropPath, "w300")}
+                  alt={entry.title}
+                  loading="lazy"
+                />
               ) : (
                 <div className="watch-related-thumb-fallback">
                   <span>{entry.title.slice(0, 18)}</span>

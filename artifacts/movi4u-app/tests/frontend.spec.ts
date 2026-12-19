@@ -668,13 +668,10 @@ test("player exposes one rendition per quality plus adaptive Auto", async ({ pag
   await expect(sourceFacts).toContainText("Por.Thozil.2023.1440p.SONY.WEB-DL.Tamil.DDP.5.1.Atmos.448K.HEVC.H265-JeRi.mkv");
   await expect(page.getByText("Hindi, English")).toBeVisible();
   await expect(page.getByRole("complementary", { name: "More like this" })).toBeVisible();
-  const sidebarPosterCard = page.getByRole("link", { name: /Sidebar Poster Test/ });
-  const sidebarPoster = sidebarPosterCard.locator(".watch-related-poster");
-  await expect(sidebarPosterCard.locator(".watch-related-thumb")).toHaveCSS("aspect-ratio", "16 / 9");
-  await expect(sidebarPoster).toHaveAttribute(
-    "src",
-    "https://image.tmdb.org/t/p/w500/sidebar-poster.jpg",
-  );
+  const posterOnlyCard = page.getByRole("link", { name: /Sidebar Poster Test/ });
+  await expect(posterOnlyCard.locator(".watch-related-thumb")).toHaveCSS("aspect-ratio", "16 / 9");
+  await expect(posterOnlyCard.locator(".watch-related-thumb img")).toHaveCount(0);
+  await expect(posterOnlyCard.locator(".watch-related-thumb-fallback")).toBeVisible();
   const sidebarBackdropCard = page.getByRole("link", { name: /The Odyssey/ }).first();
   await expect(sidebarBackdropCard.locator(".watch-related-thumb")).toHaveCSS("aspect-ratio", "16 / 9");
   await expect(sidebarBackdropCard.locator(".watch-related-landscape")).toHaveAttribute(
