@@ -3004,7 +3004,7 @@ video {
 }
 
 .watch-related-thumb.is-poster {
-  aspect-ratio: 2 / 3;
+  aspect-ratio: 16 / 9;
 }
 
 .watch-related-thumb img {
@@ -3493,15 +3493,7 @@ video {
 
   .watch-related-thumb {
     width: 100%;
-    aspect-ratio: 2 / 3;
-  }
-
-  .watch-related-landscape {
-    display: none !important;
-  }
-
-  .watch-related-poster {
-    display: block !important;
+    aspect-ratio: 16 / 9;
   }
 
   .watch-related-copy {

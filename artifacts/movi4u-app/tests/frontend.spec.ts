@@ -646,7 +646,7 @@ test("player exposes one rendition per quality plus adaptive Auto", async ({ pag
   await expect(page.getByRole("complementary", { name: "More like this" })).toBeVisible();
   const sidebarPosterCard = page.getByRole("link", { name: /Sidebar Poster Test/ });
   const sidebarPoster = sidebarPosterCard.locator(".watch-related-poster");
-  await expect(sidebarPosterCard.locator(".watch-related-thumb")).toHaveCSS("aspect-ratio", "2 / 3");
+  await expect(sidebarPosterCard.locator(".watch-related-thumb")).toHaveCSS("aspect-ratio", "16 / 9");
   await expect(sidebarPoster).toHaveAttribute(
     "src",
     "https://image.tmdb.org/t/p/w500/sidebar-poster.jpg",
@@ -711,6 +711,7 @@ test("player exposes one rendition per quality plus adaptive Auto", async ({ pag
       const stage = document.querySelector(".watch-stage")!.getBoundingClientRect();
       const details = document.querySelector(".watch-info-card")!.getBoundingClientRect();
       const poster = document.querySelector<HTMLElement>(".watch-info-poster")!;
+      const relatedThumb = document.querySelector<HTMLElement>(".watch-related-thumb")!;
       return {
         overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
         primaryRight: primary.right,
@@ -720,6 +721,7 @@ test("player exposes one rendition per quality plus adaptive Auto", async ({ pag
         stageRight: stage.right,
         detailsRight: details.right,
         posterDisplay: getComputedStyle(poster).display,
+        relatedThumbAspectRatio: getComputedStyle(relatedThumb).aspectRatio,
       };
     });
     expect(layout.overflow, `Watch page should not overflow at ${viewport.width}px`).toBeLessThanOrEqual(1);
@@ -729,6 +731,8 @@ test("player exposes one rendition per quality plus adaptive Auto", async ({ pag
       .toBeLessThanOrEqual(layout.primaryRight + 1);
     expect(layout.posterDisplay, `Poster should be hidden at ${viewport.width}px`)
       .toBe(viewport.width <= 900 ? "none" : "block");
+    expect(layout.relatedThumbAspectRatio, `Related thumbnails should be horizontal at ${viewport.width}px`)
+      .toBe("16 / 9");
     if (viewport.width > 1000) {
       expect(layout.primaryRight, `Columns should not overlap at ${viewport.width}px`)
         .toBeLessThanOrEqual(layout.sidebarLeft + 1);
@@ -784,7 +788,7 @@ test("player exposes one rendition per quality plus adaptive Auto", async ({ pag
   }));
   expect(mobileRecommendations.display).toBe("grid");
   expect(mobileRecommendations.columns).toBe(4);
-  expect(mobileRecommendations.posterRatio).toBe("2 / 3");
+  expect(mobileRecommendations.posterRatio).toBe("16 / 9");
 
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.getByRole("combobox", { name: "Download source" }).selectOption("source-1080");
