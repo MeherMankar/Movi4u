@@ -114,6 +114,7 @@ export default function LocalVideoPlayer() {
               className="local-player-video"
               wasmurl={moviWasmUrl}
               controls
+              thumb
               autoplay
               playsinline
               title={file.name}

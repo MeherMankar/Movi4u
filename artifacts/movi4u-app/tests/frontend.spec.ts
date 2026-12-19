@@ -686,6 +686,7 @@ test("player exposes one rendition per quality plus adaptive Auto", async ({ pag
   const qualityRungs = player.locator(":scope > source");
   await expect(player).toHaveAttribute("buffersize", "250");
   await expect(player).toHaveAttribute("backgroundplay", "");
+  await expect(player).toHaveAttribute("thumb", "");
   await expect(qualityRungs).toHaveCount(3);
   await expect(qualityRungs.nth(0)).toHaveAttribute("data-height", "1080");
   await expect(qualityRungs.nth(1)).toHaveAttribute("data-height", "720");

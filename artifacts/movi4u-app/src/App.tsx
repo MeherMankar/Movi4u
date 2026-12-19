@@ -1186,6 +1186,7 @@ function CinePlayer(props: PlayerProps) {
           buffersize={250}
           poster={backdrop ? posterUrl(backdrop, 'w1280') : poster ? posterUrl(poster, 'w780') : undefined}
           controls
+          thumb
           data-controls-locked={controlsLocked ? 'true' : undefined}
           autoplay
           backgroundplay
