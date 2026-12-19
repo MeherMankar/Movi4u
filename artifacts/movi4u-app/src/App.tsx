@@ -1047,7 +1047,7 @@ function CinePlayer(props: PlayerProps) {
           ref={playerRef}
           className="cine-media-player"
           wasmurl={moviWasmUrl}
-          buffersize={128}
+          buffersize={250}
           poster={backdrop ? posterUrl(backdrop, 'w1280') : poster ? posterUrl(poster, 'w780') : undefined}
           controls={!controlsLocked}
           autoplay
