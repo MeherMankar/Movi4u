@@ -408,7 +408,7 @@ test("source selector exposes multiple indexed quality variants", async ({ page 
       media: { id: "media-453395" },
       sources: [
         { id: "source-1080", provider: "direct", sourceType: "direct_https", quality: "1440p", resolution: "1440p", language: "Hindi", label: "Instant DL", fileSize: Math.round(3.89 * 1024 ** 3), originalFilename: "Por.Thozil.2023.1440p.SONY.WEB-DL.Tamil.DDP.5.1.Atmos.448K.HEVC.H265-JeRi.mkv", supportsStreaming: false },
-        { id: "source-720", provider: "telegram", sourceType: "telegram", quality: "720p", language: "English", label: "Ramayan", supportsStreaming: true },
+        { id: "source-720", provider: "telegram", sourceType: "telegram", quality: "720p", resolution: "720p", language: "English", container: "mkv", fileSize: 1024 ** 3, label: "Ramayan", supportsStreaming: true },
         { id: "source-480", provider: "direct", sourceType: "direct_https", quality: "480p", language: "Hindi", label: "mobile", supportsStreaming: true },
       ],
     }),
@@ -487,6 +487,7 @@ test("source selector exposes multiple indexed quality variants", async ({ page 
   await expect(sourceSelect).toBeVisible();
   await expect(sourceSelect.locator("option")).toHaveCount(2);
   await expect(sourceSelect.locator("option")).toContainText(["720p", "480p"]);
+  await expect(sourceSelect.locator("option").first()).toHaveText("Source 1 · 720p · English · mkv · 1.0 GB · Ramayan");
   const playbackSourceSelect = page.getByRole("combobox", { name: "Playback source" });
   await expect(playbackSourceSelect.locator("option")).toHaveCount(2);
   const downloadSourceSelect = page.getByRole("combobox", { name: "Download source" });
@@ -509,7 +510,7 @@ test("source selector exposes multiple indexed quality variants", async ({ page 
   await expect(sourceFacts).toContainText("Download quality: 1440p");
   await downloadSourceSelect.selectOption("source-720");
   await expect(sourceFacts).toContainText("Download quality: 720p");
-  await expect(sourceFacts).toContainText("File size: Not reported");
+  await expect(sourceFacts).toContainText("File size: 1.0 GB");
   await expect(page.getByRole("heading", { name: "Ramayan" })).toBeVisible();
   await expect(page.getByText("Ranbir Kapoor")).toBeVisible();
   const titleInfo = page.getByRole("region", { name: "Title information" });

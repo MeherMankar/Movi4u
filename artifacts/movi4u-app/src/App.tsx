@@ -127,6 +127,36 @@ interface RegisteredSourceOption {
   supportsStreaming?: boolean | null;
 }
 
+function formatSourceSize(bytes: number): string {
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let value = bytes;
+  let unitIndex = 0;
+  while (value >= 1024 && unitIndex < units.length - 1) {
+    value /= 1024;
+    unitIndex += 1;
+  }
+  return `${value.toFixed(unitIndex > 0 && value < 10 ? 1 : 0)} ${units[unitIndex]}`;
+}
+
+function sourceOptionLabel(source: RegisteredSourceOption, index: number): string {
+  const details: string[] = [];
+  const addDetail = (value: string | null | undefined) => {
+    const detail = value?.trim();
+    if (detail && !details.some((existing) => existing.toLowerCase() === detail.toLowerCase())) {
+      details.push(detail);
+    }
+  };
+  addDetail(source.quality);
+  addDetail(source.resolution);
+  addDetail(source.language);
+  addDetail(source.container);
+  if (Number.isFinite(source.fileSize) && Number(source.fileSize) > 0) {
+    addDetail(formatSourceSize(Number(source.fileSize)));
+  }
+  addDetail(source.label || source.originalFilename);
+  return [`Source ${index + 1}`, ...details].join(' · ');
+}
+
 function moviSourceMimeType(mimeType: string, source: RegisteredSourceOption | null): string {
   const declaredType = String(mimeType || '').toLowerCase();
   if (declaredType.startsWith('video/') && declaredType !== 'video/object') return declaredType;
@@ -939,9 +969,8 @@ function CinePlayer(props: PlayerProps) {
               }}
               className="cine-source-select"
             >
-              {registeredSources.filter((source) => source.supportsStreaming === true).map((source) => {
-                const label = [source.quality, source.resolution, source.language, source.container].filter(Boolean).join(' · ');
-                return <option key={source.id} value={source.id}>{label || source.label || 'Available source'}</option>;
+              {registeredSources.filter((source) => source.supportsStreaming === true).map((source, index) => {
+                return <option key={source.id} value={source.id}>{sourceOptionLabel(source, index)}</option>;
               })}
             </select>
           )}
