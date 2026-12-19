@@ -70,6 +70,36 @@ function tmdbImageUrl(path: string, size: string): string {
   return `https://image.tmdb.org/t/p/${size}${path.startsWith("/") ? path : `/${path}`}`;
 }
 
+function normalizeTitle(title: string): string {
+  return title.normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+async function fetchBackdropByTitle(
+  title: string,
+  mediaType: "movie" | "tv",
+  year: string,
+): Promise<string | null> {
+  const params = new URLSearchParams({ type: mediaType, query: title, page: "1" });
+  try {
+    const response = await fetch(`/api/catalog?${params.toString()}`);
+    if (!response.ok) return null;
+    const data = await response.json() as {
+      results?: Array<{ title?: unknown; releaseDate?: unknown; backdropPath?: unknown }>;
+    };
+    const normalizedTitle = normalizeTitle(title);
+    const matches = (Array.isArray(data.results) ? data.results : [])
+      .filter((item) => typeof item.title === "string" &&
+        normalizeTitle(item.title) === normalizedTitle);
+    const match = matches.find((item) =>
+      !year || typeof item.releaseDate !== "string" || item.releaseDate.slice(0, 4) === year
+    ) || matches[0];
+    return typeof match?.backdropPath === "string" ? match.backdropPath : null;
+  } catch {
+    return null;
+  }
+}
+
 export default function MoreLikeThisSidebar({
   currentTitle,
   currentTmdbId,
@@ -175,14 +205,16 @@ export default function MoreLikeThisSidebar({
 
   useEffect(() => {
     const missingBackdrops = entries.filter((entry) =>
-      !entry.backdropPath && entry.tmdbId && !(entry.key in fetchedBackdrops)
+      !entry.backdropPath && !(entry.key in fetchedBackdrops)
     );
     if (missingBackdrops.length === 0) return;
 
     let active = true;
     void Promise.all(missingBackdrops.map(async (entry) => {
       const meta = await fetchTmdbPreviewMeta(entry.tmdbId, entry.mediaType);
-      return [entry.key, meta?.backdropPath ?? null] as const;
+      const backdropPath = meta?.backdropPath ||
+        await fetchBackdropByTitle(entry.title, entry.mediaType, entry.year);
+      return [entry.key, backdropPath] as const;
     })).then((results) => {
       if (!active) return;
       setFetchedBackdrops((current) => ({

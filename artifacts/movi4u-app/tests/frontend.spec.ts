@@ -512,7 +512,12 @@ test("subtitle menu can show, select, and disable a synthetic track", async ({ p
 test("player exposes one rendition per quality plus adaptive Auto", async ({ page }) => {
   test.setTimeout(60000);
   let downloadSourceId = "";
+  const artworkQueries: string[] = [];
+  const artworkRequests: string[] = [];
   const playbackSourceIds: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/api/catalog")) artworkRequests.push(request.url());
+  });
   await page.route("**/api/auth/me", (route) => route.fulfill({
     status: 401,
     contentType: "application/json",
@@ -542,10 +547,19 @@ test("player exposes one rendition per quality plus adaptive Auto", async ({ pag
           sourceCount: 1,
           posterPath: "https://image.tmdb.org/t/p/w500/no-backdrop-poster.jpg",
         },
+        {
+          id: "media-779",
+          tmdbId: null,
+          mediaType: "movie",
+          title: "Artwork Lookup Without ID",
+          releaseYear: 2026,
+          overview: "",
+          sourceCount: 1,
+        },
       ],
       page: 1,
       totalPages: 1,
-      totalResults: 2,
+      totalResults: 3,
     }),
   }));
   await page.route("**/api/movie-detail/777", (route) => route.fulfill({
@@ -556,6 +570,28 @@ test("player exposes one rendition per quality plus adaptive Auto", async ({ pag
     contentType: "application/json",
     body: JSON.stringify({ posterPath: "/no-backdrop-poster.jpg", backdropPath: null, rating: 6 }),
   }));
+  await page.route("**/api/catalog**", (route) => {
+    const query = new URL(route.request().url()).searchParams.get("query");
+    if (query) artworkQueries.push(query);
+    const results = query === "Artwork Lookup Without ID"
+      ? [{
+          id: 779,
+          title: "Artwork Lookup Without ID",
+          releaseDate: "2026-03-01",
+          posterPath: "/artwork-poster.jpg",
+          backdropPath: "/artwork-landscape.jpg",
+        }]
+      : query === "No Backdrop Poster Test"
+        ? []
+        : [
+            { id: 1, title: "The Odyssey", releaseDate: "2026-01-01", posterPath: null },
+            { id: 2, title: "Mortal Kombat II", releaseDate: "2025-01-01", posterPath: null },
+          ];
+    return route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({ results }),
+    });
+  });
   await page.route("**/api/media/by-tmdb/453395/movie", (route) => route.fulfill({
     contentType: "application/json",
     body: JSON.stringify({
@@ -615,13 +651,6 @@ test("player exposes one rendition per quality plus adaptive Auto", async ({ pag
     contentType: "video/mp4",
     headers: { "Content-Disposition": 'attachment; filename="Ramayan.mp4"' },
     body: Buffer.from([0]),
-  }));
-  await page.route("**/api/catalog?*", (route) => route.fulfill({
-    contentType: "application/json",
-    body: JSON.stringify({ results: [
-      { id: 1, title: "The Odyssey", releaseDate: "2026-01-01", posterPath: null },
-      { id: 2, title: "Mortal Kombat II", releaseDate: "2025-01-01", posterPath: null },
-    ] }),
   }));
   await page.route("**/api/movie-detail/453395", (route) => route.fulfill({
     contentType: "application/json",
@@ -725,6 +754,13 @@ test("player exposes one rendition per quality plus adaptive Auto", async ({ pag
   const noBackdropCard = page.getByRole("link", { name: /No Backdrop Poster Test/ });
   await expect(noBackdropCard.locator(".watch-related-thumb img")).toHaveCount(0);
   await expect(noBackdropCard.locator(".watch-related-thumb-fallback")).toBeVisible();
+  await expect.poll(() => artworkRequests).not.toEqual([]);
+  await expect.poll(() => artworkQueries).toContain("Artwork Lookup Without ID");
+  const artworkWithoutId = page.getByRole("link", { name: /Artwork Lookup Without ID/ });
+  await expect(artworkWithoutId.locator(".watch-related-landscape")).toHaveAttribute(
+    "src",
+    "https://image.tmdb.org/t/p/w300/artwork-landscape.jpg",
+  );
   const sidebarBackdropCard = page.getByRole("link", { name: /The Odyssey/ }).first();
   await expect(sidebarBackdropCard.locator(".watch-related-thumb")).toHaveCSS("aspect-ratio", "16 / 9");
   await expect(sidebarBackdropCard.locator(".watch-related-landscape")).toHaveAttribute(

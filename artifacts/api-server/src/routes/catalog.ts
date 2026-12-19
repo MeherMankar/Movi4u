@@ -16,6 +16,7 @@ interface TmdbResult {
   name?: string;
   overview?: string;
   poster_path?: string | null;
+  backdrop_path?: string | null;
   release_date?: string;
   first_air_date?: string;
   vote_average?: number;
@@ -137,6 +138,7 @@ router.get("/catalog", async (req, res) => {
         title: item.title || item.name || "",
         overview: item.overview || "",
         posterPath: item.poster_path ?? null,
+        backdropPath: item.backdrop_path ?? null,
         releaseDate: item.release_date || item.first_air_date || "",
         voteAverage: Number.isFinite(item.vote_average) ? item.vote_average : 0,
         originalLanguage: item.original_language || "",
