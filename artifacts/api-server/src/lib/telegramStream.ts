@@ -1,6 +1,8 @@
 import bigInt from "big-integer";
 import { Api, TelegramClient } from "telegram";
 import { StringSession } from "telegram/sessions/index.js";
+import { getEncryptedUserbotSession } from "@workspace/db/mongo";
+import { decryptUserbotSession } from "@workspace/db/telegramSessionCrypto";
 
 let clientPromise: Promise<TelegramClient> | null = null;
 
@@ -44,19 +46,36 @@ export function telegramExternalUrl(sourceReference: string): string | null {
   }
 }
 
+export async function resolveTelegramSession({
+  configuredSession = process.env.TELEGRAM_USERBOT_SESSION || "",
+  loadEncryptedSession = getEncryptedUserbotSession,
+  secret = process.env.TELEGRAM_SESSION_ENCRYPTION_KEY || process.env.AUTH_SESSION_SECRET || "",
+}: {
+  configuredSession?: string;
+  loadEncryptedSession?: () => Promise<string>;
+  secret?: string;
+} = {}): Promise<string> {
+  if (configuredSession) return configuredSession;
+  const encryptedSession = await loadEncryptedSession();
+  if (!encryptedSession) return "";
+  if (!secret) {
+    throw new Error("Telegram session decryption secret is not configured.");
+  }
+  return decryptUserbotSession(encryptedSession, secret);
+}
+
 export async function getTelegramClient(): Promise<TelegramClient> {
   if (process.env.ENABLE_TELEGRAM_STREAMING !== "true") {
     throw new Error("Telegram streaming is disabled.");
   }
-  const apiId = Number(process.env.TELEGRAM_API_ID);
-  const apiHash = process.env.TELEGRAM_API_HASH || "";
-  const session = process.env.TELEGRAM_USERBOT_SESSION || "";
-  if (!Number.isSafeInteger(apiId) || apiId <= 0 || !apiHash || !session) {
-    throw new Error("Authorized Telegram API credentials and session are not configured.");
-  }
-
   if (!clientPromise) {
     clientPromise = (async () => {
+      const apiId = Number(process.env.TELEGRAM_API_ID);
+      const apiHash = process.env.TELEGRAM_API_HASH || "";
+      const session = await resolveTelegramSession();
+      if (!Number.isSafeInteger(apiId) || apiId <= 0 || !apiHash || !session) {
+        throw new Error("Authorized Telegram API credentials and session are not configured.");
+      }
       const client = new TelegramClient(new StringSession(session), apiId, apiHash, {
         connectionRetries: 5,
         retryDelay: 1000,

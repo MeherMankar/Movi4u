@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
 import { createRateLimiter } from "../lib/rateLimit";
 
 const router: IRouter = Router();
-const activeStreams = new Set<string>();
+const activeStreams = new Set<symbol>();
 const streamInitLimiter = createRateLimiter({
   windowMs: Number(process.env.STREAM_RATE_WINDOW_MS || 10 * 60 * 1000),
   limit: Number(process.env.STREAM_RATE_LIMIT || 120),
@@ -117,10 +117,12 @@ async function handleStream(req: AuthenticatedRequest, res: Response, headOnly: 
       return;
     }
 
-    const streamKey = `${req.ip}:${sourceId}`;
+    const streamKey = Symbol("telegram-stream");
     activeStreams.add(streamKey);
     let cancelled = false;
-    req.on("close", () => { cancelled = true; });
+    res.on("close", () => {
+      if (!res.writableEnded) cancelled = true;
+    });
 
     try {
       const chunkSize = 64 * 1024;

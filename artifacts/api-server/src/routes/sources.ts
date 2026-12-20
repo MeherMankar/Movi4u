@@ -124,9 +124,12 @@ function safeSource(source: Record<string, unknown>) {
   const providerPageResolvable = source.provider === "direct" &&
     typeof source.sourceReference === "string" &&
     requiresProviderPageResolution(source.sourceReference);
+  const telegramStreamingEnabled = process.env.ENABLE_TELEGRAM_STREAMING === "true";
   const telegramUrl = sourceTelegramUrl(source);
   const isTelegramBotLink = source.provider === "direct" && telegramUrl !== null;
-  const supportsStreaming = source.provider === "telegram" || providerPageResolvable
+  const supportsStreaming = source.provider === "telegram"
+    ? telegramStreamingEnabled
+    : providerPageResolvable
     ? true
     : isTelegramBotLink
     ? false

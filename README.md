@@ -55,13 +55,13 @@ Copy `.env.example` to `.env` for local development. Do not commit `.env` or pas
 
 The bot's `/login` flow saves the Telegram account session encrypted in MongoDB and keeps a local file backup. The indexer reads the MongoDB copy, so Render restarts and redeploys do not clear the login. Keep `TELEGRAM_SESSION_ENCRYPTION_KEY` unchanged; changing it makes the stored session unreadable and requires signing in again.
 
-For private Telegram source playback, the API's optional streaming feature is separate: enable it with `ENABLE_TELEGRAM_STREAMING=true` and provide `TELEGRAM_USERBOT_SESSION`, `TELEGRAM_API_ID`, and `TELEGRAM_API_HASH`. The API currently reads this session from the environment; the bot's saved session file is used by the indexer.
+For private Telegram source playback, the API has an opt-in streaming endpoint. Set `ENABLE_TELEGRAM_STREAMING=true`; the API uses the encrypted userbot session already stored in MongoDB after the bot's `/login` flow, with `TELEGRAM_USERBOT_SESSION` as an optional override. `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, and the same `TELEGRAM_SESSION_ENCRYPTION_KEY` used by the bot must be configured. Telegram media bytes are relayed through the API host, so enabling this uses its bandwidth and should be done only if that tradeoff is acceptable. It is off by default; direct hoster playback remains browser-to-hoster.
 
 ### Variables not normally needed on Render
 
 - `MOVI4U_SERVICE_ROLE` is obsolete. The container starts all three services automatically.
 - `PORT`, `PLAYER_URL`, and `PUBLIC_APP_URL` are supplied or detected by Render.
-- `TELEGRAM_USERBOT_SESSION` is not needed for the indexer when you sign in through `/login`; see the streaming note above.
+- `TELEGRAM_USERBOT_SESSION` is optional when you sign in through `/login`; the API and indexer can use the encrypted MongoDB session.
 - `BOT_INGEST_KEY` authenticates approved-channel and forwarded multi-link ingestion through `/api/bot/ingest`; the Render Blueprint generates it.
 - `BYPASS_API_URL` and `BYPASS_TIMEOUT_MS` have code defaults and usually do not need to be set.
 

@@ -43,6 +43,12 @@ node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
 
 Heroku supplies `PORT` at runtime; do not set it as a config var. Vite uses build-only defaults for `PORT` and `BASE_PATH`, so the build does not depend on runtime dyno settings.
 
+## Optional Telegram file streaming
+
+The app can stream Telegram-indexed media through the Heroku web dyno using byte ranges. This relays media bytes through Heroku and consumes Heroku bandwidth; direct hoster sources continue to play directly in the browser. Keep the feature off unless you accept that traffic.
+
+After signing in with the bot's `/login` command, set `ENABLE_TELEGRAM_STREAMING=true`. The API reads the existing encrypted userbot session from MongoDB, so a separate `TELEGRAM_USERBOT_SESSION` config var is not needed. Keep `TELEGRAM_SESSION_ENCRYPTION_KEY` identical to the value used when the session was saved. `TELEGRAM_API_ID` and `TELEGRAM_API_HASH` are also required. `MAX_CONCURRENT_STREAMS` defaults to 4; lower it to limit simultaneous streams.
+
 ## Deploy
 
 Push the branch containing these changes to Heroku:

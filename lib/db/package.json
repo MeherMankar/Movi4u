@@ -9,6 +9,10 @@
     "./mongo": {
       "types": "./src/mongo.d.ts",
       "default": "./src/mongo.mjs"
+    },
+    "./telegramSessionCrypto": {
+      "types": "./src/telegramSessionCrypto.d.ts",
+      "default": "./src/telegramSessionCrypto.mjs"
     }
   },
   "scripts": {
