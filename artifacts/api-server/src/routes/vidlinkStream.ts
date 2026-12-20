@@ -156,11 +156,11 @@ router.get("/vidlink-stream", optionalAuth, async (req, res) => {
   // ── Primary: VidLink ──────────────────────────────────────────────────────────
   try {
     const playlist = await getVidLinkStream(tmdbId, isTV ? s : undefined, isTV ? e : undefined);
-    // Return the proxied m3u8 URL so the client fetches it via our server (avoids CORS).
-    // No-store prevents the browser from serving a 304 cached response for different episodes.
-    const proxied = `/api/hls-proxy?url=${encodeURIComponent(playlist)}`;
+    const directPlaylist = await assertPublicDestination(playlist);
+    // Let the player fetch the playlist and segments from the provider directly.
+    // This requires the provider's CDN to allow browser-origin HLS requests.
     res.setHeader("Cache-Control", "no-store");
-    res.json({ url: proxied });
+    res.json({ url: directPlaylist.toString() });
     return;
   } catch (primaryErr: any) {
     logger.warn({ err: primaryErr.message }, "vidlink-stream primary failed — trying secondary");
@@ -169,9 +169,9 @@ router.get("/vidlink-stream", optionalAuth, async (req, res) => {
   // ── Fallback: secondary source (silent — client sees the same response shape) ─
   try {
     const playlist = await getSecondaryStream(tmdbId, isTV ? s : undefined, isTV ? e : undefined);
-    const proxied = `/api/hls-proxy?url=${encodeURIComponent(playlist)}`;
+    const directPlaylist = await assertPublicDestination(playlist);
     res.setHeader("Cache-Control", "no-store");
-    res.json({ url: proxied });
+    res.json({ url: directPlaylist.toString() });
   } catch (secondaryErr: any) {
     logger.warn({ err: secondaryErr.message }, "secondary source also failed");
     res.status(502).json({ error: "Stream unavailable from all sources" });

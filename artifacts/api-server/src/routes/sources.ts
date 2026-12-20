@@ -581,9 +581,8 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
     });
 
     // ── Direct-to-browser play probe ─────────────────────────────────────────
-    // For direct HTTP(S) sources, check whether the CDN URL supports CORS + range.
-    // If yes, return the validated direct URL so the browser fetches bytes itself
-    // without passing through Render. The proxy streamUrl remains as a fallback.
+    // Native video playback does not require CORS; allowlisted media URLs can be
+    // sent to the browser directly. The stream route remains for Telegram sources.
     let directPlay: {
       url: string;
       mimeType: string | null;
@@ -592,8 +591,7 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
     } | null = null;
 
     if (result.source.provider === "direct" && result.source.resolvedUrl) {
-      const appOrigin = process.env.PUBLIC_APP_URL?.replace(/\/$/, "") ?? "";
-      const probe = await probeDirectPlay(result.source.resolvedUrl, appOrigin).catch(() => null);
+      const probe = await probeDirectPlay(result.source.resolvedUrl).catch(() => null);
       if (probe?.eligible) {
         directPlay = {
           url: probe.url,
