@@ -332,7 +332,13 @@ async function resolveRegisteredQualityRenditions(
   const unique = new Map<string, RegisteredQualityRendition>();
   for (const rendition of [activeRendition, ...resolved]) {
     if (!rendition || rendition.height <= 0) continue;
-    const key = registeredSourceVariantKey(rendition.source);
+    // Variant identity must include the visible profile/codec label. A coarse
+    // variant key can otherwise collapse two genuinely different manual choices
+    // (for example "HQ HEVC" and plain "HEVC") that share the same bitrate.
+    const key = [
+      registeredSourceVariantKey(rendition.source),
+      registeredSourceRenditionLabel(rendition.source, null),
+    ].join("|");
     if (!unique.has(key)) unique.set(key, rendition);
   }
   return [...unique.values()].sort((left, right) =>
@@ -1932,10 +1938,12 @@ export default function App() {
     if (registered.rendition) {
       setQualityRenditions((current) => current.length < 2
         ? []
-        : current.map((rendition) =>
-          registeredSourceVariantKey(rendition.source) === registeredSourceVariantKey(registered.rendition.source)
-            ? registered.rendition
-            : rendition));
+        : current.map((rendition) => {
+          const sameVariant = registeredSourceVariantKey(rendition.source) === registeredSourceVariantKey(registered.rendition.source);
+          const sameLabel = registeredSourceRenditionLabel(rendition.source, null) ===
+            registeredSourceRenditionLabel(registered.rendition.source, null);
+          return sameVariant && sameLabel ? registered.rendition : rendition;
+        }));
     }
     return true;
   }, [tmdbId, type, mediaId]);
