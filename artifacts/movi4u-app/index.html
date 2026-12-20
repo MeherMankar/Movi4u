@@ -8,18 +8,23 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
+      id="google-fonts"
       rel="preload"
       as="style"
       href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
-      onload="this.onload=null;this.rel='stylesheet'"
     />
+    <script>
+      const fontStylesheet = document.getElementById("google-fonts");
+      fontStylesheet?.addEventListener("load", () => {
+        fontStylesheet.rel = "stylesheet";
+      }, { once: true });
+    </script>
     <noscript>
       <link
         rel="stylesheet"
         href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
       />
     </noscript>
-    <script defer src="https://telegram.org/js/telegram-web-app.js"></script>
     <style>
       * { box-sizing: border-box; margin: 0; padding: 0; }
       body {

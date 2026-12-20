@@ -53,7 +53,6 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
-          if (id.includes("node_modules/movi-player")) return "movi-player";
           if (id.includes("node_modules/react") || id.includes("node_modules/react-dom")) return "react-vendor";
           if (id.includes("node_modules/lucide-react")) return "icons";
         },
