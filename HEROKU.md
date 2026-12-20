@@ -28,6 +28,7 @@ Set these config vars in the Heroku Dashboard or with `heroku config:set KEY=val
 | `MEDIA_STREAM_SECRET` | A different unique random secret, at least 32 characters |
 | `TELEGRAM_BOT_TOKEN` | Token from BotFather |
 | `OWNER_ID` | Numeric Telegram user ID |
+| `TELEGRAM_PRIVATE_UPLOAD_CHANNEL_ID` | Optional private channel ID for owner-only video uploads in a bot DM; approve it with `/addchannel` |
 | `TELEGRAM_API_ID` / `TELEGRAM_API_HASH` | Optional; required for userbot history backfills and private Telegram streaming |
 | `CALLBACK_SIGNING_SECRET` | Unique random secret |
 | `TELEGRAM_SESSION_ENCRYPTION_KEY` | Optional for userbot login; keep it unchanged while a session is stored |

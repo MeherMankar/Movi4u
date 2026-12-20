@@ -18,6 +18,8 @@ Add the bot as an administrator in each source channel and approve it with `/add
 
 The bot processes new posts only in channels explicitly approved with `/addchannel` (or added by the owner through the API). `/channels` lists approved channels; use `/removechannel` to remove one. When the optional userbot indexer is active, it also backfills/syncs approved history every 15 minutes by default. Set `INDEXER_AUTO_SCAN_INTERVAL_MS` to change the interval in milliseconds.
 
+For private-chat uploads, set `TELEGRAM_PRIVATE_UPLOAD_CHANNEL_ID` to a private channel where the bot is an administrator and approve it with `/addchannel`. Only the configured bot owner can submit uploads; the bot copies each supported video into that channel and indexes it in the shared catalog. Telegram streaming from the channel still requires the optional userbot session.
+
 Users can search indexed titles in a private bot chat and request **Send in Telegram** to forward a source post from an active approved channel. **Stream** creates a short-lived signed link through the Movi4u API when Telegram streaming is enabled; it requires the optional userbot and relays bytes through the hosting service.
 
 For approved channel posts, the bot extracts external HTTP(S) links and sends them to `/api/bot/ingest`; successful bypass results are saved to the catalog. `BOT_INGEST_KEY` must be available to the API and bot processes (the Render Blueprint generates it). Unsupported links are skipped. Optional userbot backfills retry temporary ingest/API failures on the next sync.

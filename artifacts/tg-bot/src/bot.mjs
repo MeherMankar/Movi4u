@@ -11,6 +11,7 @@ import { parsePrivateMessageLink, videoExtensionFor } from './importSupport.mjs'
 import { parseChannelInput } from './channelInput.mjs';
 import { extractMessageUrls, ingestMessageLinks } from './channelLinks.mjs';
 import { indexBotApiChannelPost } from './botApiChannelIndexer.mjs';
+import { copyPrivateTelegramUpload } from './privateUpload.mjs';
 import { forwardIndexedTelegramFile, parseTelegramFileReference } from './telegramDelivery.mjs';
 import { loadUserbotSession, persistUserbotSession } from './userbotSession.mjs';
 import { parseFileName } from './fileParser.mjs';
@@ -1012,7 +1013,7 @@ bot.command('start', async (ctx) => {
   await ctx.reply(
     `🎬 <b>Hey ${name}, welcome to Movi4u!</b>\n\n` +
     `This bot is for authorized movie/series indexing and opening the Movi4u website.\n\n` +
-    `Use /search &lt;title&gt; to find indexed files, /help for commands, or /web to open the website.`,
+    `Use /search &lt;title&gt; to find indexed files, /help for commands, or /web to open the website. The owner can also send videos privately when upload storage is configured.`,
     {
       parse_mode: 'HTML',
       reply_markup: {
@@ -1026,6 +1027,7 @@ bot.command('help', async (ctx) => {
   await ctx.reply(
     `🎬 <b>Movi4u — Help</b>\n\n` +
     `/search &lt;title&gt; — Search indexed titles; open in a private chat to receive files from approved channels\n` +
+    `The owner can send supported videos privately when TELEGRAM_PRIVATE_UPLOAD_CHANNEL_ID is configured\n` +
     `/web — Open Movi4u in a browser\n\n` +
     `/scan — Re-index approved channels\n` +
     `/sync — Queue new messages from approved channels\n` +
@@ -1236,6 +1238,63 @@ bot.on('message', async (ctx, next) => {
   } catch (error) {
     await ctx.reply(
       `❌ Could not approve that channel: ${error?.message || 'Unknown error'}\nConfirm the bot is an administrator, then try the link, username, or ID again, or use /cancel.`,
+    );
+  }
+});
+
+bot.on('message', async (ctx, next) => {
+  const message = ctx.message;
+  if (!message?.video && !message?.document) return next();
+  if (
+    !OWNER_ID ||
+    String(ctx.from?.id) !== OWNER_ID ||
+    ctx.chat?.type !== 'private'
+  ) {
+    return next();
+  }
+
+  const status = await ctx.reply('Checking your private video upload...');
+  try {
+    const result = await copyPrivateTelegramUpload({
+      message,
+      userId: ctx.from.id,
+      ownerId: OWNER_ID,
+      chatType: ctx.chat.type,
+      storageChatId: process.env.TELEGRAM_PRIVATE_UPLOAD_CHANNEL_ID?.trim(),
+      api: ctx.api,
+    });
+    const messages = {
+      no_video: 'Send a video file to add it to the library.',
+      unsupported: 'This file type is not supported. Send a recognized video file.',
+      storage_not_configured: 'Private uploads are not configured. Set TELEGRAM_PRIVATE_UPLOAD_CHANNEL_ID first.',
+      storage_channel_not_approved: 'The configured private upload channel must be active in /channels. Approve it with /addchannel.',
+      storage_channel_must_be_private: 'The upload destination must be a private Telegram channel with no public username.',
+      invalid_message: 'Telegram did not provide a valid upload message.',
+      blocked_release: 'This release is not accepted for indexing.',
+      unverified: 'Could not confidently match this filename to a library title, so it was not indexed.',
+      duplicate: 'This file is already indexed.',
+    };
+
+    if (result.status === 'indexed' && result.sourceReference) {
+      const source = await findMediaSourceByReference('telegram', result.sourceReference);
+      if (source?.mediaId) {
+        await safeEdit(ctx.chat.id, status.message_id, `Added <b>${h(result.title)}</b> from your private upload.`);
+        await sendIndexedMediaDetail(ctx, String(source.mediaId));
+        return;
+      }
+      await safeEdit(ctx.chat.id, status.message_id, 'The file was copied, but its catalog record could not be loaded.');
+      return;
+    }
+
+    const text = messages[result.status] ||
+      `Could not index this upload (${h(result.status || 'unknown error')}).`;
+    await safeEdit(ctx.chat.id, status.message_id, text);
+  } catch (error) {
+    console.error('[private Telegram upload]', error?.message || error);
+    await safeEdit(
+      ctx.chat.id,
+      status.message_id,
+      'Could not copy or index this upload. Confirm the private upload channel is configured, approved, and accessible to the bot.',
     );
   }
 });
