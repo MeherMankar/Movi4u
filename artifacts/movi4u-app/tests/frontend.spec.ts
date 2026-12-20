@@ -417,12 +417,24 @@ test("player resumes saved progress and preserves its current position after sou
     video.currentTime = 2580;
     video.dispatchEvent(new Event("timeupdate"));
     video.currentTime = 0;
+    Object.defineProperty(video, "enableSoftwareDecoding", {
+      configurable: true,
+      value: async () => {
+        video.setAttribute("data-software-fallback-attempted", "true");
+      },
+    });
     video.dispatchEvent(new CustomEvent("errordisplay", {
       bubbles: true,
       composed: true,
-      detail: { canRetry: false, canTrySoftware: false, message: "source failed", title: "Playback error" },
+      detail: { canRetry: false, canTrySoftware: true, message: "source failed", title: "Playback error" },
     }));
+    setTimeout(() => video.dispatchEvent(new CustomEvent("errordisplay", {
+      bubbles: true,
+      composed: true,
+      detail: { canRetry: false, canTrySoftware: false, message: "software decode failed", title: "Playback error" },
+    })), 0);
   });
+  await expect(player).toHaveAttribute("data-software-fallback-attempted", "true");
   await expect.poll(() => requestedSources.includes("source-2")).toBe(true);
   await expect.poll(() => player.evaluate((element) => (element as HTMLElement & { currentTime: number }).currentTime)).toBe(2580);
 });

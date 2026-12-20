@@ -897,6 +897,7 @@ function CinePlayer(props: PlayerProps) {
   const failedSourceIdsRef = useRef(new Set<string>());
   const failedSourceQualityRef = useRef('');
   const sourceFallbackInProgressRef = useRef(false);
+  const softwareAttemptedSourceIdRef = useRef<string | null>(null);
   const [playbackError, setPlaybackError] = useState(false);
   const [controlsLocked, setControlsLocked] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
@@ -1249,6 +1250,10 @@ function CinePlayer(props: PlayerProps) {
     }
   }, [activeQualityKey]);
 
+  useEffect(() => {
+    softwareAttemptedSourceIdRef.current = null;
+  }, [activeRegisteredSource?.id]);
+
   const handleSourcePlaybackError = useCallback(() => {
     if (sourceFallbackInProgressRef.current || !activeRegisteredSource) {
       if (!activeRegisteredSource) setPlaybackError(true);
@@ -1288,13 +1293,19 @@ function CinePlayer(props: PlayerProps) {
     message: string | null;
     title: string | null;
   }) => {
-    if (info.canTrySoftware && playerRef.current) {
+    const activeSourceId = activeRegisteredSource?.id || "";
+    if (
+      info.canTrySoftware &&
+      playerRef.current &&
+      softwareAttemptedSourceIdRef.current !== activeSourceId
+    ) {
+      softwareAttemptedSourceIdRef.current = activeSourceId;
       void playerRef.current.enableSoftwareDecoding().catch(() => setPlaybackError(true));
       return;
     }
 
     handleSourcePlaybackError();
-  }, [handleSourcePlaybackError]);
+  }, [activeRegisteredSource?.id, handleSourcePlaybackError]);
 
   const reportPlaybackProgress = useCallback((completed = false) => {
     const player = p2pActive ? p2pVideoRef.current : playerRef.current;
