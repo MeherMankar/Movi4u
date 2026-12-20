@@ -938,6 +938,13 @@ function CinePlayer(props: PlayerProps) {
     if (!player || event.altKey || event.ctrlKey || event.metaKey) return;
 
     const target = event.target;
+    const unlockTarget = target instanceof Element &&
+      Boolean(target.closest('.movi-player-lock-btn, .watch-player-lock-btn'));
+    if (controlsLocked && !unlockTarget) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     if (target instanceof HTMLElement &&
       target.closest('input, textarea, select, [contenteditable="true"]')) return;
 
@@ -966,7 +973,7 @@ function CinePlayer(props: PlayerProps) {
       event.stopPropagation();
       revealControls();
     }
-  }, [p2pActive, p2pVideoRef, revealControls]);
+  }, [controlsLocked, p2pActive, p2pVideoRef, revealControls]);
 
   useEffect(() => {
     revealControls();
@@ -1068,6 +1075,17 @@ function CinePlayer(props: PlayerProps) {
       :host([data-controls-locked]) .movi-controls-center,
       :host([data-controls-locked]) .movi-controls-right > *:not(.movi-player-lock-slot) {
         display: none !important;
+        pointer-events: none !important;
+      }
+      :host([data-controls-locked]) .movi-center-play-pause,
+      :host([data-controls-locked]) .movi-poster-overlay,
+      :host([data-controls-locked]) .movi-progress-container,
+      :host([data-controls-locked]) .movi-controls-bar {
+        pointer-events: none !important;
+      }
+      :host([data-controls-locked]) .movi-player-lock-slot,
+      :host([data-controls-locked]) .movi-player-lock-btn {
+        pointer-events: auto !important;
       }
     `;
     root.append(style);
@@ -1470,6 +1488,17 @@ function CinePlayer(props: PlayerProps) {
       tabIndex={0}
       onPointerMove={revealControls}
       onPointerDown={revealControls}
+      onPointerDownCapture={(event) => {
+        if (!controlsLocked) return;
+        const unlockTarget = event.nativeEvent.composedPath().some((node) =>
+          node instanceof Element &&
+          Boolean(node.closest('.movi-player-lock-btn, .watch-player-lock-btn')),
+        );
+        if (!unlockTarget) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }}
     >
       {p2pActive ? (
         <video

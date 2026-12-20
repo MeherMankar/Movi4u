@@ -969,9 +969,38 @@ test("player exposes one rendition per unique variant plus adaptive Auto", async
   });
   const lockButton = page.getByRole("button", { name: "Lock player controls" });
   await expect(lockButton).toBeVisible();
+  await player.evaluate((element) => {
+    let playhead = 42;
+    let paused = true;
+    Object.defineProperties(element, {
+      currentTime: {
+        configurable: true,
+        get: () => playhead,
+        set: (value: number) => { playhead = value; },
+      },
+      duration: { configurable: true, value: 180 },
+      paused: { configurable: true, get: () => paused },
+      play: {
+        configurable: true,
+        value: () => {
+          paused = false;
+          return Promise.resolve();
+        },
+      },
+      pause: {
+        configurable: true,
+        value: () => { paused = true; },
+      },
+    });
+  });
   await lockButton.click();
   await expect(page.getByRole("button", { name: "Unlock player controls" })).toBeVisible();
   await expect(player).toHaveAttribute("data-controls-locked", "true");
+  await page.locator(".cine-player-shell").focus();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("k");
+  await expect.poll(() => player.evaluate((element) => element.currentTime)).toBe(42);
+  await expect.poll(() => player.evaluate((element) => element.paused)).toBe(true);
   await page.getByRole("button", { name: "Unlock player controls" }).click();
   await expect(player).not.toHaveAttribute("data-controls-locked");
 
