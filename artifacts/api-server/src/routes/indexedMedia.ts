@@ -11,6 +11,9 @@ router.get("/indexed-media", async (req, res) => {
   const page   = /^\d+$/.test(pageValue) ? Number(pageValue) : Number.NaN;
   const limit  = typeof req.query.limit === "string" ? Math.min(100, Math.max(1, Number(req.query.limit) || 35)) : 35;
   const year   = typeof req.query.year === "string" ? req.query.year : "";
+  const season = typeof req.query.season === "string" ? req.query.season : "";
+  const episode = typeof req.query.episode === "string" ? req.query.episode : "";
+  const tag = typeof req.query.tag === "string" ? req.query.tag.trim() : "";
 
   if (type && type !== "movie" && type !== "tv") {
     res.status(400).json({ error: "Invalid media type." });
@@ -24,6 +27,18 @@ router.get("/indexed-media", async (req, res) => {
     res.status(400).json({ error: "Invalid year filter." });
     return;
   }
+  if (season && !/^[1-9]\d?$/.test(season)) {
+    res.status(400).json({ error: "Invalid season filter." });
+    return;
+  }
+  if (episode && !/^[1-9]\d{0,2}$/.test(episode)) {
+    res.status(400).json({ error: "Invalid episode filter." });
+    return;
+  }
+  if (tag.length > 64) {
+    res.status(400).json({ error: "Tag filter must be 64 characters or fewer." });
+    return;
+  }
 
   try {
     const result = await getIndexedMedia({
@@ -34,10 +49,11 @@ router.get("/indexed-media", async (req, res) => {
       quality: typeof req.query.quality === "string" ? req.query.quality : "",
       language: typeof req.query.language === "string" ? req.query.language : "",
       year,
-      season: typeof req.query.season === "string" ? req.query.season : "",
-      episode: typeof req.query.episode === "string" ? req.query.episode : "",
+      season,
+      episode,
       sourceType: typeof req.query.sourceType === "string" ? req.query.sourceType : "",
       releaseType: typeof req.query.releaseType === "string" ? req.query.releaseType : "",
+      tag,
     });
     res.setHeader("Cache-Control", PUBLIC_CATALOG_CACHE);
     res.json(result);

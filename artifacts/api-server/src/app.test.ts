@@ -31,6 +31,26 @@ test("indexed media route validates advanced filters before querying the catalog
   }
 });
 
+test("indexed media route rejects invalid season, episode, and tag filters", async () => {
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  const address = server.address() as AddressInfo;
+  try {
+    const invalidFilters = [
+      ["season=0", "Invalid season filter."],
+      ["episode=1000", "Invalid episode filter."],
+      [`tag=${"a".repeat(65)}`, "Tag filter must be 64 characters or fewer."],
+    ];
+    for (const [filter, expectedError] of invalidFilters) {
+      const response = await fetch(`http://127.0.0.1:${address.port}/api/indexed-media?${filter}`);
+      assert.equal(response.status, 400);
+      assert.deepEqual(await response.json(), { error: expectedError });
+    }
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
 test("HLS proxy rewrites segment URLs and preserves byte-range responses", async () => {
   const originalFetch = globalThis.fetch;
   let forwardedRange = "";

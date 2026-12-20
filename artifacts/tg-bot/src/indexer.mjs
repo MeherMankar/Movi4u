@@ -186,6 +186,7 @@ async function scanJob(job) {
         const releaseYear = Number(
           String(approval.hit.release_date || approval.hit.first_air_date || "").slice(0, 4),
         ) || parsed.releaseYear || undefined;
+        const tags = [parsed.quality, parsed.language, parsed.codec, parsed.source].filter(Boolean);
         const posterPath = approval.hit.poster_path
           ? `https://image.tmdb.org/t/p/w500${approval.hit.poster_path}`
           : null;
@@ -203,7 +204,7 @@ async function scanJob(job) {
             telegramMessageId: messageId,
             sourceType: "telegram_document",
             category: parsed.category,
-            tags: [parsed.quality, parsed.language, parsed.codec, parsed.source].filter(Boolean),
+            tags,
           },
         });
         await upsertTelegramMedia({
@@ -239,9 +240,9 @@ async function scanJob(job) {
             sourceType: "telegram",
             sourceReference,
             label: title,
-            quality: null,
             resolution: null,
-            language: null,
+            tags,
+            releaseType: parsed.releaseType,
             container: extension,
             quality: parsed.quality,
             language: parsed.language,
@@ -257,6 +258,11 @@ async function scanJob(job) {
           mediaSource = await updateMediaSource(String(mediaSource.id), {
             mediaId: String(mediaItem.id),
             label: title,
+            quality: parsed.quality,
+            language: parsed.language,
+            tags,
+            releaseType: parsed.releaseType,
+            container: extension,
           });
         }
         if (mediaSource?.id) {

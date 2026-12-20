@@ -27,9 +27,19 @@ interface CatalogFilters {
   quality: string;
   language: string;
   year: string;
+  season: string;
+  episode: string;
+  tag: string;
 }
 
-const EMPTY_CATALOG_FILTERS: CatalogFilters = { quality: "", language: "", year: "" };
+const EMPTY_CATALOG_FILTERS: CatalogFilters = {
+  quality: "",
+  language: "",
+  year: "",
+  season: "",
+  episode: "",
+  tag: "",
+};
 
 function playerUrl(item: IndexedMedia) {
   const params = new URLSearchParams({
@@ -200,6 +210,9 @@ export default function DiscoverHome() {
       if (filters.quality) params.set("quality", filters.quality);
       if (filters.language) params.set("language", filters.language);
       if (filters.year) params.set("year", filters.year);
+      if (filters.season) params.set("season", filters.season);
+      if (filters.episode) params.set("episode", filters.episode);
+      if (filters.tag) params.set("tag", filters.tag);
       try {
         const response = await fetch(`/api/indexed-media?${params.toString()}`, {
           signal: controller.signal,
@@ -234,8 +247,18 @@ export default function DiscoverHome() {
   function applyFilters(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const year = draftFilters.year.trim();
+    const season = draftFilters.season.trim();
+    const episode = draftFilters.episode.trim();
     if (year && !/^\d{4}$/.test(year)) {
       setFilterError("Enter a four-digit year.");
+      return;
+    }
+    if (season && !/^[1-9]\d?$/.test(season)) {
+      setFilterError("Enter a valid season number.");
+      return;
+    }
+    if (episode && !/^[1-9]\d{0,2}$/.test(episode)) {
+      setFilterError("Enter a valid episode number.");
       return;
     }
     setFilterError("");
@@ -243,6 +266,9 @@ export default function DiscoverHome() {
       quality: draftFilters.quality,
       language: draftFilters.language.trim().toLowerCase(),
       year,
+      season,
+      episode,
+      tag: draftFilters.tag.trim(),
     });
     setPage(1);
   }
@@ -369,6 +395,43 @@ export default function DiscoverHome() {
               placeholder="e.g. 2026"
               value={draftFilters.year}
               onChange={(event) => setDraftFilters((current) => ({ ...current, year: event.target.value }))}
+            />
+          </label>
+          <label>
+            <span>Season</span>
+            <input
+              aria-label="Season"
+              type="number"
+              min={1}
+              max={99}
+              step={1}
+              placeholder="e.g. 2"
+              value={draftFilters.season}
+              onChange={(event) => setDraftFilters((current) => ({ ...current, season: event.target.value }))}
+            />
+          </label>
+          <label>
+            <span>Episode</span>
+            <input
+              aria-label="Episode"
+              type="number"
+              min={1}
+              max={999}
+              step={1}
+              placeholder="e.g. 4"
+              value={draftFilters.episode}
+              onChange={(event) => setDraftFilters((current) => ({ ...current, episode: event.target.value }))}
+            />
+          </label>
+          <label>
+            <span>Tag / codec</span>
+            <input
+              aria-label="Tag or codec"
+              type="text"
+              maxLength={64}
+              placeholder="e.g. x265 or web-dl"
+              value={draftFilters.tag}
+              onChange={(event) => setDraftFilters((current) => ({ ...current, tag: event.target.value }))}
             />
           </label>
           <button type="submit" className="m4u-btn-secondary is-compact">Apply filters</button>

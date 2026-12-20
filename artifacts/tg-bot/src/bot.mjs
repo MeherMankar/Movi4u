@@ -2231,6 +2231,11 @@ bot.command('filters', async (ctx) => {
           { text: 'BluRay', callback_data: filterCallback('release', 'bluray') },
         ],
         [
+          { text: 'x265', callback_data: filterCallback('tag', 'x265') },
+          { text: 'x264', callback_data: filterCallback('tag', 'x264') },
+          { text: 'AV1', callback_data: filterCallback('tag', 'av1') },
+        ],
+        [
           { text: 'Telegram', callback_data: filterCallback('source', 'telegram') },
           { text: 'Direct', callback_data: filterCallback('source', 'direct') },
         ],
@@ -2238,6 +2243,9 @@ bot.command('filters', async (ctx) => {
           { text: 'Clear all', callback_data: filterCallback('clear', 'all') },
           { text: 'Remove type', callback_data: filterCallback('remove', 'type') },
           { text: 'Remove quality', callback_data: filterCallback('remove', 'quality') },
+        ],
+        [
+          { text: 'Remove tag', callback_data: filterCallback('remove', 'tag') },
         ],
       ],
     },
@@ -2385,7 +2393,7 @@ bot.on('callback_query:data', async (ctx) => {
     }
     const parts = payload.split(':');
     const [sessionId, kind, value] = parts.length === 3 ? parts : [null, parts[0], parts[1]];
-    if (!['type', 'quality', 'language', 'year', 'season', 'episode', 'release', 'source', 'clear', 'remove'].includes(kind)) {
+    if (!['type', 'quality', 'language', 'year', 'season', 'episode', 'release', 'source', 'tag', 'clear', 'remove'].includes(kind)) {
       await ctx.editMessageText('Invalid filter.');
       return;
     }
@@ -2395,7 +2403,7 @@ bot.on('callback_query:data', async (ctx) => {
       return;
     }
     if (kind === 'remove') {
-      if (!['type', 'quality', 'language', 'year', 'season', 'episode', 'release', 'source'].includes(value)) {
+      if (!['type', 'quality', 'language', 'year', 'season', 'episode', 'release', 'source', 'tag'].includes(value)) {
         await ctx.editMessageText('Invalid filter to remove.');
         return;
       }
@@ -2422,6 +2430,7 @@ bot.on('callback_query:data', async (ctx) => {
       episode: /^\d{1,3}$/,
       release: ['webdl', 'bluray'],
       source: ['telegram', 'direct'],
+      tag: ['x265', 'x264', 'hevc', 'av1', 'web-dl', 'webrip', 'bluray'],
     };
     const validValue = allowed[kind] instanceof RegExp ? allowed[kind].test(value) : allowed[kind].includes(value);
     if (!validValue) {
@@ -2445,6 +2454,7 @@ bot.on('callback_query:data', async (ctx) => {
     if (kind === 'episode') options.episode = value;
     if (kind === 'release') options.releaseType = value === 'webdl' ? 'web-dl' : value;
     if (kind === 'source') options.sourceType = value;
+    if (kind === 'tag') options.tag = value;
     if (sessionId) {
       const storedFilters = Object.fromEntries(Object.entries(options).filter(([key]) => !['page', 'limit'].includes(key)));
       await updateTelegramSearchSession(sessionId, { filters: storedFilters }).catch(() => null);

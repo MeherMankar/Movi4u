@@ -187,7 +187,7 @@ test("Download on a Telegram bot source opens the bot", async ({ page }) => {
   await expect(page).toHaveURL("https://t.me/MoviBot?start=file-123");
 });
 
-test("catalog filters apply quality, language and year to indexed media search", async ({ page }) => {
+test("catalog filters apply quality, language, year, season, episode and tags", async ({ page }) => {
   const requests: string[] = [];
   await page.route("**/api/indexed-media*", async (route) => {
     requests.push(route.request().url());
@@ -206,12 +206,18 @@ test("catalog filters apply quality, language and year to indexed media search",
   await page.getByLabel("Quality").selectOption("1080p");
   await page.getByLabel("Language").fill("HINDI");
   await page.getByLabel("Year").fill("2026");
+  await page.getByLabel("Season").fill("2");
+  await page.getByLabel("Episode").fill("4");
+  await page.getByLabel("Tag or codec").fill("x265");
   await page.getByRole("button", { name: "Apply filters" }).click();
   await expect.poll(() => requests.some((request) => {
     const params = new URL(request).searchParams;
     return params.get("quality") === "1080p" &&
       params.get("language") === "hindi" &&
-      params.get("year") === "2026";
+    params.get("year") === "2026" &&
+    params.get("season") === "2" &&
+    params.get("episode") === "4" &&
+    params.get("tag") === "x265";
   })).toBe(true);
 
   const requestCountBeforeClear = requests.length;
@@ -221,6 +227,9 @@ test("catalog filters apply quality, language and year to indexed media search",
   expect(clearedParams.has("quality")).toBe(false);
   expect(clearedParams.has("language")).toBe(false);
   expect(clearedParams.has("year")).toBe(false);
+  expect(clearedParams.has("season")).toBe(false);
+  expect(clearedParams.has("episode")).toBe(false);
+  expect(clearedParams.has("tag")).toBe(false);
 });
 
 test("tv detail and season episodes render cleanly", async ({ page }) => {

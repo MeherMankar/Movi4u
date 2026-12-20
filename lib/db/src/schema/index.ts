@@ -20,6 +20,7 @@ export const mediaSourceSchema = z.object({
   originalFilename: z.string().nullable().optional(),
   quality: z.string().nullable().optional(),
   language: z.string().nullable().optional(),
+  tags: z.array(z.string()).optional(),
   container: z.string().nullable().optional(),
   mimeType: z.string().nullable().optional(),
   status: z.enum(["available", "expired", "unsupported", "unavailable", "unauthorized", "unknown"]).default("unknown"),

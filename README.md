@@ -8,6 +8,7 @@ Movi4u is a pnpm monorepo for discovering movies and series, using a web player 
 - Open the web catalog, player, and personal library from Telegram
 - Import authorized videos from private Telegram channels
 - Index Telegram channel posts and store media metadata in MongoDB
+- Filter indexed titles by quality, language, year, season, episode, and parsed tags
 - Manage media sources and playback sessions through the API
 - Keep watchlist, liked titles, and playback history in the browser
 
