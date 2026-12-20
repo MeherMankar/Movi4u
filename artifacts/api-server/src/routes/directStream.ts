@@ -2,7 +2,7 @@ import { Router, type IRouter, type Request, type Response as ExpressResponse } 
 import { createHash } from "node:crypto";
 import { optionalAuth, type AuthenticatedRequest } from "../lib/auth";
 import { verifyPlaybackToken } from "../lib/playbackToken";
-import { getPlaybackSession, getMediaSourceById, updateMediaSource } from "@workspace/db/mongo";
+import { getPlaybackSession, getMediaSourceById, updateMediaSource, deleteMediaSource } from "@workspace/db/mongo";
 import {
   assertPublicDestination,
   requiresProviderPageResolution,
@@ -194,6 +194,7 @@ async function refreshSourceReference(
     isAvailable: false,
     lastCheckedAt: new Date(),
   });
+  await deleteMediaSource(sourceId);
   return null;
 }
 

@@ -406,6 +406,8 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
       : provider === "direct" && requiresProviderPageResolution(reference)
       ? reference
       : null;
+    let refreshResponseSucceeded = false;
+    let replacementPersisted = false;
     if (
       (!result || (result.status !== "available" && result.status !== "unsupported")) &&
       provider === "direct" &&
@@ -414,6 +416,7 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
       try {
         const refreshed = await bypassUrl(refreshReference, { force: true });
         if (refreshed.success && refreshed.links.length > 0) {
+          refreshResponseSucceeded = true;
           const quality = extractVideoQuality(
             String(source.resolution || ""),
             String(source.quality || ""),
@@ -447,6 +450,7 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
               if (!referencePersisted) {
                 logger.warn({ sourceId }, "refreshed source URL is already assigned to another source");
               }
+              replacementPersisted = true;
               break;
             } catch (candidateError) {
               logger.warn(
@@ -462,7 +466,17 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
       }
     }
 
-    if ((!result || result.status !== "available") && result?.status !== "unsupported") {
+    let removedExpiredRefreshTarget = false;
+    if (
+      refreshResponseSucceeded &&
+      !replacementPersisted &&
+      (!result || result.status !== "available")
+    ) {
+      await deleteMediaSource(requestedSourceId);
+      removedExpiredRefreshTarget = true;
+    }
+
+    if (!removedExpiredRefreshTarget && (!result || result.status !== "available") && result?.status !== "unsupported") {
       await updateMediaSource(requestedSourceId, {
         status: result?.status || "expired",
         isAvailable: false,
