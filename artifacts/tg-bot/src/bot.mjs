@@ -2560,21 +2560,50 @@ bot.catch((err) => {
   }
 });
 
-// Register command menu
-bot.api.setMyCommands([
-  { command: 'web',            description: '🌐 Open Movi4u in a browser' },
-  { command: 'login',          description: '🔐 Connect Telegram account (QR: /login qr)' },
-  { command: 'account',        description: '👤 Show connected Telegram account' },
-  { command: 'logout',         description: '🚪 Disconnect Telegram account' },
-  { command: 'import',         description: '📤 Import private-channel video (owner)' },
-  { command: 'save',           description: '📥 Index a direct URL (owner)' },
-  { command: 'channels',       description: '📡 List indexed channels (owner)' },
-  { command: 'removecam',      description: '🎬 Remove CAM/theatrical-print sources (owner)' },
-  { command: 'scan',           description: '🔄 Start indexing scan (owner)' },
-  { command: 'scanstatus',     description: '📊 Show scan status (owner)' },
-  { command: 'stopscan',       description: '🛑 Stop indexing scan (owner)' },
+const allBotCommands = [
+  { command: 'start',          description: '▶️ Start Movi4u' },
   { command: 'help',           description: '❓ How to use Movi4u' },
-]).catch((err) => console.error('[setMyCommands]', err?.message));
+  { command: 'web',            description: '🌐 Open Movi4u in a browser' },
+  { command: 'search',         description: '🔎 Search indexed media' },
+  { command: 'parts',          description: '🧩 Inspect multipart releases' },
+  { command: 'filters',        description: '🎛️ Choose search filters' },
+  { command: 'login',          description: '🔐 Connect Telegram account (owner)' },
+  { command: 'account',        description: '👤 Show connected Telegram account (owner)' },
+  { command: 'cancel',         description: '✖️ Cancel pending owner operation' },
+  { command: 'logout',         description: '🚪 Disconnect Telegram account (owner)' },
+  { command: 'channels',       description: '📡 List indexed channels (owner)' },
+  { command: 'addchannel',     description: '➕ Approve a channel (owner)' },
+  { command: 'removechannel',  description: '➖ Remove an approved channel (owner)' },
+  { command: 'removeunknown',  description: '🗑️ Remove unverified catalog items (owner)' },
+  { command: 'removecam',      description: '🎬 Remove CAM/theatrical-print sources (owner)' },
+  { command: 'removecamrip',   description: '🎬 Remove CAM/theatrical-print sources alias (owner)' },
+  { command: 'scan',           description: '🔄 Start indexing scan (owner)' },
+  { command: 'sync',           description: '🔄 Queue new channel messages (owner)' },
+  { command: 'scanstatus',     description: '📊 Show scan progress (owner)' },
+  { command: 'stopscan',       description: '🛑 Stop indexing scan (owner)' },
+  { command: 'jobs',           description: '📋 View indexing jobs (owner)' },
+  { command: 'import',         description: '📤 Import private-channel video (owner)' },
+  { command: 'addmovie',       description: '➕ Add an authorized movie reference (owner)' },
+  { command: 'save',           description: '📥 Index a direct URL (owner)' },
+  { command: 'groupsettings',  description: '⚙️ Configure group settings' },
+  { command: 'groupsearch',    description: '🔎 Configure group search' },
+  { command: 'forcesub',       description: '📢 Configure force-subscription (owner)' },
+];
+
+async function registerBotCommands() {
+  await bot.api.setMyCommands(allBotCommands);
+  if (OWNER_ID && /^\d+$/.test(OWNER_ID)) {
+    await bot.api.setMyCommands(allBotCommands, {
+      scope: { type: 'chat', chat_id: Number(OWNER_ID) },
+    });
+  }
+}
+
+try {
+  await registerBotCommands();
+} catch (error) {
+  console.error('[setMyCommands]', error?.message || error);
+}
 
 // ── Start with concurrent runner ──────────────────────────────────────────────
 // @grammyjs/runner processes multiple updates concurrently (unlike the default
