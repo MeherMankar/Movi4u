@@ -157,10 +157,9 @@ router.get("/vidlink-stream", optionalAuth, async (req, res) => {
   try {
     const playlist = await getVidLinkStream(tmdbId, isTV ? s : undefined, isTV ? e : undefined);
     const directPlaylist = await assertPublicDestination(playlist);
-    // Let the player fetch the playlist and segments from the provider directly.
-    // This requires the provider's CDN to allow browser-origin HLS requests.
+    const proxied = `/api/hls-proxy?url=${encodeURIComponent(directPlaylist.toString())}`;
     res.setHeader("Cache-Control", "no-store");
-    res.json({ url: directPlaylist.toString() });
+    res.json({ url: proxied });
     return;
   } catch (primaryErr: any) {
     logger.warn({ err: primaryErr.message }, "vidlink-stream primary failed — trying secondary");
@@ -170,8 +169,9 @@ router.get("/vidlink-stream", optionalAuth, async (req, res) => {
   try {
     const playlist = await getSecondaryStream(tmdbId, isTV ? s : undefined, isTV ? e : undefined);
     const directPlaylist = await assertPublicDestination(playlist);
+    const proxied = `/api/hls-proxy?url=${encodeURIComponent(directPlaylist.toString())}`;
     res.setHeader("Cache-Control", "no-store");
-    res.json({ url: directPlaylist.toString() });
+    res.json({ url: proxied });
   } catch (secondaryErr: any) {
     logger.warn({ err: secondaryErr.message }, "secondary source also failed");
     res.status(502).json({ error: "Stream unavailable from all sources" });

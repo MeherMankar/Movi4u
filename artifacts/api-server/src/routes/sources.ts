@@ -37,6 +37,7 @@ import { extractVideoQuality, isCamOrTheaterPrint, rankVideoQualityLinks, sameVi
 import { telegramExternalUrl } from "../lib/telegramStream";
 import { logger } from "../lib/logger";
 import { persistRefreshedSourceReference } from "../lib/sourceReferenceUpdate";
+import { parseCorsOrigins } from "../lib/corsConfig";
 
 const router: IRouter = Router();
 const playbackLimiter = createRateLimiter({
@@ -584,8 +585,8 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
     });
 
     // ── Direct-to-browser play probe ─────────────────────────────────────────
-    // Native video playback does not require CORS; allowlisted media URLs can be
-    // sent to the browser directly. The stream route remains for Telegram sources.
+    // Expose an allowlisted CDN URL directly only when it permits this app origin;
+    // otherwise the client uses the authorized same-origin playback route.
     let directPlay: {
       url: string;
       mimeType: string | null;
@@ -594,7 +595,12 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
     } | null = null;
 
     if (result.source.provider === "direct" && result.source.resolvedUrl) {
-      const probe = await probeDirectPlay(result.source.resolvedUrl).catch(() => null);
+      const configuredOrigins = parseCorsOrigins(process.env.PUBLIC_APP_URL);
+      const requestOrigin = req.get("origin");
+      const appOrigin = requestOrigin && configuredOrigins.includes(requestOrigin)
+        ? requestOrigin
+        : configuredOrigins[0] || "";
+      const probe = await probeDirectPlay(result.source.resolvedUrl, appOrigin).catch(() => null);
       if (probe?.eligible) {
         directPlay = {
           url: probe.url,

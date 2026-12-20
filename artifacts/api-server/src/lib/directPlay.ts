@@ -6,13 +6,11 @@
  *
  * Requirements for direct play:
  *   1. Host is on the ALLOWED_CDN_HOSTS allowlist (no credential exposure)
- *   2. Content-Type is a browser-playable video or application/octet-stream
+ *   2. The CDN permits the Movi4u origin through CORS
+ *   3. Content-Type is a browser-playable video or application/octet-stream
  *
  * When all requirements pass the caller receives { eligible: true, url, mimeType, supportsRange }.
  * Any failure returns { eligible: false, reason }.
- * Native video elements can play cross-origin media without CORS. CORS is only
- * required for JavaScript-fetch-based playback such as HLS.js.
- *
  * The probe result is cached per URL for 5 minutes to avoid repeated HEAD requests.
  */
 
@@ -57,11 +55,21 @@ function isBrowserPlayableMime(contentType: string | null): boolean {
   );
 }
 
+export function hasBrowserCorsAccess(
+  response: Pick<globalThis.Response, "ok" | "status" | "headers">,
+  appOrigin: string,
+): boolean {
+  const allowedOrigin = response.headers.get("access-control-allow-origin");
+  return allowedOrigin === "*" || Boolean(appOrigin && allowedOrigin === appOrigin);
+}
+
 export function isBrowserDirectPlayResponse(
   response: Pick<globalThis.Response, "ok" | "status" | "headers">,
+  appOrigin: string,
 ): boolean {
   return (response.ok || response.status === 206) &&
-    isBrowserPlayableMime(response.headers.get("content-type"));
+    isBrowserPlayableMime(response.headers.get("content-type")) &&
+    hasBrowserCorsAccess(response, appOrigin);
 }
 
 export interface DirectPlayResult {
@@ -84,6 +92,7 @@ const probeCache = new Map<string, { result: DirectPlayProbe; expiresAt: number 
 
 export async function probeDirectPlay(
   resolvedUrl: string,
+  appOrigin: string,
   opts: { noCache?: boolean; timeoutMs?: number } = {},
 ): Promise<DirectPlayProbe> {
   const timeoutMs = opts.timeoutMs ?? 8_000;
@@ -108,7 +117,7 @@ export async function probeDirectPlay(
   }
 
   // Cache hit
-  const cacheKey = resolvedUrl;
+  const cacheKey = `${appOrigin}\n${resolvedUrl}`;
   if (!opts.noCache) {
     const cached = probeCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) return cached.result;
@@ -120,6 +129,7 @@ export async function probeDirectPlay(
     res = await fetchPinnedPublicUrl(resolvedUrl, {
       method: "HEAD",
       signal: AbortSignal.timeout(timeoutMs),
+      headers: appOrigin ? { Origin: appOrigin } : {},
     });
   } catch (err) {
     if (err instanceof Error && /private|resolve|DNS/i.test(err.message)) {
@@ -132,7 +142,10 @@ export async function probeDirectPlay(
       res = await fetchPinnedPublicUrl(resolvedUrl, {
         method: "GET",
         signal: AbortSignal.timeout(timeoutMs),
-        headers: { "Range": "bytes=0-0" },
+        headers: {
+          Range: "bytes=0-0",
+          ...(appOrigin ? { Origin: appOrigin } : {}),
+        },
       });
       await res.body?.cancel();
     } catch (err) {
@@ -140,11 +153,17 @@ export async function probeDirectPlay(
     }
   }
 
-  if (!isBrowserDirectPlayResponse(res)) {
+  if (!isBrowserDirectPlayResponse(res, appOrigin)) {
     const reason = !res.ok && res.status !== 206
       ? `probe returned HTTP ${res.status}`
-      : `non-video content-type: ${res.headers.get("content-type") || "unknown"}`;
-    return { eligible: false, reason };
+      : !isBrowserPlayableMime(res.headers.get("content-type"))
+      ? `non-video content-type: ${res.headers.get("content-type") || "unknown"}`
+      : "CORS not permitted";
+    const result: DirectPlayRejection = { eligible: false, reason };
+    if (reason === "CORS not permitted") {
+      probeCache.set(cacheKey, { result, expiresAt: Date.now() + 300_000 });
+    }
+    return result;
   }
 
   // Byte-range check

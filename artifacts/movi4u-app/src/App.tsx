@@ -21,6 +21,10 @@ import { groupSourcesByQuality, pickRandomSource, sourceQuality } from './lib/so
 const API_BASE = '/api';
 const MoviPlayer = lazy(() => import('movi-player/react/slim').then((module) => ({ default: module.MoviPlayer })));
 
+function videoProxyUrl(url: string): string {
+  return `${API_BASE}/video-proxy?url=${encodeURIComponent(url)}`;
+}
+
 let webTorrentPromise: Promise<any> | null = null;
 
 function loadWebTorrent(): Promise<any> {
@@ -99,7 +103,7 @@ async function resolveScraperStream(p: {
     if (!res.ok) return null;
     const d = await res.json();
     if (!d.url) return null;
-    return d.url;
+    return `${API_BASE}/hls-proxy?url=${encodeURIComponent(d.url)}`;
   } catch { return null; }
 }
 
@@ -2121,7 +2125,7 @@ export default function App() {
     }).then(rd => {
       if (rd) {
         setDirectMimeType('video/mp4');
-        setDirectSrc(rd.url);
+        setDirectSrc(videoProxyUrl(rd.url));
         setHlsSrc('');
         setIframeSrc('');
         setPlayerMode('movi');
