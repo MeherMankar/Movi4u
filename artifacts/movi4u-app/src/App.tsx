@@ -1598,13 +1598,20 @@ export default function App() {
       return;
     }
     const controller = new AbortController();
-    const endpoint = isTV
+    const detailEndpoint = isTV
       ? `${API_BASE}/tv-detail/${encodeURIComponent(tmdbId)}`
       : `${API_BASE}/movie-detail/${encodeURIComponent(tmdbId)}`;
-    fetch(endpoint, { signal: controller.signal })
-      .then((response) => (response.ok ? response.json() : null))
-      .then((data) => {
-        if (data) setDetailMeta(data);
+    Promise.all([
+      fetch(detailEndpoint, { signal: controller.signal }).then((response) => (response.ok ? response.json() : null)).catch(() => null),
+      fetch(`${API_BASE}/watchmode-release-dates?tmdbId=${encodeURIComponent(tmdbId)}&type=${isTV ? "tv" : "movie"}`, { signal: controller.signal })
+        .then((response) => (response.ok ? response.json() : null))
+        .catch(() => null),
+    ])
+      .then(([detail, watchmode]) => {
+        if (detail) setDetailMeta({
+          ...detail,
+          ottReleases: Array.isArray(watchmode?.releases) ? watchmode.releases : [],
+        });
       })
       .catch(() => {});
     return () => controller.abort();

@@ -48,6 +48,15 @@ export interface WatchDetailMeta {
   trailerKey?: string | null;
   recommendations?: WatchRecommendation[];
   numberOfSeasons?: number;
+  ottReleases?: Array<{
+    type: string;
+    releaseDate: string;
+    releaseAt: string | null;
+    season: number | null;
+    providerId: number | null;
+    providerName: string | null;
+    verificationStatus: string | null;
+  }>;
 }
 
 export interface SourceSummary {
@@ -299,6 +308,13 @@ export default function WatchDetailsSection({
             {resolvedYear ? <span className="watch-pill">{resolvedYear}</span> : null}
             {formattedRuntime ? <span className="watch-pill">{formattedRuntime}</span> : null}
             {qualityBadge ? <span className="watch-pill is-amber">{qualityBadge}</span> : null}
+              {detail?.ottReleases?.[0] ? (
+                <span className="watch-pill">
+                  OTT {detail.ottReleases[0].providerName ? `${detail.ottReleases[0].providerName} · ` : ""}
+                  {formatReleaseDate(detail.ottReleases[0].releaseDate)}
+                  {detail.ottReleases[0].season ? ` · S${detail.ottReleases[0].season}` : ""}
+                </span>
+              ) : null}
             {detail?.rating ? (
               <span className="watch-pill is-rating">
                 <Star size={11} fill="currentColor" aria-hidden="true" />
