@@ -16,8 +16,7 @@
  * The probe result is cached per URL for 5 minutes to avoid repeated HEAD requests.
  */
 
-import { lookup } from "node:dns/promises";
-import { isIP } from "node:net";
+import { fetchPinnedPublicUrl } from "./sourceAdapters";
 
 // ── Allowed CDN hostname patterns ──────────────────────────────────────────────
 // Only hostnames that (a) serve public media, (b) set CORS *, and (c) support
@@ -46,18 +45,6 @@ function isAllowedCdnHost(hostname: string): boolean {
       return true;
     }
   }
-  return false;
-}
-
-function isPrivateIp(address: string): boolean {
-  if (isIP(address) === 0) return true;
-  const n = address.toLowerCase();
-  if (n === "::1" || n === "0:0:0:0:0:0:0:1") return true;
-  if (/^(?:10|127)\./.test(address)) return true;
-  if (/^172\.(?:1[6-9]|2\d|3[01])\./.test(address)) return true;
-  if (/^192\.168\./.test(address)) return true;
-  if (/^169\.254\./.test(address)) return true;
-  if (/^fc[a-f0-9]{2}:/i.test(n) || /^fe80:/i.test(n)) return true;
   return false;
 }
 
@@ -122,30 +109,23 @@ export async function probeDirectPlay(
     if (cached && cached.expiresAt > Date.now()) return cached.result;
   }
 
-  // DNS safety check — no private IPs even for allowlisted hostnames
-  try {
-    const addresses = await lookup(url.hostname, { all: true, verbatim: true });
-    if (!addresses.length || addresses.some(({ address }) => isPrivateIp(address))) {
-      const result: DirectPlayRejection = { eligible: false, reason: "private network destination" };
-      probeCache.set(cacheKey, { result, expiresAt: Date.now() + 60_000 });
-      return result;
-    }
-  } catch {
-    return { eligible: false, reason: "DNS lookup failed" };
-  }
-
   // HEAD probe
-  let res: Response;
+  let res: globalThis.Response;
   try {
-    res = await fetch(resolvedUrl, {
+    res = await fetchPinnedPublicUrl(resolvedUrl, {
       method: "HEAD",
       signal: AbortSignal.timeout(timeoutMs),
       headers: { "Origin": appOrigin },
     });
-  } catch {
+  } catch (err) {
+    if (err instanceof Error && /private|resolve|DNS/i.test(err.message)) {
+      const result: DirectPlayRejection = { eligible: false, reason: "private network destination" };
+      probeCache.set(cacheKey, { result, expiresAt: Date.now() + 60_000 });
+      return result;
+    }
     // Fall back to GET probe on network error
     try {
-      res = await fetch(resolvedUrl, {
+      res = await fetchPinnedPublicUrl(resolvedUrl, {
         method: "GET",
         signal: AbortSignal.timeout(timeoutMs),
         headers: { "Range": "bytes=0-0", "Origin": appOrigin },

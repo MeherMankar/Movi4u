@@ -5,6 +5,7 @@ import { verifyPlaybackToken } from "../lib/playbackToken";
 import { getPlaybackSession, getMediaSourceById, updateMediaSource, deleteMediaSource } from "@workspace/db/mongo";
 import {
   assertPublicDestination,
+  fetchPinnedPublicUrl,
   requiresProviderPageResolution,
   resolveProviderPage,
 } from "../lib/sourceAdapters";
@@ -207,18 +208,10 @@ async function markSourceUnavailable(sourceId: string, status: "expired" | "unau
 }
 
 async function fetchWithValidatedRedirect(rawUrl: string, init: RequestInit): Promise<globalThis.Response> {
-  let current = await assertPublicDestination(rawUrl);
-  for (let redirects = 0; redirects < 5; redirects++) {
-    const upstream = await fetch(current, { ...init, redirect: "manual", signal: AbortSignal.timeout(30000) });
-    if (upstream.status >= 300 && upstream.status < 400) {
-      const location = upstream.headers.get("location");
-      if (!location) return upstream;
-      current = await assertPublicDestination(new URL(location, current).toString());
-      continue;
-    }
-    return upstream;
-  }
-  throw new Error("Too many redirects.");
+  return fetchPinnedPublicUrl(rawUrl, {
+    ...init,
+    signal: init.signal ?? AbortSignal.timeout(30000),
+  });
 }
 
 async function authorize(req: AuthenticatedRequest, res: ExpressResponse, mediaId: string, sourceId: string) {

@@ -1540,52 +1540,97 @@ bot.command('addmovie', async (ctx) => {
 const BYPASS_API_URL = process.env.BYPASS_API_URL || 'https://api.betafiles.qzz.io';
 const BYPASS_API_KEY = process.env.BYPASS_API_KEY || '';
 const TMDB_IMG_BASE  = 'https://image.tmdb.org/t/p/w500';
+const bypassResponseCache = new Map();
+const bypassInFlight = new Map();
+let bypassFailureCount = 0;
+let bypassCircuitOpenUntil = 0;
+const BYPASS_CACHE_MS = Number(process.env.BYPASS_CACHE_MS || 5 * 60 * 1000);
+const BYPASS_FAILURE_CACHE_MS = Number(process.env.BYPASS_FAILURE_CACHE_MS || 30 * 1000);
+const BYPASS_CIRCUIT_FAILURES = Math.max(2, Number(process.env.BYPASS_CIRCUIT_FAILURES || 3));
+const BYPASS_CIRCUIT_COOLDOWN_MS = Math.max(1000, Number(process.env.BYPASS_CIRCUIT_COOLDOWN_MS || 30 * 1000));
 
 /**
  * Call the bypass API and return resolved links.
  */
 async function callBypassApi(url, force = false) {
   if (!BYPASS_API_KEY) throw new Error('BYPASS_API_KEY is not configured.');
-  const body = JSON.stringify({ url, force });
-  const res = await fetch(`${BYPASS_API_URL}/api/bypass`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-API-Key': BYPASS_API_KEY },
-    body,
-    signal: AbortSignal.timeout(35000),
-  });
-  const raw = await res.json();
-  if (!res.ok || raw.success === false) {
-    return { success: false, error: raw.error || `HTTP ${res.status}`, errorCode: raw.error_code || 'upstream_error', service: raw.service };
+  const normalizedUrl = String(url);
+  const now = Date.now();
+  if (!force) {
+    const cached = bypassResponseCache.get(normalizedUrl);
+    if (cached && cached.expiresAt > now) return cached.value;
   }
-  const data = raw.data || {};
-  const links = [];
-  const rawLinks = data.links ?? raw.links ?? [];
-  if (Array.isArray(rawLinks)) {
-    for (const item of rawLinks) {
-      if (typeof item === 'string') links.push({ url: item });
-      else if (item?.url) {
-        const fileName = item.file_name || item.fileName || item.filename;
-        links.push({
-          url: item.url,
-          name: item.name || item.label || fileName,
-          fileName,
-          size: item.size ?? item.file_size,
-          quality: item.quality || item.resolution,
-        });
+  if (bypassCircuitOpenUntil > now) {
+    return { success: false, error: 'Bypass API circuit is open temporarily.', errorCode: 'circuit_open', service: 'unknown' };
+  }
+  if (bypassCircuitOpenUntil > 0 && bypassCircuitOpenUntil <= now) bypassCircuitOpenUntil = 0;
+
+  const inflightKey = `${force ? 'force:' : 'normal:'}${normalizedUrl}`;
+  const pending = bypassInFlight.get(inflightKey);
+  if (pending) return pending;
+
+  const request = (async () => {
+    const res = await fetch(`${BYPASS_API_URL}/api/bypass`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-API-Key': BYPASS_API_KEY },
+      body: JSON.stringify({ url: normalizedUrl, force }),
+      signal: AbortSignal.timeout(35000),
+    }).catch((error) => {
+      bypassFailureCount += 1;
+      if (bypassFailureCount >= BYPASS_CIRCUIT_FAILURES) {
+        bypassCircuitOpenUntil = Date.now() + BYPASS_CIRCUIT_COOLDOWN_MS;
       }
+      throw error;
+    });
+    const raw = await res.json().catch(() => ({}));
+    if (!res.ok || raw.success === false) {
+      bypassFailureCount += 1;
+      if (bypassFailureCount >= BYPASS_CIRCUIT_FAILURES) {
+        bypassCircuitOpenUntil = Date.now() + BYPASS_CIRCUIT_COOLDOWN_MS;
+      }
+      const failure = { success: false, error: raw.error || `HTTP ${res.status}`, errorCode: raw.error_code || 'upstream_error', service: raw.service };
+      if (!force) bypassResponseCache.set(normalizedUrl, { expiresAt: Date.now() + BYPASS_FAILURE_CACHE_MS, value: failure });
+      return failure;
     }
-  } else if (typeof rawLinks === 'string') {
-    links.push({ url: rawLinks });
+    bypassFailureCount = 0;
+    const data = raw.data || {};
+    const links = [];
+    const rawLinks = data.links ?? raw.links ?? [];
+    if (Array.isArray(rawLinks)) {
+      for (const item of rawLinks) {
+        if (typeof item === 'string') links.push({ url: item });
+        else if (item?.url) {
+          const fileName = item.file_name || item.fileName || item.filename;
+          links.push({
+            url: item.url,
+            name: item.name || item.label || fileName,
+            fileName,
+            size: item.size ?? item.file_size,
+            quality: item.quality || item.resolution,
+          });
+        }
+      }
+    } else if (typeof rawLinks === 'string') {
+      links.push({ url: rawLinks });
+    }
+    const result = {
+      success: true,
+      service: raw.service || 'unknown',
+      title: typeof raw.title === 'string' ? raw.title : undefined,
+      fileName: data.file_name || data.fileName || data.filename || raw.file_name || raw.filename || raw.title || undefined,
+      fileSize: data.file_size ?? data.fileSize ?? data.size ?? raw.file_size ?? raw.fileSize ?? raw.size ?? undefined,
+      links,
+      executionTime: raw.execution_time || '',
+    };
+    if (!force) bypassResponseCache.set(normalizedUrl, { expiresAt: Date.now() + BYPASS_CACHE_MS, value: result });
+    return result;
+  })();
+  bypassInFlight.set(inflightKey, request);
+  try {
+    return await request;
+  } finally {
+    bypassInFlight.delete(inflightKey);
   }
-  return {
-    success: true,
-    service: raw.service || 'unknown',
-    title: typeof raw.title === 'string' ? raw.title : undefined,
-    fileName: data.file_name || data.fileName || data.filename || raw.file_name || raw.filename || raw.title || undefined,
-    fileSize: data.file_size ?? data.fileSize ?? data.size ?? raw.file_size ?? raw.fileSize ?? raw.size ?? undefined,
-    links,
-    executionTime: raw.execution_time || '',
-  };
 }
 
 /**

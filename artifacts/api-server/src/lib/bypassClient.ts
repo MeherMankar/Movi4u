@@ -160,7 +160,7 @@ function normaliseLinks(data: Record<string, unknown> | null | undefined, root: 
  * Sends a URL to the bypass API and returns structured results.
  * Throws on network errors; returns a BypassError on API-level failures.
  */
-export async function bypassUrl(url: string, opts: { force?: boolean } = {}): Promise<BypassResponse> {
+async function bypassUrlUncached(url: string, opts: { force?: boolean } = {}): Promise<BypassResponse> {
   if (!isSupportedBypassUrl(url)) {
     return {
       success: false,
@@ -248,4 +248,33 @@ export async function bypassUrl(url: string, opts: { force?: boolean } = {}): Pr
     links: normaliseLinks(data, raw),
     executionTime: typeof raw.execution_time === "string" ? raw.execution_time : "",
   };
+}
+
+const BYPASS_CACHE_MS = Number(process.env.BYPASS_CACHE_MS ?? 5 * 60 * 1000);
+const BYPASS_FAILURE_CACHE_MS = Number(process.env.BYPASS_FAILURE_CACHE_MS ?? 30 * 1000);
+const bypassResponseCache = new Map<string, { expiresAt: number; value: BypassResponse }>();
+const bypassInFlight = new Map<string, Promise<BypassResponse>>();
+
+export function bypassUrl(url: string, opts: { force?: boolean } = {}): Promise<BypassResponse> {
+  const force = opts.force ?? false;
+  const cacheKey = String(url);
+  if (!force) {
+    const cached = bypassResponseCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) return Promise.resolve(cached.value);
+  }
+  const inflightKey = `${force ? "force:" : "normal:"}${cacheKey}`;
+  const pending = bypassInFlight.get(inflightKey);
+  if (pending) return pending;
+  const request = bypassUrlUncached(url, opts).then((result) => {
+    if (!force) {
+      bypassResponseCache.set(cacheKey, {
+        expiresAt: Date.now() + (result.success ? BYPASS_CACHE_MS : BYPASS_FAILURE_CACHE_MS),
+        value: result,
+      });
+    }
+    return result;
+  });
+  bypassInFlight.set(inflightKey, request);
+  void request.finally(() => bypassInFlight.delete(inflightKey)).catch(() => {});
+  return request;
 }
