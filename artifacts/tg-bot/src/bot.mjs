@@ -1294,11 +1294,12 @@ bot.on('message', async (ctx, next) => {
       `Could not index this upload (${h(result.status || 'unknown error')}).`;
     await safeEdit(ctx.chat.id, status.message_id, text);
   } catch (error) {
-    console.error('[private Telegram upload]', error?.message || error);
+    const reason = error instanceof Error ? error.message : String(error || 'Unknown error');
+    console.error('[private Telegram upload]', reason);
     await safeEdit(
       ctx.chat.id,
       status.message_id,
-      'Could not copy or index this upload. Confirm the private upload channel is configured, approved, and accessible to the bot.',
+      `Upload failed: ${h(reason.replace(/\s+/g, ' ').slice(0, 240))}`,
     );
   }
 });
