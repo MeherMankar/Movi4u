@@ -1251,6 +1251,56 @@ function CinePlayer(props: PlayerProps) {
   }, [activeQualityKey]);
 
   useEffect(() => {
+    const player = playerRef.current;
+    if (!player) return;
+    const root = player.shadowRoot;
+    if (!root) return;
+
+    const languageNames: Record<string, string> = {
+      BEN: "Bengali",
+      CHI: "Chinese",
+      ENG: "English",
+      GUJ: "Gujarati",
+      HIN: "Hindi",
+      KAN: "Kannada",
+      KOR: "Korean",
+      MAL: "Malayalam",
+      MAR: "Marathi",
+      PUN: "Punjabi",
+      TAM: "Tamil",
+      TEL: "Telugu",
+    };
+
+    const normalizeAudioMenu = () => {
+      root.querySelectorAll<HTMLElement>(".movi-audio-track-item[data-track-id]").forEach((item) => {
+        const label = item.querySelector<HTMLElement>(".movi-audio-track-label");
+        const info = item.querySelector<HTMLElement>(".movi-audio-track-info");
+        if (!label) return;
+        const combined = `${label.textContent || ""} ${info?.textContent || ""}`.toUpperCase();
+        const code = Object.keys(languageNames).find((candidate) =>
+          new RegExp(`(?:^|[^A-Z])${candidate}(?:[^A-Z]|$)`).test(combined),
+        );
+        if (!code) return;
+        label.textContent = languageNames[code];
+        if (info) {
+          const cleaned = (info.textContent || "")
+            .replace(new RegExp(`\\b${code}\\b`, "i"), "")
+            .replace(/[•|]/g, "")
+            .replace(/\s+/g, " ")
+            .trim();
+          info.textContent = cleaned;
+          info.style.display = cleaned ? "" : "none";
+        }
+      });
+    };
+
+    normalizeAudioMenu();
+    const observer = new MutationObserver(normalizeAudioMenu);
+    observer.observe(root, { childList: true, subtree: true, characterData: true });
+    return () => observer.disconnect();
+  }, [src, hlsSrc, directSrc]);
+
+  useEffect(() => {
     softwareAttemptedSourceIdRef.current = null;
   }, [activeRegisteredSource?.id]);
 

@@ -411,6 +411,26 @@ test("player resumes saved progress and preserves its current position after sou
   await page.goto("/?type=movie&id=453395&title=Doctor%20Strange");
   const player = page.locator("movi-player.cine-media-player");
   await expect(player).toBeVisible();
+  await player.evaluate((element) => {
+    const root = element.shadowRoot;
+    const list = root?.querySelector(".movi-audio-track-list");
+    if (!list) return;
+    list.innerHTML = `
+      <div class="movi-audio-track-item" data-track-id="1">
+        <span class="movi-audio-track-label">Telegram - @PrakyTV HIN</span>
+        <span class="movi-audio-track-info">HIN • EAC3 5.1</span>
+      </div>
+      <div class="movi-audio-track-item" data-track-id="2">
+        <span class="movi-audio-track-label">Telegram - @PrakyTV TAM</span>
+        <span class="movi-audio-track-info">TAM • AAC Stereo</span>
+      </div>`;
+  });
+  await expect.poll(() => player.evaluate((element) =>
+    Array.from(element.shadowRoot?.querySelectorAll(".movi-audio-track-label") || []).map((item) => item.textContent),
+  )).toEqual(["Hindi", "Tamil"]);
+  await expect.poll(() => player.evaluate((element) =>
+    Array.from(element.shadowRoot?.querySelectorAll(".movi-audio-track-info") || []).map((item) => item.textContent),
+  )).toEqual(["EAC3 5.1", "AAC Stereo"]);
   await expect.poll(() => player.evaluate((element) => (element as HTMLElement & { currentTime: number }).currentTime)).toBe(1200);
   await player.evaluate((element) => {
     const video = element as HTMLElement & { currentTime: number };
