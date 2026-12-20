@@ -57,7 +57,6 @@ import {
   upsertMediaPartGroup,
   getMediaPartGroups,
   getTelegramMedia,
-  getTelegramBrowseSummary,
   createTelegramSearchSession,
   getTelegramSearchSession,
   deleteTelegramSearchSession,
@@ -2141,42 +2140,10 @@ bot.command('search', async (ctx) => {
   }
 });
 
-bot.command('browse', async (ctx) => {
-  if (!await enforceForceSubscription(ctx)) return;
-  const summary = await getTelegramBrowseSummary(8).catch(() => null);
-  const qualityText = summary?.qualities?.slice(0, 4).map((item) => `${item.value} (${item.count})`).join(', ') || 'No indexed qualities';
-  const languageText = summary?.languages?.slice(0, 4).map((item) => `${item.value} (${item.count})`).join(', ') || 'No indexed languages';
-  await ctx.reply(
-    `📂 <b>Browse indexed media</b>\nPopular qualities: ${h(qualityText)}\nPopular languages: ${h(languageText)}\n\nChoose a category or filter:`,
-    {
-      parse_mode: 'HTML',
-      reply_markup: {
-        inline_keyboard: [
-          [
-            { text: 'All', callback_data: signed('browse', 'all:1', ctx) },
-            { text: 'Movies', callback_data: signed('browse', 'movie:1', ctx) },
-            { text: 'Series', callback_data: signed('browse', 'tv:1', ctx) },
-          ],
-          [
-            { text: '1080p', callback_data: signed('browse', '1080p:1', ctx) },
-            { text: '720p', callback_data: signed('browse', '720p:1', ctx) },
-            { text: '2160p', callback_data: signed('browse', '2160p:1', ctx) },
-          ],
-          [
-            { text: 'Hindi', callback_data: signed('browse', 'hindi:1', ctx) },
-            { text: 'English', callback_data: signed('browse', 'english:1', ctx) },
-            { text: 'Unknown', callback_data: signed('browse', 'unknown:1', ctx) },
-          ],
-        ],
-      },
-    },
-  );
-});
-
 bot.command('filters', async (ctx) => {
   const sessionId = await createSearchSession(ctx, '');
   const filterCallback = (kind, value) => signed('ft', `${sessionId}:${kind}:${value}`, ctx);
-  await ctx.reply('Choose filters. Filters can be combined in the browse callback menus:', {
+  await ctx.reply('Choose filters. Filters can be combined in search filter menus:', {
     reply_markup: {
       inline_keyboard: [
         [
@@ -2563,47 +2530,6 @@ bot.on('callback_query:data', async (ctx) => {
     return;
   }
 
-  if (data.startsWith('browse_')) {
-    const payload = validSigned(data, 'browse', ctx);
-    if (!payload) {
-      await ctx.editMessageText('Invalid or unauthorized callback.');
-      return;
-    }
-    const [filter, pagePart = '1'] = payload.split(':');
-    const page = /^\d+$/.test(pagePart) ? Math.max(1, Number(pagePart)) : 1;
-    let type = '';
-    let query = '';
-    let quality = '';
-    let language = '';
-    if (filter === 'movie' || filter === 'tv') type = filter;
-    else if (/^(360p|480p|720p|1080p|2160p|unknown)$/i.test(filter)) quality = filter;
-    else if (/^(hindi|english|marathi|tamil|telugu|malayalam|kannada|bengali|unknown|other)$/i.test(filter)) language = filter;
-    else if (filter !== 'all') query = filter;
-    try {
-      const indexed = await getIndexedMedia({ type, query, quality, language, page, limit: 10 });
-      const keyboard = buildSignedIndexedKeyboard(indexed.results, ctx);
-      if (!keyboard) {
-        await ctx.editMessageText('❌ No indexed media found for this filter.');
-        return;
-      }
-      const navigation = [];
-      if (page > 1) navigation.push({ text: '◀ Previous', callback_data: signed('browse', `${filter}:${page - 1}`, ctx) });
-      if (page < indexed.totalPages) navigation.push({ text: 'Next ▶', callback_data: signed('browse', `${filter}:${page + 1}`, ctx) });
-      if (navigation.length) keyboard.push(navigation);
-      await ctx.editMessageText(
-        `📂 <b>Indexed media</b>\nFilter: <b>${h(filter)}</b> · Page ${page}/${indexed.totalPages}\n\nTap a title for details:`,
-        {
-          parse_mode: 'HTML',
-          reply_markup: { inline_keyboard: keyboard },
-        },
-      );
-    } catch (error) {
-      console.error('browse error:', error?.message || error);
-      await ctx.editMessageText('⚠️ Could not load indexed media.');
-    }
-    return;
-  }
-
   if (data.startsWith('idx_')) {
     const mediaId = validSigned(data, 'idx', ctx);
     if (!mediaId || !/^[a-zA-Z0-9]+$/.test(mediaId)) {
@@ -2636,7 +2562,6 @@ bot.catch((err) => {
 
 // Register command menu
 bot.api.setMyCommands([
-  { command: 'browse',         description: '📂 Browse indexed media' },
   { command: 'web',            description: '🌐 Open Movi4u in a browser' },
   { command: 'login',          description: '🔐 Connect Telegram account (QR: /login qr)' },
   { command: 'account',        description: '👤 Show connected Telegram account' },
