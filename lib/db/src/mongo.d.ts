@@ -33,6 +33,9 @@ export function findMediaSourceByReference(provider: string, sourceReference: st
 export function findDuplicateMediaSource(candidate: Record<string, unknown>): Promise<Record<string, unknown> | null>;
 export function updateMediaSource(id: string, changes: Record<string, unknown>): Promise<Record<string, unknown> | null>;
 export function deleteMediaSource(id: string): Promise<boolean>;
+export function countCamOrTheaterPrintSources(): Promise<number>;
+export function getCamOrTheaterPrintSources(limit?: number): Promise<Record<string, unknown>[]>;
+export function deleteCamOrTheaterPrintSources(ids: string[]): Promise<number>;
 export function updateSourceHealth(id: string, health: { status: string; supportsRange?: boolean; supportsStreaming?: boolean; mimeType?: string; expiresAt?: string }): Promise<Record<string, unknown> | null>;
 export function findExpiredSources(now?: Date): Promise<Record<string, unknown>[]>;
 export function registerChannel(input: Record<string, unknown>): Promise<Record<string, unknown> | null>;

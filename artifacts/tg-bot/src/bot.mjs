@@ -42,6 +42,9 @@ import {
   cancelIndexingJob,
   isDuplicateKeyError,
   findExpiredSources,
+  countCamOrTheaterPrintSources,
+  getCamOrTheaterPrintSources,
+  deleteCamOrTheaterPrintSources,
   getMongoHealth,
   initializeMongoDatabase,
   getAllChannels,
@@ -106,7 +109,9 @@ const userbotQrLoginCancellers = new Map();
 const activeUserbotLogins = new Set();
 const pendingChannelApprovals = new Map();
 const pendingUnknownMediaCleanup = new Map();
+const pendingCamMediaCleanup = new Map();
 const UNKNOWN_MEDIA_CLEANUP_LIMIT = 500;
+const CAM_MEDIA_CLEANUP_LIMIT = 100;
 
 if (!TOKEN) throw new Error('TELEGRAM_BOT_TOKEN is not set');
 if (process.env.NODE_ENV === 'production' && !process.env.CALLBACK_SIGNING_SECRET) {
@@ -983,6 +988,7 @@ bot.command('help', async (ctx) => {
     `/stopscan — Cancel queued scans\n\n` +
     `${OWNER_ID ? '/account — Show the connected Telegram account (owner only)\n/login [qr|sms] — Connect your Telegram account (owner only)\n/logout — Disconnect the userbot account\n/save &lt;url&gt; [movie|tv] [quality] [lang] — Bypass a link &amp; add it to the library; forwarded posts with embedded links are also supported\n/addmovie &lt;private post link&gt; | &lt;title&gt; — Add an authorized video reference\n/import &lt;private post link&gt; | &lt;title&gt; — Legacy import alias\n/channels — List accessible chats and approval status (owner)\n/addchannel — Start approval; then forward a post or send a channel link, username, or ID\n/removechannel -1001234567890 — Remove a channel from automatic scanning (owner)\n\n' : ''}` +
     `${OWNER_ID ? '/removeunknown — Preview and confirm removal of catalog items without a valid TMDB ID (owner)\n\n' : ''}` +
+    `${OWNER_ID ? '/removecam — Preview and confirm removal of CAM/theatrical-print sources (owner)\n\n' : ''}` +
     `<i>Public bot interaction is limited to website access and owner indexing workflows.</i>`,
     { parse_mode: 'HTML' }
   );
@@ -1058,8 +1064,9 @@ bot.command('cancel', async (ctx) => {
   if (!OWNER_ID || String(ctx.from?.id) !== OWNER_ID || ctx.chat.type !== 'private') return;
   const canceledChannelApproval = pendingChannelApprovals.delete(String(ctx.from.id));
   const canceledUnknownMediaCleanup = pendingUnknownMediaCleanup.delete(String(ctx.from.id));
+  const canceledCamMediaCleanup = pendingCamMediaCleanup.delete(String(ctx.from.id));
   userbotQrLoginCancellers.get(String(ctx.from.id))?.();
-  if (canceledChannelApproval || canceledUnknownMediaCleanup) await ctx.reply('Pending operation canceled.');
+  if (canceledChannelApproval || canceledUnknownMediaCleanup || canceledCamMediaCleanup) await ctx.reply('Pending operation canceled.');
 });
 
 bot.command('logout', async (ctx) => {
@@ -1276,6 +1283,76 @@ bot.command('removeunknown', async (ctx) => {
   } catch (error) {
     console.error('[preview unknown media]', error?.message || error);
     await ctx.reply(`Could not preview unverified media: ${error?.message || 'Unknown error'}`);
+  }
+});
+
+bot.command(['removecam', 'removecamrip'], async (ctx) => {
+  if (!OWNER_ID || String(ctx.from?.id) !== OWNER_ID || ctx.chat.type !== 'private') {
+    return ctx.reply('This command is only available to the configured bot owner in a private chat.');
+  }
+
+  const userId = String(ctx.from.id);
+  const argument = (ctx.match || '').trim().toLowerCase();
+  if (argument && argument !== 'confirm') {
+    return ctx.reply('Usage: /removecam, then /removecam confirm to delete the previewed sources.');
+  }
+
+  if (argument === 'confirm') {
+    const pending = pendingCamMediaCleanup.get(userId);
+    if (!pending || pending.expiresAt <= Date.now()) {
+      pendingCamMediaCleanup.delete(userId);
+      return ctx.reply('The preview is missing or expired. Run /removecam to review the sources.');
+    }
+
+    try {
+      const deletedCount = await deleteCamOrTheaterPrintSources(pending.ids);
+      pendingCamMediaCleanup.delete(userId);
+      const remainingCount = await countCamOrTheaterPrintSources();
+      await ctx.reply(
+        `Removed ${deletedCount} CAM/theatrical-print source${deletedCount === 1 ? '' : 's'}.` +
+        (remainingCount > 0
+          ? ` ${remainingCount} matching source${remainingCount === 1 ? ' remains' : 's remain'}; run /removecam again to review the next batch.`
+          : ' No matching sources remain.')
+      );
+    } catch (error) {
+      console.error('[remove cam media sources]', error?.message || error);
+      await ctx.reply(`Could not finish removing CAM/theatrical-print sources: ${error?.message || 'Unknown error'}. The preview is still available to retry.`);
+    }
+    return;
+  }
+
+  try {
+    const totalCount = await countCamOrTheaterPrintSources();
+    if (!totalCount) {
+      pendingCamMediaCleanup.delete(userId);
+      return ctx.reply('No CAM/theatrical-print sources were found.');
+    }
+
+    const sources = await getCamOrTheaterPrintSources(CAM_MEDIA_CLEANUP_LIMIT);
+    if (!sources.length) {
+      pendingCamMediaCleanup.delete(userId);
+      return ctx.reply('No matching sources remain.');
+    }
+
+    pendingCamMediaCleanup.set(userId, {
+      ids: sources.map((source) => source.id),
+      expiresAt: Date.now() + 10 * 60 * 1000,
+    });
+    const preview = sources.slice(0, 20).map((source) => {
+      const name = String(source.originalFilename || source.label || source.quality || source.sourceReference || 'Unknown source')
+        .replace(/[\r\n]+/g, ' ')
+        .slice(0, 120);
+      return `- ${name}`;
+    }).join('\n');
+    await ctx.reply(
+      `Found ${totalCount} CAM/theatrical-print source${totalCount === 1 ? '' : 's'}; this preview covers ${sources.length}.\n\n${preview}` +
+      (totalCount > sources.length ? `\n\nThere are more matching sources; run this command again after confirming to review the next batch.` : '') +
+      '\n\nThis permanently removes only the matching mediaSources records, not catalog items or unrelated sources. ' +
+      'Send /removecam confirm within 10 minutes to continue, or /cancel to stop.'
+    );
+  } catch (error) {
+    console.error('[preview cam media sources]', error?.message || error);
+    await ctx.reply(`Could not preview CAM/theatrical-print sources: ${error?.message || 'Unknown error'}`);
   }
 });
 
@@ -2567,6 +2644,7 @@ bot.api.setMyCommands([
   { command: 'import',         description: '📤 Import private-channel video (owner)' },
   { command: 'save',           description: '📥 Index a direct URL (owner)' },
   { command: 'channels',       description: '📡 List indexed channels (owner)' },
+  { command: 'removecam',      description: '🎬 Remove CAM/theatrical-print sources (owner)' },
   { command: 'scan',           description: '🔄 Start indexing scan (owner)' },
   { command: 'scanstatus',     description: '📊 Show scan status (owner)' },
   { command: 'stopscan',       description: '🛑 Stop indexing scan (owner)' },
