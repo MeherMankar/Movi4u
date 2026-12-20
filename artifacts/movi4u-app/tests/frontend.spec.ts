@@ -431,6 +431,23 @@ test("player resumes saved progress and preserves its current position after sou
   await expect.poll(() => player.evaluate((element) =>
     Array.from(element.shadowRoot?.querySelectorAll(".movi-audio-track-info") || []).map((item) => item.textContent),
   )).toEqual(["EAC3 5.1", "AAC Stereo"]);
+  await player.evaluate((element) => {
+    const root = element.shadowRoot;
+    const list = root?.querySelector(".movi-subtitle-track-list");
+    if (!list) return;
+    list.innerHTML = `
+      <div class="movi-subtitle-track-item" data-track-id="11">
+        <span class="movi-subtitle-track-label">Telegram - @PrakyTV HIN</span>
+        <span class="movi-subtitle-track-info">HIN • Text</span>
+      </div>
+      <div class="movi-subtitle-track-item" data-subtitle-lang="tam">
+        <span class="movi-subtitle-track-label">Telegram - @PrakyTV</span>
+        <span class="movi-subtitle-track-info">TAM</span>
+      </div>`;
+  });
+  await expect.poll(() => player.evaluate((element) =>
+    Array.from(element.shadowRoot?.querySelectorAll(".movi-subtitle-track-label") || []).map((item) => item.textContent),
+  )).toEqual(["Hindi", "Tamil"]);
   await expect.poll(() => player.evaluate((element) => (element as HTMLElement & { currentTime: number }).currentTime)).toBe(1200);
   await player.evaluate((element) => {
     const video = element as HTMLElement & { currentTime: number };

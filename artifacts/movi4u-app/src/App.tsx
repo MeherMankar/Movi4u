@@ -1271,7 +1271,7 @@ function CinePlayer(props: PlayerProps) {
       TEL: "Telugu",
     };
 
-    const normalizeAudioMenu = () => {
+    const normalizeMenus = () => {
       root.querySelectorAll<HTMLElement>(".movi-audio-track-item[data-track-id]").forEach((item) => {
         const label = item.querySelector<HTMLElement>(".movi-audio-track-label");
         const info = item.querySelector<HTMLElement>(".movi-audio-track-info");
@@ -1281,21 +1281,53 @@ function CinePlayer(props: PlayerProps) {
           new RegExp(`(?:^|[^A-Z])${candidate}(?:[^A-Z]|$)`).test(combined),
         );
         if (!code) return;
-        label.textContent = languageNames[code];
+        if (label.textContent !== languageNames[code]) label.textContent = languageNames[code];
         if (info) {
           const cleaned = (info.textContent || "")
             .replace(new RegExp(`\\b${code}\\b`, "i"), "")
             .replace(/[•|]/g, "")
             .replace(/\s+/g, " ")
             .trim();
-          info.textContent = cleaned;
+          if (info.textContent !== cleaned) info.textContent = cleaned;
           info.style.display = cleaned ? "" : "none";
         }
       });
+
+      root.querySelectorAll<HTMLElement>(".movi-subtitle-track-item[data-track-id]").forEach((item) => {
+        if (item.dataset.trackId === "null") return;
+        const label = item.querySelector<HTMLElement>(".movi-subtitle-track-label");
+        const info = item.querySelector<HTMLElement>(".movi-subtitle-track-info");
+        if (!label) return;
+        const combined = `${label.textContent || ""} ${info?.textContent || ""}`.toUpperCase();
+        const code = Object.keys(languageNames).find((candidate) =>
+          new RegExp(`(?:^|[^A-Z])${candidate}(?:[^A-Z]|$)`).test(combined),
+        );
+        if (!code) return;
+        if (label.textContent !== languageNames[code]) label.textContent = languageNames[code];
+        if (info) {
+          const cleaned = (info.textContent || "")
+            .replace(new RegExp(`\\b${code}\\b`, "i"), "")
+            .replace(/[•|]/g, "")
+            .replace(/\s+/g, " ")
+            .trim();
+          const nextInfo = cleaned || code;
+          if (info.textContent !== nextInfo) info.textContent = nextInfo;
+        }
+      });
+
+      root.querySelectorAll<HTMLElement>(".movi-subtitle-track-item[data-subtitle-lang]").forEach((item) => {
+        const code = (item.dataset.subtitleLang || "").toUpperCase();
+        const languageName = languageNames[code];
+        if (!languageName) return;
+        const label = item.querySelector<HTMLElement>(".movi-subtitle-track-label");
+        const info = item.querySelector<HTMLElement>(".movi-subtitle-track-info");
+        if (label && label.textContent !== languageName) label.textContent = languageName;
+        if (info && info.textContent !== code) info.textContent = code;
+      });
     };
 
-    normalizeAudioMenu();
-    const observer = new MutationObserver(normalizeAudioMenu);
+    normalizeMenus();
+    const observer = new MutationObserver(normalizeMenus);
     observer.observe(root, { childList: true, subtree: true, characterData: true });
     return () => observer.disconnect();
   }, [src, hlsSrc, directSrc]);
