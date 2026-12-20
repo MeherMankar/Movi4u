@@ -1027,7 +1027,7 @@ bot.command('help', async (ctx) => {
   await ctx.reply(
     `🎬 <b>Movi4u — Help</b>\n\n` +
     `/search &lt;title&gt; — Search indexed titles; open in a private chat to receive files from approved channels\n` +
-    `The owner can send supported videos privately when TELEGRAM_PRIVATE_UPLOAD_CHANNEL_ID is configured\n` +
+    `The owner can send supported videos privately when UPLOAD_CHANNEL_ID is configured\n` +
     `/web — Open Movi4u in a browser\n\n` +
     `/scan — Re-index approved channels\n` +
     `/sync — Queue new messages from approved channels\n` +
@@ -1260,13 +1260,17 @@ bot.on('message', async (ctx, next) => {
       userId: ctx.from.id,
       ownerId: OWNER_ID,
       chatType: ctx.chat.type,
-      storageChatId: process.env.TELEGRAM_PRIVATE_UPLOAD_CHANNEL_ID?.trim(),
+      storageChatId: (
+        process.env.UPLOAD_CHANNEL_ID ||
+        process.env.TELEGRAM_PRIVATE_UPLOAD_CHANNEL_ID ||
+        ''
+      ).trim(),
       api: ctx.api,
     });
     const messages = {
       no_video: 'Send a video file to add it to the library.',
       unsupported: 'This file type is not supported. Send a recognized video file.',
-      storage_not_configured: 'Private uploads are not configured. Set TELEGRAM_PRIVATE_UPLOAD_CHANNEL_ID first.',
+      storage_not_configured: 'Private uploads are not configured. Set UPLOAD_CHANNEL_ID first.',
       storage_channel_not_approved: 'The configured private upload channel must be active in /channels. Approve it with /addchannel.',
       storage_channel_must_be_private: 'The upload destination must be a private Telegram channel with no public username.',
       invalid_message: 'Telegram did not provide a valid upload message.',

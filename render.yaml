@@ -48,7 +48,7 @@ services:
         generateValue: true
       - key: OWNER_ID
         sync: false
-      - key: TELEGRAM_PRIVATE_UPLOAD_CHANNEL_ID
+      - key: UPLOAD_CHANNEL_ID
         sync: false
       - key: SOURCE_CHECK_TIMEOUT_MS
         value: "10000"
