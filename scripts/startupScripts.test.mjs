@@ -51,8 +51,21 @@ test("Render manifest runs the complete app in one web service", async () => {
   assert.doesNotMatch(render, /BYPASS_API_URL|BYPASS_TIMEOUT_MS|MOVI4U_SERVICE_ROLE/);
 });
 
-test("Heroku manifest builds and runs the Docker web process", async () => {
-  const heroku = await readFile(new URL("../heroku.yml", import.meta.url), "utf8");
-  assert.match(heroku, /^build:\s+docker:\s+web: Dockerfile/m);
-  assert.match(heroku, /^run:\s+web: \.\/start\.sh/m);
+test("Heroku buildpack builds and starts the combined app", async () => {
+  const procfile = await readFile(new URL("../Procfile", import.meta.url), "utf8");
+  const packageJson = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
+  const copyFrontend = await readFile(new URL("./copyFrontend.mjs", import.meta.url), "utf8");
+  assert.match(procfile, /^web: node scripts\/startServices\.mjs$/m);
+  assert.equal(packageJson.scripts["heroku-postbuild"], "node scripts/copyFrontend.mjs");
+  assert.match(copyFrontend, /artifacts", "movi4u-app", "dist", "public/);
+  assert.match(copyFrontend, /artifacts", "api-server", "dist", "public/);
+});
+
+test("Vite build configs have build-time defaults for Heroku", async () => {
+  const appConfig = await readFile(new URL("../artifacts/movi4u-app/vite.config.ts", import.meta.url), "utf8");
+  const mockupConfig = await readFile(new URL("../artifacts/mockup-sandbox/vite.config.ts", import.meta.url), "utf8");
+  for (const config of [appConfig, mockupConfig]) {
+    assert.match(config, /process\.env\.PORT \?\? "3000"/);
+    assert.match(config, /process\.env\.BASE_PATH \?\? "\/"/);
+  }
 });

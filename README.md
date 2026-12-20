@@ -222,4 +222,4 @@ These tests use mocked API routes and do not verify live MongoDB, Telegram, or m
 
 ## Further operations
 
-See [DEPLOYMENT.md](DEPLOYMENT.md), [HEROKU.md](HEROKU.md), [heroku.yml](heroku.yml), [OPERATIONS.md](OPERATIONS.md), [TROUBLESHOOTING.md](TROUBLESHOOTING.md), [render.yaml](render.yaml), and [KOYEB.md](KOYEB.md) for deployment and operations details.
+See [DEPLOYMENT.md](DEPLOYMENT.md), [HEROKU.md](HEROKU.md), [Procfile](Procfile), [OPERATIONS.md](OPERATIONS.md), [TROUBLESHOOTING.md](TROUBLESHOOTING.md), [render.yaml](render.yaml), and [KOYEB.md](KOYEB.md) for deployment and operations details.

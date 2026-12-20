@@ -1,14 +1,14 @@
 # Heroku deployment
 
-Movi4u deploys to Heroku as one Docker-based `web` dyno. The container runs the API, website, Telegram bot, and indexer together. Use an external MongoDB service; Heroku does not provide the database for this app.
+Deploy Movi4u on the Heroku-24 Node.js buildpack. This repository's `packageManager` field selects pnpm; `Procfile` starts the API, website, Telegram bot, and indexer under the existing supervisor. Heroku's Container stack and `heroku.yml` are not used.
 
 ## Configure the app
 
-Install the Heroku CLI, then create the app and select the Container stack:
+Create the Heroku app and connect the repository:
 
 ```sh
 heroku create <app-name>
-heroku stack:set container --app <app-name>
+heroku buildpacks:set heroku/nodejs --app <app-name>
 heroku git:remote --app <app-name>
 ```
 
@@ -41,17 +41,17 @@ Generate a different secret for each secret-valued config var; for example, run 
 node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
 ```
 
-Heroku supplies `PORT` at runtime. Do not set it as a config var. The web server listens on that port.
+Heroku supplies `PORT` at runtime; do not set it as a config var. Vite uses build-only defaults for `PORT` and `BASE_PATH`, so the build does not depend on runtime dyno settings.
 
 ## Deploy
 
-Push the branch containing `heroku.yml` to the Heroku Git remote:
+Push the branch containing these changes to Heroku:
 
 ```sh
 git push heroku HEAD:main
 ```
 
-The manifest builds the root `Dockerfile` and runs `./start.sh`, which supervises all three services. Check startup with:
+The Node.js buildpack runs the workspace build and the `heroku-postbuild` hook, which copies the compiled UI into the API's static directory. The `Procfile` then starts the combined services. Check startup with:
 
 ```sh
 heroku logs --tail --app <app-name>
