@@ -15,12 +15,16 @@ router.get("/health", async (_req, res) => {
 });
 
 router.get("/ready", async (_req, res) => {
-  const health = await getMongoHealth();
-  if (!health.connected) {
+  try {
+    const health = await getMongoHealth();
+    if (!health.connected) {
+      res.status(503).json({ status: "not_ready", ready: false });
+      return;
+    }
+    res.json({ status: "ok", ready: true });
+  } catch {
     res.status(503).json({ status: "not_ready", ready: false });
-    return;
   }
-  res.json({ status: "ok", ready: true });
 });
 
 
