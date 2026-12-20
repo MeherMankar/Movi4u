@@ -135,25 +135,14 @@ function CatalogCard({ item }: { item: IndexedMedia }) {
   return (
     <article className="m4u-card">
       <div className="m4u-card-media">
-        {detailPath ? (
-          <Link className="m4u-card-poster-link" href={detailPath} aria-label={`Open ${item.title} details`}>
-            <PosterArt
-              title={item.title}
-              mediaType={item.mediaType}
-              releaseYear={item.releaseYear}
-              tmdbId={item.tmdbId}
-            />
-          </Link>
-        ) : (
-          <a className="m4u-card-poster-link" href={watchUrl} aria-label={`Watch ${item.title}`}>
-            <PosterArt
-              title={item.title}
-              mediaType={item.mediaType}
-              releaseYear={item.releaseYear}
-              tmdbId={item.tmdbId}
-            />
-          </a>
-        )}
+        <a className="m4u-card-poster-link" href={watchUrl} aria-label={`Watch ${item.title}`}>
+          <PosterArt
+            title={item.title}
+            mediaType={item.mediaType}
+            releaseYear={item.releaseYear}
+            tmdbId={item.tmdbId}
+          />
+        </a>
 
         <div className="m4u-card-overlay" aria-hidden="true">
           <a className="m4u-card-play-fab" href={watchUrl} tabIndex={-1} aria-label={`Play ${item.title}`}>
@@ -168,15 +157,9 @@ function CatalogCard({ item }: { item: IndexedMedia }) {
 
       <div className="m4u-card-body">
         <h3>
-          {detailPath ? (
-            <Link className="m4u-card-title" href={detailPath}>
-              {item.title}
-            </Link>
-          ) : (
-            <a className="m4u-card-title" href={watchUrl}>
-              {item.title}
-            </a>
-          )}
+          <a className="m4u-card-title" href={watchUrl}>
+            {item.title}
+          </a>
         </h3>
         <div className="m4u-card-meta">
           <span>{item.mediaType === "tv" ? "Series" : "Movie"}</span>

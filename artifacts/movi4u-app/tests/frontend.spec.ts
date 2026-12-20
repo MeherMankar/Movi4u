@@ -62,6 +62,25 @@ test("catalog and movie detail route render with mocked API", async ({ page }) =
   await expect(page.getByRole("button", { name: "No authorized source" })).toBeDisabled();
 });
 
+test("catalog cards open the player instead of details", async ({ page }) => {
+  await page.route("**/api/indexed-media*", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({
+      results: [{ id: "media-550", tmdbId: 550, mediaType: "movie", title: "Fight Club", releaseYear: 1999, overview: "Test overview", sourceCount: 1 }],
+      page: 1,
+      totalPages: 1,
+      totalResults: 1,
+    }),
+  }));
+  await page.route("**/api/auth/me", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ user: null }),
+  }));
+  await page.goto("/");
+  await page.locator(".m4u-card-play-fab").click({ force: true });
+  await expect(page).toHaveURL(/type=movie&title=Fight(?:\+|%20)Club&id=550/);
+});
+
 test("catalog pages use five complete seven-card rows", async ({ page }) => {
   await page.route("**/api/indexed-media*", async (route) => {
     await route.fulfill({
