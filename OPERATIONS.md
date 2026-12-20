@@ -2,7 +2,7 @@
 
 ## Startup
 
-The container supervisor starts the API, Telegram bot, and indexer together. No role-selection environment variable is used. If any child exits unexpectedly, the supervisor gracefully stops the others and exits nonzero so the hosting platform can restart the container.
+The container supervisor starts the API and Telegram bot. It starts the optional userbot indexer only when `TELEGRAM_API_ID` and `TELEGRAM_API_HASH` are configured. No role-selection environment variable is used. If any started child exits unexpectedly, the supervisor gracefully stops the others and exits nonzero so the hosting platform can restart the container.
 
 ## Health
 
@@ -11,11 +11,11 @@ The container supervisor starts the API, Telegram bot, and indexer together. No 
 
 ## Graceful shutdown
 
-Docker and hosting platforms send `SIGTERM`. The supervisor forwards it to the API, bot, and indexer and waits up to 15 seconds for graceful shutdown before forcing termination. The indexer releases active job leases when stopping.
+Docker and hosting platforms send `SIGTERM`. The supervisor forwards it to all started services and waits up to 15 seconds for graceful shutdown before forcing termination. The indexer releases active job leases when stopping.
 
 ## Indexing recovery
 
-Stale MongoDB leases are recovered as queued jobs. The indexer resumes from its persisted checkpoint. A lease owner can only update a job while its lease token remains valid.
+The Bot API bot indexes new posts from approved channels where it is an administrator. The optional userbot indexer backfills channel history; stale MongoDB leases are recovered as queued jobs and it resumes from its persisted checkpoint. A lease owner can only update a job while its lease token remains valid.
 
 ## Backups
 

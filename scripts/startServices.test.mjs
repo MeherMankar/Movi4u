@@ -32,7 +32,7 @@ function createRuntime() {
   return runtime;
 }
 
-test("the container always launches the API, bot, and indexer", () => {
+test("the container defines API, bot, and optional userbot indexer", () => {
   assert.deepEqual(services.map(({ name }) => name), ["api", "bot", "indexer"]);
 });
 
@@ -53,7 +53,7 @@ test("an unexpected child exit shuts down the remaining services", async () => {
 
   assert.equal(await completion, 1);
   assert.equal(runtime.exitCode, 1);
-  assert.deepEqual(children.map(({ signals }) => signals), [["SIGTERM"], [], ["SIGTERM"]]);
+  assert.deepEqual(children.map(({ signals }) => signals), [["SIGTERM"], []]);
 });
 
 test("container shutdown is propagated gracefully to all services", async () => {
@@ -73,13 +73,55 @@ test("container shutdown is propagated gracefully to all services", async () => 
 
   assert.equal(await completion, 0);
   assert.equal(runtime.exitCode, 0);
-  assert.deepEqual(children.map(({ signals }) => signals), [["SIGTERM"], ["SIGTERM"], ["SIGTERM"]]);
+  assert.deepEqual(children.map(({ signals }) => signals), [["SIGTERM"], ["SIGTERM"]]);
+});
+
+test("the userbot indexer is skipped unless Telegram API credentials are configured", async () => {
+  const started = [];
+  const runtime = createRuntime();
+  const completion = superviseServices({
+    runtime,
+    logger: { log() {}, error() {} },
+    spawnProcess: (_command, args) => {
+      started.push(args.join(" "));
+      const child = new FakeChild();
+      if (started.length === 2) setTimeout(() => runtime.emit("SIGTERM"), 10);
+      return child;
+    },
+  });
+
+  await completion;
+  assert.deepEqual(started, [
+    "--enable-source-maps artifacts/api-server/dist/index.mjs",
+    "artifacts/tg-bot/src/bot.mjs",
+  ]);
+});
+
+test("explicitly enabling the userbot indexer requires Telegram API credentials", async () => {
+  const runtime = createRuntime();
+  runtime.env = { ENABLE_TELEGRAM_INDEXER: "true" };
+  const errors = [];
+  const completion = superviseServices({
+    runtime,
+    logger: { log() {}, error: (message) => errors.push(message) },
+    spawnProcess: () => {
+      throw new Error("services should not start");
+    },
+  });
+
+  assert.equal(await completion, 1);
+  assert.equal(runtime.exitCode, 1);
+  assert.match(errors[0], /TELEGRAM_API_ID and TELEGRAM_API_HASH/);
 });
 
 test("MOVI4U_SERVICES limits the services started by a container", async () => {
   const started = [];
   const runtime = createRuntime();
-  runtime.env = { MOVI4U_SERVICES: "api,indexer" };
+  runtime.env = {
+    MOVI4U_SERVICES: "api,indexer",
+    TELEGRAM_API_ID: "12345",
+    TELEGRAM_API_HASH: "test-api-hash",
+  };
   const completion = superviseServices({
     runtime,
     logger: { log() {}, error() {} },

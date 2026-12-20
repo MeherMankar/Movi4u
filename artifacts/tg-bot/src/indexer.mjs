@@ -29,6 +29,7 @@ import {
   createMediaSource,
   findMediaSourceByReference,
   updateMediaSource,
+  isDuplicateKeyError,
   createIndexingJob,
   getAllChannels,
   getIndexingJobs,
@@ -234,26 +235,31 @@ async function scanJob(job) {
         const sourceReference = `telegram:channel:${chatId}:${messageId}`;
         let mediaSource = await findMediaSourceByReference("telegram", sourceReference);
         if (!mediaSource && mediaItem?.id) {
-          mediaSource = await createMediaSource({
-            mediaId: String(mediaItem.id),
-            provider: "telegram",
-            sourceType: "telegram",
-            sourceReference,
-            label: title,
-            resolution: null,
-            tags,
-            releaseType: parsed.releaseType,
-            container: extension,
-            quality: parsed.quality,
-            language: parsed.language,
-            mimeType: String(document.mimeType || "").toLowerCase() || null,
-            fileSize: Number(document.size) || null,
-            isActive: true,
-            isAvailable: true,
-            status: "available",
-            supportsRange: true,
-            expiresAt: null,
-          });
+          try {
+            mediaSource = await createMediaSource({
+              mediaId: String(mediaItem.id),
+              provider: "telegram",
+              sourceType: "telegram",
+              sourceReference,
+              label: title,
+              resolution: null,
+              tags,
+              releaseType: parsed.releaseType,
+              container: extension,
+              quality: parsed.quality,
+              language: parsed.language,
+              mimeType: String(document.mimeType || "").toLowerCase() || null,
+              fileSize: Number(document.size) || null,
+              isActive: true,
+              isAvailable: true,
+              status: "available",
+              supportsRange: true,
+              expiresAt: null,
+            });
+          } catch (error) {
+            if (!isDuplicateKeyError(error)) throw error;
+            mediaSource = await findMediaSourceByReference("telegram", sourceReference);
+          }
         } else if (mediaSource?.id && mediaItem?.id) {
           mediaSource = await updateMediaSource(String(mediaSource.id), {
             mediaId: String(mediaItem.id),

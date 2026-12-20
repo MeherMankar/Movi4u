@@ -10,7 +10,7 @@ test("Dockerfile uses frozen lockfile installs", async () => {
   assert.match(dockerfile, /CMD \["\.\/start\.sh"\]/);
 });
 
-test("container startup runs all services without a role variable", async () => {
+test("container startup runs API and bot and supports the optional userbot indexer", async () => {
   const start = await readFile(new URL("../start.sh", import.meta.url), "utf8");
   const supervisor = await readFile(new URL("../scripts/startServices.mjs", import.meta.url), "utf8");
   assert.match(start, /exec node scripts\/startServices\.mjs/);
@@ -45,8 +45,7 @@ test("Render manifest runs the complete app in one web service", async () => {
   assert.match(render, /key: CALLBACK_SIGNING_SECRET\s+generateValue: true/);
   assert.match(render, /key: BOT_INGEST_KEY\s+generateValue: true/);
   assert.match(render, /key: TELEGRAM_BOT_TOKEN/);
-  assert.match(render, /key: TELEGRAM_API_ID/);
-  assert.match(render, /key: TELEGRAM_API_HASH/);
+  assert.doesNotMatch(render, /key: TELEGRAM_API_ID|key: TELEGRAM_API_HASH/);
   assert.doesNotMatch(render, /key: TELEGRAM_USERBOT_SESSION/);
   assert.doesNotMatch(render, /BYPASS_API_URL|BYPASS_TIMEOUT_MS|MOVI4U_SERVICE_ROLE/);
 });

@@ -1,6 +1,6 @@
 # Heroku deployment
 
-Deploy Movi4u on the Heroku-24 Node.js buildpack. This repository's `packageManager` field selects pnpm; `Procfile` starts the API, website, Telegram bot, and indexer under the existing supervisor. Heroku's Container stack and `heroku.yml` are not used.
+Deploy Movi4u on the Heroku-24 Node.js buildpack. This repository's `packageManager` field selects pnpm; `Procfile` starts the API, website, and Telegram bot under the existing supervisor. The userbot history indexer is optional and starts only when Telegram API credentials are configured. Heroku's Container stack and `heroku.yml` are not used.
 
 ## Configure the app
 
@@ -28,9 +28,9 @@ Set these config vars in the Heroku Dashboard or with `heroku config:set KEY=val
 | `MEDIA_STREAM_SECRET` | A different unique random secret, at least 32 characters |
 | `TELEGRAM_BOT_TOKEN` | Token from BotFather |
 | `OWNER_ID` | Numeric Telegram user ID |
-| `TELEGRAM_API_ID` / `TELEGRAM_API_HASH` | Telegram API credentials |
+| `TELEGRAM_API_ID` / `TELEGRAM_API_HASH` | Optional; required for userbot history backfills and private Telegram streaming |
 | `CALLBACK_SIGNING_SECRET` | Unique random secret |
-| `TELEGRAM_SESSION_ENCRYPTION_KEY` | Unique encryption key; keep it unchanged after login |
+| `TELEGRAM_SESSION_ENCRYPTION_KEY` | Optional for userbot login; keep it unchanged while a session is stored |
 | `BOT_INGEST_KEY` | Unique secret for the bot-ingest API |
 | `BYPASS_API_KEY` | Provider key used for URL bypass and ingestion |
 | `TMDB_API_KEY` | TMDB API key for metadata and title matching |
@@ -63,4 +63,4 @@ The Node.js buildpack runs `heroku-postbuild`. That script explicitly runs the w
 heroku logs --tail --app <app-name>
 ```
 
-Run only one web dyno for each bot token and Telegram user session; multiple dynos would start duplicate bot polling and indexer processes. Heroku's filesystem is ephemeral, so keep persistent application data in MongoDB or another external store.
+Run only one web dyno for each bot token and Telegram user session; multiple dynos would start duplicate bot polling and, when configured, indexer processes. Heroku's filesystem is ephemeral, so keep persistent application data in MongoDB or another external store.

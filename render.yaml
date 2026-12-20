@@ -14,7 +14,7 @@ envVarGroups:
         sync: false
 
 services:
-  # One container serves the website/API and runs the Telegram bot and indexer.
+  # One container serves the website/API and Telegram bot; the userbot indexer is optional.
   - type: web
     name: movi4u-api
     runtime: docker
@@ -47,10 +47,6 @@ services:
       - key: BOT_INGEST_KEY
         generateValue: true
       - key: OWNER_ID
-        sync: false
-      - key: TELEGRAM_API_ID
-        sync: false
-      - key: TELEGRAM_API_HASH
         sync: false
       - key: SOURCE_CHECK_TIMEOUT_MS
         value: "10000"

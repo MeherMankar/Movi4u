@@ -22,6 +22,18 @@ export function superviseServices({
   const enabledServiceList = configuredServices.length
     ? serviceList.filter(({ name }) => configuredServices.includes(name))
     : serviceList;
+  const apiId = Number(runtime.env.TELEGRAM_API_ID);
+  const hasUserbotCredentials = Number.isSafeInteger(apiId) && apiId > 0 &&
+    Boolean(runtime.env.TELEGRAM_API_HASH);
+  if (runtime.env.ENABLE_TELEGRAM_INDEXER === "true" && !hasUserbotCredentials) {
+    logger.error("[supervisor] ENABLE_TELEGRAM_INDEXER=true requires TELEGRAM_API_ID and TELEGRAM_API_HASH");
+    runtime.exitCode = 1;
+    return Promise.resolve(1);
+  }
+  const servicesToStart = enabledServiceList.filter(({ name }) =>
+    name !== "indexer" ||
+    (runtime.env.ENABLE_TELEGRAM_INDEXER !== "false" && hasUserbotCredentials),
+  );
 
   const children = [];
   let stopping = false;
@@ -60,14 +72,19 @@ export function superviseServices({
   runtime.once("SIGTERM", () => stopAll(0, "SIGTERM received"));
   runtime.once("SIGINT", () => stopAll(0, "SIGINT received"));
 
-  if (!enabledServiceList.length) {
+  if (!servicesToStart.length) {
     logger.error(`[supervisor] MOVI4U_SERVICES selected no known services: ${configuredServices.join(", ")}`);
     runtime.exitCode = 1;
     resolveCompletion(1);
     return completion;
   }
 
-  for (const service of enabledServiceList) {
+  if (enabledServiceList.some(({ name }) => name === "indexer") &&
+      !servicesToStart.some(({ name }) => name === "indexer")) {
+    logger.log("[supervisor] optional userbot indexer disabled; the bot will index new channel posts");
+  }
+
+  for (const service of servicesToStart) {
     let child;
     try {
       child = spawnProcess(process.execPath, service.args, {

@@ -2,17 +2,17 @@
 
 ## Container exits during startup
 
-The supervisor stops the container if any of the three child processes fails. Check logs for the first child error:
+The supervisor stops the container if a started child process fails. Check logs for the first child error:
 
 - API: MongoDB URI/database name, port, public URL, and owner/signing secrets
 - Bot: `TELEGRAM_BOT_TOKEN` and production `CALLBACK_SIGNING_SECRET`
-- Indexer: `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, and MongoDB connectivity
+- Optional userbot indexer: `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, a `/login` session, and MongoDB connectivity
 
-If the indexer logs that it is waiting for `/login`, sign in to your Telegram account through the bot in a private chat. The indexer will load the session saved by the bot.
+Without API ID/hash credentials the userbot indexer is skipped; the bot still indexes new posts from approved channels where it is an administrator. The Bot API cannot backfill old channel history. To enable `/scan` and `/sync`, configure the optional credentials and sign in through `/login`.
 
 ## Bot does not answer
 
-Confirm the combined container logs `[supervisor] started api, bot, indexer`. Check for an invalid bot token or a Telegram `409` conflict; a `409` means an old or duplicate service is still polling with the same token. Plain URL and forwarded-link ingestion are owner-only and only run in a private chat when the sender ID matches `OWNER_ID`. If forwarded links fail, verify `BOT_INGEST_KEY` is configured and `API_BASE_URL` points to the API's `/api` base.
+Confirm the combined container logs `[supervisor] started api, bot` (and `indexer` only when userbot credentials are configured). Check for an invalid bot token or a Telegram `409` conflict; a `409` means an old or duplicate service is still polling with the same token. Plain URL and forwarded-link ingestion are owner-only and only run in a private chat when the sender ID matches `OWNER_ID`. If forwarded links fail, verify `BOT_INGEST_KEY` is configured and `API_BASE_URL` points to the API's `/api` base. If channel posts are not indexed, confirm the bot is an administrator and the channel is listed by `/channels`.
 
 ## Readiness returns 503
 

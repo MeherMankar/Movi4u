@@ -8,8 +8,9 @@ import QRCode from 'qrcode';
 import { TelegramClient } from 'telegram';
 import { StringSession } from 'telegram/sessions/index.js';
 import { parsePrivateMessageLink, videoExtensionFor } from './importSupport.mjs';
-import { getTelegramChatId, parseChannelInput } from './channelInput.mjs';
+import { parseChannelInput } from './channelInput.mjs';
 import { extractMessageUrls, ingestMessageLinks } from './channelLinks.mjs';
+import { indexBotApiChannelPost } from './botApiChannelIndexer.mjs';
 import { loadUserbotSession, persistUserbotSession } from './userbotSession.mjs';
 import { parseFileName } from './fileParser.mjs';
 import {
@@ -1096,40 +1097,39 @@ bot.command('channels', async (ctx) => {
     return ctx.reply('This command is only available to the configured bot owner in a private chat.');
   }
   try {
-    const client = await getUserbotClient();
-    const dialogs = await client.getDialogs({ limit: 500 });
     const registered = await getAllChannels();
-    const approvedIds = new Set(
-      registered
-        .filter((channel) => channel.enabled === true && channel.indexingEnabled !== false)
-        .map((channel) => String(channel.telegramChannelId || channel.telegramChatId)),
-    );
-    const channels = dialogs
-      .filter((dialog) => dialog.isChannel || dialog.isGroup)
+    const channels = registered
+      .filter((channel) => channel.enabled === true && channel.indexingEnabled !== false)
       .slice(0, 40)
-      .map((dialog) => {
-        const status = approvedIds.has(String(dialog.id)) ? 'Approved' : 'Not approved';
-        return `${status} · ${dialog.title || 'Untitled'} (${dialog.id})`;
-      });
+      .map((channel) =>
+        `Approved · ${channel.title || 'Untitled'} (${channel.telegramChannelId || channel.telegramChatId})`,
+      );
     await ctx.reply(channels.length
-      ? `Accessible channels and groups (only approved ones are scanned):\n${channels.join('\n')}\n\nUse /addchannel, then forward a post or send a channel link, username, or ID to approve one.`
-      : 'No accessible channels or groups were found.');
+      ? `Approved channels (new posts are indexed when the bot is an administrator):\n${channels.join('\n')}\n\nUse /addchannel with a channel ID, username, or link to approve another.`
+      : 'No channels are approved. Add the bot as an administrator in a channel, then use /addchannel with its ID, username, or link.');
   } catch (error) {
     await ctx.reply(`❌ Could not load channels: ${error?.message || 'Unknown error'}`);
   }
 });
 
 async function approveChannel(ctx, input) {
-  const client = await getUserbotClient();
-  const entity = await client.getEntity(input);
-  const chatId = getTelegramChatId(entity);
+  const entity = await ctx.api.getChat(input);
+  if (!['channel', 'supergroup', 'group'].includes(entity.type)) {
+    throw new Error('That Telegram chat is not a channel or group.');
+  }
+  const chatId = String(entity.id);
+  const botAccount = await ctx.api.getMe();
+  const botMember = await ctx.api.getChatMember(entity.id, botAccount.id);
+  if (!['administrator', 'creator'].includes(botMember.status)) {
+    throw new Error('Add the bot as an administrator before approving this chat.');
+  }
   const title = entity.title || `Telegram ${chatId}`;
   const channel = await registerChannel({
     telegramChatId: chatId,
     telegramChannelId: chatId,
     username: entity.username || null,
     title,
-    channelType: chatId.startsWith('-100') ? 'channel' : 'group',
+    channelType: entity.type === 'channel' ? 'channel' : 'group',
     enabled: true,
     indexingEnabled: true,
   });
@@ -1146,13 +1146,13 @@ bot.command('addchannel', async (ctx) => {
       expiresAt: Date.now() + 10 * 60 * 1000,
     });
     return ctx.reply(
-      'Forward any post from the channel, or send its t.me link, @username, or numeric ID (for example -1001234567890). Use /cancel to stop.',
+      'Add the bot as a channel administrator, then send its t.me link, @username, or numeric ID (for example -1001234567890). Use /cancel to stop.',
     );
   }
   pendingChannelApprovals.delete(String(ctx.from.id));
   try {
     const channel = await approveChannel(ctx, input);
-    await ctx.reply(`✅ Approved ${channel.title} (${channel.chatId}) for automatic scanning.`);
+    await ctx.reply(`✅ Approved ${channel.title} (${channel.chatId}). New posts will be indexed while the bot is an administrator.`);
   } catch (error) {
     await ctx.reply(`❌ Could not approve channel: ${error?.message || 'Unknown error'}`);
   }
@@ -1180,18 +1180,61 @@ bot.on('message', async (ctx, next) => {
   const input = parseChannelInput(ctx.message);
   if (!input) {
     return ctx.reply(
-      'I could not identify a channel. Forward a post from it, or send its t.me link, @username, or numeric ID. Use /cancel to stop.',
+      'I could not identify that chat. Send its t.me link, @username, or numeric ID. Use /cancel to stop.',
     );
   }
 
   try {
     const channel = await approveChannel(ctx, input);
     pendingChannelApprovals.delete(userId);
-    await ctx.reply(`✅ Approved ${channel.title} (${channel.chatId}) for automatic scanning.`);
+    await ctx.reply(`✅ Approved ${channel.title} (${channel.chatId}). New posts will be indexed while the bot is an administrator.`);
   } catch (error) {
     await ctx.reply(
-      `❌ Could not approve that channel: ${error?.message || 'Unknown error'}\nTry another post, link, username, or ID, or use /cancel.`,
+      `❌ Could not approve that channel: ${error?.message || 'Unknown error'}\nConfirm the bot is an administrator, then try the link, username, or ID again, or use /cancel.`,
     );
+  }
+});
+
+bot.on('channel_post', async (ctx) => {
+  const message = ctx.channelPost;
+  const chatId = String(message?.chat?.id || '');
+  try {
+    const channels = await getAllChannels();
+    const channel = channels.find((item) =>
+      String(item.telegramChannelId || item.telegramChatId) === chatId &&
+      item.enabled === true &&
+      item.indexingEnabled !== false,
+    );
+    if (!channel) return;
+
+    const filename = message.video?.file_name || message.document?.file_name || '';
+    if (isCamOrTheaterPrint(message.caption, filename)) return;
+
+    const urls = extractMessageUrls(message);
+    if (urls.length) {
+      const outcomes = await ingestMessageLinks(message, {
+        apiBaseUrl: BOT_INGEST_API_BASE_URL,
+        botIngestKey: BOT_INGEST_KEY,
+      });
+      for (const outcome of outcomes) {
+        if (outcome.error) {
+          console.error(`[bot] channel link ingest failed for ${chatId}:${message.message_id}: ${outcome.error}`);
+        } else if (outcome.result?.skipped) {
+          console.warn(`[bot] skipped channel link in ${chatId}:${message.message_id}: ${outcome.result.reason}`);
+        } else if (outcome.result) {
+          console.log(`[bot] ingested channel link from ${chatId}:${message.message_id}: ${outcome.result.title}`);
+        }
+      }
+    }
+
+    const result = await indexBotApiChannelPost(message, channel, { tmdbApiKey: TMDB_KEY || '' });
+    if (result.status === 'indexed') {
+      console.log(`[bot] indexed channel post ${chatId}:${message.message_id} (${result.title})`);
+    } else if (result.status === 'unverified') {
+      console.log(`[bot] skipped unverified title in ${chatId}:${message.message_id}`);
+    }
+  } catch (error) {
+    console.error(`[bot] channel post indexing failed for ${chatId}:${message?.message_id}:`, error?.message || error);
   }
 });
 
@@ -1357,7 +1400,12 @@ bot.command(['removecam', 'removecamrip'], async (ctx) => {
 
 bot.command(['scan', 'sync'], async (ctx) => {
   if (process.env.ENABLE_TELEGRAM_INDEXER === 'false') {
-    return ctx.reply('Telegram indexing is disabled. Enable the indexer before queueing a scan.');
+    return ctx.reply('Historical scanning is disabled. The bot still indexes new posts in approved channels.');
+  }
+  if (!Number.isSafeInteger(USERBOT_API_ID) || USERBOT_API_ID <= 0 || !USERBOT_API_HASH) {
+    return ctx.reply(
+      'The Bot API automatically indexes new posts. Historical /scan and /sync require the optional userbot; set TELEGRAM_API_ID and TELEGRAM_API_HASH, then use /login.',
+    );
   }
   if (ctx.chat.type !== 'private') {
     return ctx.reply('Use /scan or /sync in a private chat to protect the indexing workflow.');
@@ -1367,6 +1415,10 @@ bot.command(['scan', 'sync'], async (ctx) => {
   }
 
   try {
+    const userbotSession = await loadUserbotSession(USERBOT_SESSION, USERBOT_SESSION_FILE, userbotSessionPersistence);
+    if (!userbotSession) {
+      return ctx.reply('The bot indexes new posts automatically. Use /login to enable optional userbot history scans.');
+    }
     const command = ctx.message?.text?.split(/\s+/, 1)[0]?.split('@', 1)[0].toLowerCase();
     const jobType = command === '/sync' ? 'sync' : 'full';
     const channels = (await getAllChannels()).filter((channel) =>
