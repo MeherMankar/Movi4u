@@ -62,12 +62,12 @@ test("catalog and movie detail route render with mocked API", async ({ page }) =
   await expect(page.getByRole("button", { name: "No authorized source" })).toBeDisabled();
 });
 
-test("centers the incomplete final row of catalog cards", async ({ page }) => {
+test("catalog pages use complete seven-card rows", async ({ page }) => {
   await page.route("**/api/indexed-media*", async (route) => {
     await route.fulfill({
       contentType: "application/json",
       body: JSON.stringify({
-        results: Array.from({ length: 13 }, (_, index) => ({
+        results: Array.from({ length: 14 }, (_, index) => ({
           id: `media-${index + 1}`,
           tmdbId: null,
           mediaType: "movie",
@@ -77,7 +77,7 @@ test("centers the incomplete final row of catalog cards", async ({ page }) => {
           sourceCount: 1,
         })),
         page: 1,
-        totalPages: 8,
+        totalPages: 11,
         totalResults: 153,
       }),
     });
@@ -96,8 +96,8 @@ test("centers the incomplete final row of catalog cards", async ({ page }) => {
 
   const grid = page.locator('[aria-label="Indexed media catalog"]');
   const cards = grid.locator(".m4u-card");
-  await expect(cards).toHaveCount(13);
-  await expect(page.getByText("Page 1 of 8")).toBeVisible();
+  await expect(cards).toHaveCount(14);
+  await expect(page.getByText("Page 1 of 11")).toBeVisible();
 
   const layout = await grid.evaluate((element) => {
     const gridRect = element.getBoundingClientRect();
@@ -113,7 +113,7 @@ test("centers the incomplete final row of catalog cards", async ({ page }) => {
   });
 
   expect(layout.firstRowCount).toBe(7);
-  expect(layout.lastRowCount).toBe(6);
+  expect(layout.lastRowCount).toBe(7);
   expect(Math.abs(layout.lastRowCenter - layout.gridCenter)).toBeLessThan(2);
 });
 
