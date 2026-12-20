@@ -9,7 +9,7 @@ router.get("/indexed-media", async (req, res) => {
   const query  = typeof req.query.query === "string" ? req.query.query : "";
   const pageValue = typeof req.query.page === "string" ? req.query.page : "1";
   const page   = /^\d+$/.test(pageValue) ? Number(pageValue) : Number.NaN;
-  const limit  = typeof req.query.limit === "string" ? Math.min(100, Math.max(1, Number(req.query.limit) || 14)) : 14;
+  const limit  = typeof req.query.limit === "string" ? Math.min(100, Math.max(1, Number(req.query.limit) || 35)) : 35;
   const year   = typeof req.query.year === "string" ? req.query.year : "";
 
   if (type && type !== "movie" && type !== "tv") {

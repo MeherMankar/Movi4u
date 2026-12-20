@@ -211,7 +211,7 @@ export default function DiscoverHome() {
     async function loadCatalog() {
       setLoading(true);
       setError("");
-      const params = new URLSearchParams({ page: String(page), limit: "14" });
+      const params = new URLSearchParams({ page: String(page), limit: "35" });
       if (type) params.set("type", type);
       if (query) params.set("query", query);
       if (filters.quality) params.set("quality", filters.quality);

@@ -62,12 +62,12 @@ test("catalog and movie detail route render with mocked API", async ({ page }) =
   await expect(page.getByRole("button", { name: "No authorized source" })).toBeDisabled();
 });
 
-test("catalog pages use complete seven-card rows", async ({ page }) => {
+test("catalog pages use five complete seven-card rows", async ({ page }) => {
   await page.route("**/api/indexed-media*", async (route) => {
     await route.fulfill({
       contentType: "application/json",
       body: JSON.stringify({
-        results: Array.from({ length: 14 }, (_, index) => ({
+        results: Array.from({ length: 35 }, (_, index) => ({
           id: `media-${index + 1}`,
           tmdbId: null,
           mediaType: "movie",
@@ -77,8 +77,8 @@ test("catalog pages use complete seven-card rows", async ({ page }) => {
           sourceCount: 1,
         })),
         page: 1,
-        totalPages: 11,
-        totalResults: 153,
+        totalPages: 5,
+        totalResults: 175,
       }),
     });
   });
@@ -96,8 +96,8 @@ test("catalog pages use complete seven-card rows", async ({ page }) => {
 
   const grid = page.locator('[aria-label="Indexed media catalog"]');
   const cards = grid.locator(".m4u-card");
-  await expect(cards).toHaveCount(14);
-  await expect(page.getByText("Page 1 of 11")).toBeVisible();
+  await expect(cards).toHaveCount(35);
+  await expect(page.getByText("Page 1 of 5")).toBeVisible();
 
   const layout = await grid.evaluate((element) => {
     const gridRect = element.getBoundingClientRect();
@@ -105,15 +105,22 @@ test("catalog pages use complete seven-card rows", async ({ page }) => {
       const rect = card.getBoundingClientRect();
       return { x: rect.x, y: rect.y, width: rect.width };
     });
-    const firstRowY = cards[0].y;
-    const firstRowCount = cards.filter((card) => Math.abs(card.y - firstRowY) < 1).length;
-    const lastRow = cards.slice(firstRowCount);
-    const lastRowCenter = (lastRow[0].x + lastRow[lastRow.length - 1].x + lastRow[lastRow.length - 1].width) / 2;
-    return { firstRowCount, lastRowCount: lastRow.length, lastRowCenter, gridCenter: gridRect.x + gridRect.width / 2 };
+    const rows = new Map<number, typeof cards>();
+    for (const card of cards) {
+      const rowKey = Math.round(card.y);
+      const nearKey = [...rows.keys()].find((key) => Math.abs(key - rowKey) < 2);
+      const key = nearKey ?? rowKey;
+      rows.set(key, [...(rows.get(key) || []), card]);
+    }
+    const rowCounts = [...rows.values()].map((row) => row.length);
+    const lastRow = [...rows.values()].at(-1) || [];
+    const lastRowCenter = lastRow.length
+      ? (lastRow[0].x + lastRow[lastRow.length - 1].x + lastRow[lastRow.length - 1].width) / 2
+      : 0;
+    return { rowCounts, lastRowCenter, gridCenter: gridRect.x + gridRect.width / 2 };
   });
 
-  expect(layout.firstRowCount).toBe(7);
-  expect(layout.lastRowCount).toBe(7);
+  expect(layout.rowCounts).toEqual([7, 7, 7, 7, 7]);
   expect(Math.abs(layout.lastRowCenter - layout.gridCenter)).toBeLessThan(2);
 });
 
