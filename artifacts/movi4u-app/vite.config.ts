@@ -43,6 +43,13 @@ export default defineConfig({
   build: {
     outDir: path.resolve(import.meta.dirname, "dist/public"),
     emptyOutDir: true,
+    modulePreload: {
+      resolveDependencies(_filename, dependencies, { hostType }) {
+        if (hostType !== "html") return dependencies;
+        const lazyChunks = /\/(?:movi-player|MovieDetail|TvDetail|SeasonEpisodes|OwnerDashboard)-/;
+        return dependencies.filter((dependency) => !lazyChunks.test(dependency));
+      },
+    },
     rollupOptions: {
       output: {
         manualChunks(id) {

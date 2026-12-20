@@ -21,6 +21,31 @@ import { groupSourcesByQuality, pickRandomSource, sourceQuality } from './lib/so
 const API_BASE = '/api';
 const MoviPlayer = lazy(() => import('movi-player/react/slim').then((module) => ({ default: module.MoviPlayer })));
 
+let webTorrentPromise: Promise<any> | null = null;
+
+function loadWebTorrent(): Promise<any> {
+  const existing = (window as any).WebTorrent;
+  if (existing) return Promise.resolve(existing);
+  if (!webTorrentPromise) {
+    webTorrentPromise = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = 'https://cdn.jsdelivr.net/npm/webtorrent@2/webtorrent.min.js';
+      script.async = true;
+      script.onload = () => {
+        const constructor = (window as any).WebTorrent;
+        if (constructor) resolve(constructor);
+        else reject(new Error('WebTorrent loaded without exposing its client.'));
+      };
+      script.onerror = () => reject(new Error('Could not load WebTorrent.'));
+      document.head.appendChild(script);
+    }).catch((error) => {
+      webTorrentPromise = null;
+      throw error;
+    });
+  }
+  return webTorrentPromise;
+}
+
 function importedVideoMimeType(source: string): string {
   const extension = source.split('.').pop()?.toLowerCase() || '';
   return ({
@@ -836,6 +861,7 @@ interface PlayerProps {
   year: string;
   canP2P: boolean;
   p2pActive: boolean;
+  p2pMessage: string;
   p2pProgress: number;
   p2pSpeed: number;
   onP2P?: () => void;
@@ -869,7 +895,7 @@ interface PlayerProps {
 function CinePlayer(props: PlayerProps) {
   const {
     mediaId, playbackToken, hlsSrc, directSrc, directMimeType, p2pVideoRef, poster, backdrop, title, year,
-    canP2P, p2pActive, p2pProgress, p2pSpeed, onP2P, qualities, activeQ, onQuality,
+    canP2P, p2pActive, p2pMessage, p2pProgress, p2pSpeed, onP2P, qualities, activeQ, onQuality,
     isTV, currentSeason, currentEpisode, hasNextEpisode, onNextEpisode, onOpenEpisodes,
     showEpisodePanel, tmdbId, onSelectEpisode, onCloseEpisodePanel,
     autoFullscreen, onAutoFsDone,
@@ -1639,6 +1665,11 @@ function CinePlayer(props: PlayerProps) {
           </div>
         </div>
       )}
+      {p2pMessage && (
+        <div className="watch-p2p-message" role="status">
+          {p2pMessage}
+        </div>
+      )}
 
       {/* Top overlay inside player */}
       <div className={`watch-player-topbar${controlsVisible && !controlsLocked ? ' is-visible' : ''}`}>
@@ -1917,6 +1948,7 @@ export default function App() {
 
   const [canP2P, setCanP2P] = useState(false);
   const [p2pActive, setP2pActive] = useState(false);
+  const [p2pMessage, setP2pMessage] = useState('');
   const [p2pProg, setP2pProg] = useState(0);
   const [p2pSpeed, setP2pSpeed] = useState(0);
   const [qualities, setQualities] = useState<Torrent[]>([]);
@@ -2209,9 +2241,17 @@ export default function App() {
 
   const hasNextEpisode = isTV && (currentEpisode < totalEpisodes || currentSeason < totalSeasons);
 
-  const startP2P = useCallback((torrent: Torrent) => {
-    const WT = (window as any).WebTorrent;
-    if (!WT) return;
+  const startP2P = useCallback(async (torrent: Torrent) => {
+    setP2pMessage('Loading peer-to-peer support…');
+    let WT;
+    try {
+      WT = await loadWebTorrent();
+    } catch (error) {
+      console.error('[peer-to-peer]', error);
+      setP2pMessage('Peer-to-peer support could not load. Please try again.');
+      return;
+    }
+    setP2pMessage('');
     if (wtRef.current) { try { wtRef.current.destroy(); } catch (_) {} }
     setP2pActive(true);
     setP2pProg(0);
@@ -2294,6 +2334,7 @@ export default function App() {
                   year={resolvedYear}
                   canP2P={canP2P}
                   p2pActive={p2pActive}
+                  p2pMessage={p2pMessage}
                   p2pProgress={p2pProg}
                   p2pSpeed={p2pSpeed}
                   onP2P={triggerP2P}
