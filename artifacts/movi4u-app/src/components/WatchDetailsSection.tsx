@@ -62,7 +62,8 @@ export interface WatchDetailMeta {
     score: number;
     strongKeywordMatch: boolean;
     ambiguousKeywordMatch: boolean;
-    action: "allow" | "review";
+    action: "allow" | "review" | "reject";
+    flaggedCount?: number;
   };
 }
 

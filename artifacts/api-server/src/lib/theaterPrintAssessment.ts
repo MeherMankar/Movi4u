@@ -16,7 +16,11 @@ export interface TheaterPrintAssessment {
   ambiguousKeywordMatch: boolean;
   ottBeforeOrNearTheatrical: boolean;
   ottTheatricalGapDays: number | null;
-  action: "allow" | "review";
+  keywordFlag: boolean;
+  ottTimingFlag: boolean;
+  theatricalTimingFlag: boolean;
+  flaggedCount: number;
+  action: "allow" | "review" | "reject";
 }
 
 function validDate(value?: string | null): Date | null {
@@ -43,7 +47,8 @@ export function assessTheaterPrint(input: TheaterPrintAssessmentInput): TheaterP
     gapDays = Math.round((ott.getTime() - theatrical.getTime()) / 86_400_000);
     if (gapDays >= 30) score += 15;
   }
-  if (ott && ott.getTime() > now.getTime()) {
+  const ottTimingFlag = Boolean(ott && ott.getTime() > now.getTime());
+  if (ottTimingFlag) {
     ottBeforeOrNearTheatrical = true;
     score += 15;
   }
@@ -53,12 +58,26 @@ export function assessTheaterPrint(input: TheaterPrintAssessmentInput): TheaterP
     score += 10;
   }
 
+  const theatricalTimingFlag = Boolean(
+    theatrical &&
+    now.getTime() >= theatrical.getTime() &&
+    now.getTime() - theatrical.getTime() <= 365 * 86_400_000,
+  );
+  const keywordFlag = strongKeywordMatch || ambiguousKeywordMatch;
+  const flaggedCount = [keywordFlag, ottTimingFlag, theatricalTimingFlag].filter(Boolean).length;
+  const action: TheaterPrintAssessment["action"] =
+    strongKeywordMatch || flaggedCount >= 2 ? "reject" : score >= 50 ? "review" : "allow";
+
   return {
     score: Math.min(100, score),
     strongKeywordMatch,
     ambiguousKeywordMatch,
     ottBeforeOrNearTheatrical,
     ottTheatricalGapDays: gapDays,
-    action: score >= 50 ? "review" : "allow",
+    keywordFlag,
+    ottTimingFlag,
+    theatricalTimingFlag,
+    flaggedCount,
+    action,
   };
 }

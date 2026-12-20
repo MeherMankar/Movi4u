@@ -26,7 +26,6 @@ import { bypassUrl } from "../lib/bypassClient";
 import {
   extractVideoContainer,
   extractVideoQuality,
-  isCamOrTheaterPrint,
   parseReportedFileSize,
 } from "../lib/sourceMetadata";
 import {
@@ -40,6 +39,7 @@ import {
 } from "@workspace/db/mongo";
 import { assertPublicDestination, DirectMediaAdapter } from "../lib/sourceAdapters";
 import { scoreTmdbTitle, selectTmdbMatch } from "../lib/tmdbMatch";
+import { assessTheaterPrint } from "../lib/theaterPrintAssessment";
 import { createPlaybackToken, getPlaybackSessionTtlSeconds } from "../lib/playbackToken";
 import { createPlaybackSession } from "@workspace/db/mongo";
 import { createHash } from "node:crypto";
@@ -70,6 +70,43 @@ function requireBotKey(req: Request, res: Response, next: () => void): void {
 const TMDB_BASE = "https://api.themoviedb.org/3";
 const TMDB_KEY = process.env.TMDB_API_KEY ?? "";
 const TMDB_IMG = "https://image.tmdb.org/t/p/w500";
+const WATCHMODE_BASE = "https://api.watchmode.com/v1";
+
+async function watchmodeOttReleaseDate(tmdbId: number, type: "movie" | "tv", region: string): Promise<string | null> {
+  const apiKey = process.env.WATCHMODE_API_KEY || process.env.WATCHMODE_KEY;
+  if (!apiKey) return null;
+  const searchUrl = new URL(`${WATCHMODE_BASE}/search/`);
+  searchUrl.searchParams.set("search_field", type === "tv" ? "tmdb_tv_id" : "tmdb_movie_id");
+  searchUrl.searchParams.set("search_value", String(tmdbId));
+  const searchResponse = await fetch(searchUrl, {
+    headers: { "X-API-Key": apiKey },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!searchResponse.ok) return null;
+  const search = await searchResponse.json() as { title_results?: Array<{ id?: number; tmdb_id?: number }> };
+  const title = (search.title_results || []).find((item) => Number(item.tmdb_id) === tmdbId) || search.title_results?.[0];
+  if (!title?.id) return null;
+
+  const end = new Date();
+  end.setUTCFullYear(end.getUTCFullYear() + 5);
+  const releasesUrl = new URL(`${WATCHMODE_BASE}/title-release-dates`);
+  releasesUrl.searchParams.set("start_date", "1900-01-01");
+  releasesUrl.searchParams.set("end_date", end.toISOString().slice(0, 10));
+  releasesUrl.searchParams.set("regions", region);
+  const releasesResponse = await fetch(releasesUrl, {
+    headers: { "X-API-Key": apiKey },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!releasesResponse.ok) return null;
+  const releases = await releasesResponse.json() as Array<Record<string, unknown>>;
+  return releases
+    .filter((release) =>
+      Number(release.id) === Number(title.id) &&
+      (release.type === "streaming_movie_release" || release.type === "streaming_tv_season_release"))
+    .map((release) => String(release.release_date || ""))
+    .filter(Boolean)
+    .sort()[0] || null;
+}
 
 async function tmdbSearch(query: string, type: "movie" | "tv", year?: number): Promise<TmdbResult[]> {
   if (!TMDB_KEY) throw new Error("TMDB_API_KEY is not configured.");
@@ -247,13 +284,6 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
     bypassResult.title,
     ...bypassResult.links.flatMap((link) => [link.fileName, link.name, link.quality]),
   ];
-  if (isCamOrTheaterPrint(...releaseMetadata)) {
-    res.status(422).json({
-      error: "Cam and theatrical-print releases are not added to the catalog.",
-    });
-    return;
-  }
-
   // ── 2. Auto-detect TMDB ───────────────────────────────────────────────────
   let tmdb: TmdbResult | null = null;
   let tmdbType: "movie" | "tv" = mediaType;
@@ -288,6 +318,31 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
       error: "No confident TMDB match was found; this link was not added to the catalog.",
     });
     return;
+  }
+
+  if (process.env.WATCHMODE_API_KEY || process.env.WATCHMODE_KEY) {
+    try {
+      const ottReleaseDate = await watchmodeOttReleaseDate(
+        tmdb.id,
+        tmdbType,
+        String(process.env.WATCHMODE_REGION || "US").toUpperCase(),
+      );
+      const theatricalDate = tmdbType === "movie" ? (tmdb.release_date || null) : null;
+      const assessment = assessTheaterPrint({
+        filename: releaseMetadata.filter((value): value is string => typeof value === "string").join(" "),
+        theatricalDate,
+        ottReleaseDate,
+      });
+      if (assessment.action === "reject") {
+        res.status(422).json({
+          error: "Cam/theatrical-print risk was too high; this title was not added to the catalog.",
+          theaterPrintAssessment: assessment,
+        });
+        return;
+      }
+    } catch (error) {
+      console.warn("[bot ingest] theater-print assessment failed:", error instanceof Error ? error.message : error);
+    }
   }
 
   // ── 3. Build mediaItem fields ──────────────────────────────────────────────
