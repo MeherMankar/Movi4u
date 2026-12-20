@@ -51,7 +51,7 @@ Push the branch containing these changes to Heroku:
 git push heroku HEAD:main
 ```
 
-The Node.js buildpack runs the workspace build and the `heroku-postbuild` hook, which copies the compiled UI into the API's static directory. The `Procfile` then starts the combined services. Check startup with:
+The Node.js buildpack runs `heroku-postbuild`. That script explicitly runs the workspace build before copying the compiled UI into the API's static directory. The `Procfile` then starts the combined services. Check startup with:
 
 ```sh
 heroku logs --tail --app <app-name>

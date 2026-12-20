@@ -56,7 +56,7 @@ test("Heroku buildpack builds and starts the combined app", async () => {
   const packageJson = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
   const copyFrontend = await readFile(new URL("./copyFrontend.mjs", import.meta.url), "utf8");
   assert.match(procfile, /^web: node scripts\/startServices\.mjs$/m);
-  assert.equal(packageJson.scripts["heroku-postbuild"], "node scripts/copyFrontend.mjs");
+  assert.equal(packageJson.scripts["heroku-postbuild"], "pnpm run build && node scripts/copyFrontend.mjs");
   assert.match(copyFrontend, /artifacts", "movi4u-app", "dist", "public/);
   assert.match(copyFrontend, /artifacts", "api-server", "dist", "public/);
 });
