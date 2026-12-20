@@ -28,6 +28,7 @@ node_modules
 # Telegram sessions and generated auth state
 *.session
 *.session-journal
+telegram-userbot-session.txt
 telegram-userbot.session*
 
 # local test and browser artifacts

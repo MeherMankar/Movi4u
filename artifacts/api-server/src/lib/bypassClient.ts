@@ -48,6 +48,10 @@ export type BypassResponse = BypassResult | BypassError;
 const BYPASS_API_BASE = process.env.BYPASS_API_URL?.replace(/\/$/, "") ?? "https://api.betafiles.qzz.io";
 const BYPASS_API_KEY = process.env.BYPASS_API_KEY ?? "";
 const BYPASS_TIMEOUT_MS = Number(process.env.BYPASS_TIMEOUT_MS ?? 30_000);
+const BYPASS_CIRCUIT_FAILURES = Math.max(2, Number(process.env.BYPASS_CIRCUIT_FAILURES ?? 3));
+const BYPASS_CIRCUIT_COOLDOWN_MS = Math.max(1000, Number(process.env.BYPASS_CIRCUIT_COOLDOWN_MS ?? 30_000));
+let bypassCircuitFailures = 0;
+let bypassCircuitOpenUntil = 0;
 const BYPASS_SERVICE_HOST_LABELS = new Set([
   "akirabox",
   "buzzheavier",
@@ -167,18 +171,41 @@ export async function bypassUrl(url: string, opts: { force?: boolean } = {}): Pr
   if (!BYPASS_API_KEY) {
     throw new Error("BYPASS_API_KEY is not configured.");
   }
+  if (bypassCircuitOpenUntil > Date.now()) {
+    throw new Error("Bypass API circuit is open temporarily.");
+  }
+  if (bypassCircuitOpenUntil > 0 && bypassCircuitOpenUntil <= Date.now()) {
+    bypassCircuitOpenUntil = 0;
+  }
 
   const body = JSON.stringify({ url, force: opts.force ?? false });
 
-  const response = await fetch(`${BYPASS_API_BASE}/api/bypass`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-API-Key": BYPASS_API_KEY,
-    },
-    body,
-    signal: AbortSignal.timeout(BYPASS_TIMEOUT_MS),
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${BYPASS_API_BASE}/api/bypass`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-API-Key": BYPASS_API_KEY,
+      },
+      body,
+      signal: AbortSignal.timeout(BYPASS_TIMEOUT_MS),
+    });
+  } catch (error) {
+    bypassCircuitFailures += 1;
+    if (bypassCircuitFailures >= BYPASS_CIRCUIT_FAILURES) {
+      bypassCircuitOpenUntil = Date.now() + BYPASS_CIRCUIT_COOLDOWN_MS;
+    }
+    throw error;
+  }
+  if (!response.ok && [429, 502, 503, 504].includes(response.status)) {
+    bypassCircuitFailures += 1;
+    if (bypassCircuitFailures >= BYPASS_CIRCUIT_FAILURES) {
+      bypassCircuitOpenUntil = Date.now() + BYPASS_CIRCUIT_COOLDOWN_MS;
+    }
+  } else {
+    bypassCircuitFailures = 0;
+  }
 
   let raw: Record<string, unknown>;
   try {

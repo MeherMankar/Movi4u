@@ -19,11 +19,13 @@ import botIngestRouter from "./botIngest";
 import indexedMediaRouter from "./indexedMedia";
 import subtitlesRouter from "./subtitles";
 import ownerDashboardRouter from "./ownerDashboard";
+import playbackTelemetryRouter from "./playbackTelemetry";
 
 const router: IRouter = Router();
 
 router.use(healthRouter);
 router.use(authRouter);
+router.use(playbackTelemetryRouter);
 router.use(indexingRouter);
 router.use(directStreamRouter);
 router.use(streamProxyRouter);

@@ -2,6 +2,8 @@ import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
 import { TelegramClient } from "telegram";
 import { StringSession } from "telegram/sessions/index.js";
+import { writeFile } from "node:fs/promises";
+import path from "node:path";
 
 const apiId = Number(process.env.TELEGRAM_API_ID);
 const apiHash = process.env.TELEGRAM_API_HASH;
@@ -22,8 +24,10 @@ try {
     onError: (error) => console.error("Telegram login failed:", error.message),
   });
 
-  console.log("\nUserbot session (store as TELEGRAM_USERBOT_SESSION; never share it):\n");
-  console.log(client.session.save());
+  const exportPath = path.resolve("telegram-userbot-session.txt");
+  await writeFile(exportPath, `${client.session.save()}\n`, { encoding: "utf8", mode: 0o600 });
+  console.log(`\nLogin succeeded. A protected local session export was written to:\n${exportPath}`);
+  console.log("Store it as TELEGRAM_USERBOT_SESSION, remove the file after use, and never share or commit it.");
 } finally {
   terminal.close();
   await client.disconnect();

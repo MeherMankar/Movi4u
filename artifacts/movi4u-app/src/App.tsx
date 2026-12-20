@@ -988,6 +988,33 @@ function CinePlayer(props: PlayerProps) {
     }).catch(() => {});
   };
 
+  const sendPlaybackTelemetry = useCallback((
+    event: "startup" | "waiting" | "playing" | "error" | "qualitychange",
+    details: { quality?: string; auto?: boolean; positionSeconds?: number } = {},
+  ) => {
+    const csrf = document.cookie.split('; ').find((entry) => entry.startsWith('movi4u_csrf='))?.split('=')[1] || '';
+    void fetch(`${API_BASE}/playback/telemetry`, {
+      method: "POST",
+      credentials: "include",
+      keepalive: true,
+      headers: {
+        "Content-Type": "application/json",
+        ...(csrf ? { "X-CSRF-Token": csrf } : {}),
+      },
+      body: JSON.stringify({
+        mediaId,
+        sourceId: activeRegisteredSource?.id,
+        event,
+        ...details,
+      }),
+    }).catch(() => {});
+  }, [mediaId, activeRegisteredSource?.id]);
+
+  useEffect(() => {
+    if (!mediaId) return;
+    sendPlaybackTelemetry("startup");
+  }, [mediaId, sendPlaybackTelemetry]);
+
   const src = hlsSrc
     ? { src: hlsSrc, type: 'application/vnd.apple.mpegurl' }
     : directSrc
@@ -1126,11 +1153,13 @@ function CinePlayer(props: PlayerProps) {
     const onWaiting = () => {
       if (!bufferingRef.current) autoBufferRecoveryAttemptedRef.current = false;
       bufferingRef.current = true;
+      sendPlaybackTelemetry("waiting", { positionSeconds: player.currentTime });
     };
     const onPlaying = () => {
       bufferingRef.current = false;
       autoBufferRecoveryAttemptedRef.current = false;
       autoBufferRecoveryRetriesRef.current = 0;
+      sendPlaybackTelemetry("playing", { positionSeconds: player.currentTime });
     };
     const onAutoQualityClick = (event: Event) => {
       const target = event.target;
@@ -1150,6 +1179,11 @@ function CinePlayer(props: PlayerProps) {
         : qualityRenditions.filter((item) => item.height === detail?.height).length === 1
         ? qualityRenditions.find((item) => item.height === detail?.height)
         : undefined;
+      sendPlaybackTelemetry("qualitychange", {
+        quality: detail?.label || (detail?.height ? `${detail.height}p` : undefined),
+        auto: detail?.auto,
+        positionSeconds: player.currentTime,
+      });
       if (rendition) onRegisteredRenditionActive(rendition);
     };
     player.addEventListener('waiting', onWaiting);
@@ -1162,7 +1196,7 @@ function CinePlayer(props: PlayerProps) {
       player.removeEventListener('qualitychange', onQualityChange);
       root?.removeEventListener('click', onAutoQualityClick, true);
     };
-  }, [onRegisteredRenditionActive, qualityRenditions, runtimeMinutes]);
+  }, [onRegisteredRenditionActive, qualityRenditions, runtimeMinutes, sendPlaybackTelemetry]);
 
   useEffect(() => {
     const player = playerRef.current;

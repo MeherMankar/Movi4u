@@ -15,6 +15,7 @@ import {
   getOwnerUsersPage,
   revokeUserAuthSessions,
   setUserSuspended,
+  cleanupOrphanedMediaReferences,
 } from "@workspace/db/mongo";
 import { logger } from "../lib/logger";
 
@@ -186,6 +187,24 @@ router.post("/owner/users/:id/sessions/revoke", requireAuth, requireOwner, async
   } catch (error) {
     logger.error({ err: error instanceof Error ? error.message : String(error) }, "owner session revocation failed");
     return res.status(502).json({ error: "Could not revoke sessions." });
+  }
+});
+
+router.post("/owner/media/references/cleanup-orphans", requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
+  try {
+    const result = await cleanupOrphanedMediaReferences();
+    await createAdminAuditLog({
+      actorId: req.authUser?.id,
+      action: "media.references.cleanup_orphans",
+      targetType: "media",
+      targetId: "orphans",
+      outcome: "success",
+      metadata: result,
+    });
+    res.json(result);
+  } catch (error) {
+    logger.error({ err: error instanceof Error ? error.message : String(error) }, "orphan media reference cleanup failed");
+    res.status(502).json({ error: "Could not clean orphaned media references." });
   }
 });
 

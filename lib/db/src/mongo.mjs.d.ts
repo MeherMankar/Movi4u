@@ -94,6 +94,8 @@ export function revokeUserAuthSessions(userId: string): Promise<number>;
 export function createAdminAuditLog(input: Record<string, unknown>): Promise<Record<string, unknown> | null>;
 export function getAdminAuditLogs(options?: Record<string, unknown>): Promise<{ logs: Record<string, unknown>[]; page: number; pageSize: number; total: number; totalPages: number }>;
 export function createPlaybackFailure(input: Record<string, unknown>): Promise<Record<string, unknown> | null>;
+export function createPlaybackTelemetry(input: Record<string, unknown>): Promise<Record<string, unknown> | null>;
+export function cleanupOrphanedMediaReferences(): Promise<{ orphanMediaIds: string[]; deletedSources: number; deletedReferences: number }>;
 export function getPlaybackFailures(options?: Record<string, unknown>): Promise<{ failures: Record<string, unknown>[]; summary: Array<{ category: string; count: number }>; page: number; pageSize: number; total: number; totalPages: number }>;
 export function getOwnerMediaCatalogue(options?: Record<string, unknown>): Promise<{ media: Record<string, unknown>[]; page: number; pageSize: number; total: number; totalPages: number }>;
 export function getOwnerMediaSourcesPage(options?: Record<string, unknown>): Promise<{ sources: Record<string, unknown>[]; page: number; pageSize: number; total: number; totalPages: number }>;
