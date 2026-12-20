@@ -132,6 +132,7 @@ interface RegisteredSourceOption {
 interface RegisteredQualityRendition {
   source: RegisteredSourceOption;
   src: string;
+  fallbackSrc?: string | null;
   mimeType: string;
   playbackToken: string;
   height: number;
@@ -274,22 +275,14 @@ async function authorizeRegisteredSource(
     return null;
   }
 
-  // Direct sources must stay on the hoster's URL; only Telegram requires the API stream.
   const directPlay = playback.directPlay as { url: string; mimeType: string | null; supportsRange: boolean } | null | undefined;
-  let src: string;
-  if (directProvider) {
-    if (!directPlay?.url) {
-      console.warn(`Source ${source.id} is not approved for direct browser playback.`);
-      return null;
-    }
-    src = directPlay.url;
-  } else {
-    src = `${API_BASE}${streamUrl.replace(/^\/api/, '')}`;
-  }
+  const relaySrc = new URL(streamUrl, window.location.origin).toString();
+  const src = directProvider && directPlay?.url ? directPlay.url : relaySrc;
 
   return {
     source: { ...activeSource, supportsStreaming: true },
     src,
+    fallbackSrc: directProvider && directPlay?.url ? relaySrc : null,
     mimeType: playback.mimeType || 'video/mp4',
     playbackToken: typeof playback.playbackToken === 'string' ? playback.playbackToken : '',
     height: registeredSourceHeight(activeSource),
@@ -869,6 +862,7 @@ interface PlayerProps {
   qualityRenditions: RegisteredQualityRendition[];
   runtimeMinutes: number | null;
   onRegisteredRenditionActive: (rendition: RegisteredQualityRendition) => void;
+  onRegisteredSourceRelayFallback: (sourceIds: string[], activeFallbackSrc: string) => void;
   onRegisteredSourceSelect: (source: RegisteredSourceOption) => Promise<boolean> | boolean | void;
 }
 
@@ -883,7 +877,7 @@ function CinePlayer(props: PlayerProps) {
     onPlaybackUpdate,
     onRetry,
     registeredSources, activeRegisteredSource, qualityRenditions, runtimeMinutes,
-    onRegisteredRenditionActive, onRegisteredSourceSelect,
+    onRegisteredRenditionActive, onRegisteredSourceRelayFallback, onRegisteredSourceSelect,
   } = props;
 
   const playerRef = useRef<MoviElement>(null);
@@ -894,6 +888,7 @@ function CinePlayer(props: PlayerProps) {
   const [lockControlTarget, setLockControlTarget] = useState<HTMLElement | null>(null);
   const failedSourceIdsRef = useRef(new Set<string>());
   const failedSourceQualityRef = useRef('');
+  const relayFallbackAttemptedSourceIdsRef = useRef(new Set<string>());
   const sourceFallbackInProgressRef = useRef(false);
   const softwareAttemptedSourceIdRef = useRef<string | null>(null);
   const [playbackError, setPlaybackError] = useState(false);
@@ -1357,6 +1352,10 @@ function CinePlayer(props: PlayerProps) {
     softwareAttemptedSourceIdRef.current = null;
   }, [activeRegisteredSource?.id]);
 
+  useEffect(() => {
+    relayFallbackAttemptedSourceIdsRef.current.clear();
+  }, [mediaId, currentSeason, currentEpisode]);
+
   const handleSourcePlaybackError = useCallback(() => {
     if (sourceFallbackInProgressRef.current || !activeRegisteredSource) {
       if (!activeRegisteredSource) setPlaybackError(true);
@@ -1410,8 +1409,40 @@ function CinePlayer(props: PlayerProps) {
       return;
     }
 
+    const relayFallbacks = qualityRenditions.filter((rendition) =>
+      rendition.fallbackSrc &&
+      !relayFallbackAttemptedSourceIdsRef.current.has(rendition.source.id)
+    );
+    if (relayFallbacks.length) {
+      const activeFallback = relayFallbacks.find((rendition) =>
+        rendition.source.id === activeSourceId
+      ) || relayFallbacks[0];
+      const fallbackSrc = activeFallback.fallbackSrc;
+      if (fallbackSrc) {
+        for (const rendition of qualityRenditions) {
+          if (rendition.fallbackSrc) {
+            relayFallbackAttemptedSourceIdsRef.current.add(rendition.source.id);
+          }
+        }
+        onRegisteredSourceRelayFallback(
+          qualityRenditions
+            .filter((rendition) => rendition.fallbackSrc)
+            .map((rendition) => rendition.source.id),
+          fallbackSrc,
+        );
+        setPlaybackError(false);
+        console.warn('Direct playback failed; retrying authorized sources through the API stream relay.');
+        return;
+      }
+    }
+
     handleSourcePlaybackError();
-  }, [activeRegisteredSource?.id, handleSourcePlaybackError]);
+  }, [
+    activeRegisteredSource?.id,
+    handleSourcePlaybackError,
+    onRegisteredSourceRelayFallback,
+    qualityRenditions,
+  ]);
 
   const reportPlaybackProgress = useCallback((completed = false) => {
     const player = p2pActive ? p2pVideoRef.current : playerRef.current;
@@ -1598,6 +1629,7 @@ function CinePlayer(props: PlayerProps) {
               onClick={() => {
                 failedSourceIdsRef.current.clear();
                 sourceFallbackInProgressRef.current = false;
+                relayFallbackAttemptedSourceIdsRef.current.clear();
                 setPlaybackError(false);
                 onRetry();
               }}
@@ -2077,6 +2109,19 @@ export default function App() {
     }
   }, [sourceId, tmdbId, type, imdbId, isTV, mediaId, buildIframeSrc]);
 
+  const fallbackRegisteredSourcesThroughRelay = useCallback((
+    sourceIds: string[],
+    activeFallbackSrc: string,
+  ) => {
+    const fallbackIds = new Set(sourceIds);
+    setQualityRenditions((current) => current.map((rendition) =>
+      fallbackIds.has(rendition.source.id) && rendition.fallbackSrc
+        ? { ...rendition, src: rendition.fallbackSrc, fallbackSrc: null }
+        : rendition
+    ));
+    setDirectSrc(activeFallbackSrc);
+  }, []);
+
   const selectRegisteredSource = useCallback(async (source: RegisteredSourceOption) => {
     const registered = await resolveRegisteredSources(tmdbId, type, source.id, mediaId);
     if (!registered) return false;
@@ -2275,6 +2320,7 @@ export default function App() {
                   qualityRenditions={qualityRenditions}
                   runtimeMinutes={detailMeta?.runtime ?? null}
                   onRegisteredRenditionActive={activateRegisteredRendition}
+                  onRegisteredSourceRelayFallback={fallbackRegisteredSourcesThroughRelay}
                   onRegisteredSourceSelect={selectRegisteredSource}
                 />
               </Suspense>
