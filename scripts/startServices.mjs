@@ -15,6 +15,14 @@ export function superviseServices({
   timeoutMs = 15_000,
   serviceList = services,
 } = {}) {
+  const configuredServices = String(runtime.env.MOVI4U_SERVICES || "")
+    .split(",")
+    .map((name) => name.trim())
+    .filter(Boolean);
+  const enabledServiceList = configuredServices.length
+    ? serviceList.filter(({ name }) => configuredServices.includes(name))
+    : serviceList;
+
   const children = [];
   let stopping = false;
   let resolveCompletion;
@@ -52,7 +60,14 @@ export function superviseServices({
   runtime.once("SIGTERM", () => stopAll(0, "SIGTERM received"));
   runtime.once("SIGINT", () => stopAll(0, "SIGINT received"));
 
-  for (const service of serviceList) {
+  if (!enabledServiceList.length) {
+    logger.error(`[supervisor] MOVI4U_SERVICES selected no known services: ${configuredServices.join(", ")}`);
+    runtime.exitCode = 1;
+    resolveCompletion(1);
+    return completion;
+  }
+
+  for (const service of enabledServiceList) {
     let child;
     try {
       child = spawnProcess(process.execPath, service.args, {

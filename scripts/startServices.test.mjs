@@ -75,3 +75,22 @@ test("container shutdown is propagated gracefully to all services", async () => 
   assert.equal(runtime.exitCode, 0);
   assert.deepEqual(children.map(({ signals }) => signals), [["SIGTERM"], ["SIGTERM"], ["SIGTERM"]]);
 });
+
+test("MOVI4U_SERVICES limits the services started by a container", async () => {
+  const started = [];
+  const runtime = createRuntime();
+  runtime.env = { MOVI4U_SERVICES: "api,indexer" };
+  const completion = superviseServices({
+    runtime,
+    logger: { log() {}, error() {} },
+    spawnProcess: (_command, args) => {
+      started.push(args.join(" "));
+      const child = new FakeChild();
+      setTimeout(() => runtime.emit("SIGTERM"), 10);
+      return child;
+    },
+  });
+
+  await completion;
+  assert.deepEqual(started.map((command) => command.includes("api-server") ? "api" : "indexer"), ["api", "indexer"]);
+});
