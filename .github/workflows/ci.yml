@@ -22,3 +22,27 @@ jobs:
       - run: pnpm run test
       - run: PORT=3000 BASE_PATH=/ pnpm run build
       - run: docker build --progress=plain --tag movi4u-test .
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: quality
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm --dir artifacts/movi4u-app exec playwright install --with-deps chromium
+      - run: pnpm --dir artifacts/movi4u-app run test:e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-results
+          path: |
+            artifacts/movi4u-app/test-results/
+            artifacts/movi4u-app/playwright-report/
