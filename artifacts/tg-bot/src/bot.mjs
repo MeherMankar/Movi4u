@@ -1537,7 +1537,9 @@ bot.command('addmovie', async (ctx) => {
 });
 
 // ── /save — bypass a URL and add it to the site library (owner only) ─────────
-const BYPASS_API_URL = process.env.BYPASS_API_URL || 'https://api.betafiles.qzz.io';
+const BYPASS_API_URL = (process.env.BYPASS_API_URL || 'https://api.betafiles.qzz.io')
+  .replace(/\/(?:api\/bypass|api\/bypass\/|bypass\/?)?$/, '')
+  .replace(/\/$/, '');
 const BYPASS_API_KEY = process.env.BYPASS_API_KEY || '';
 const TMDB_IMG_BASE  = 'https://image.tmdb.org/t/p/w500';
 const bypassResponseCache = new Map();
@@ -1570,7 +1572,7 @@ async function callBypassApi(url, force = false) {
   if (pending) return pending;
 
   const request = (async () => {
-    const res = await fetch(`${BYPASS_API_URL}/api/bypass`, {
+    const res = await fetch(`${BYPASS_API_URL}/bypass`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-API-Key': BYPASS_API_KEY },
       body: JSON.stringify({ url: normalizedUrl, force }),

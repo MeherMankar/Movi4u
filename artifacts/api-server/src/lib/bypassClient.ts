@@ -1,7 +1,7 @@
 /**
  * Client for the N2-Bot Bypass API (api.betafiles.qzz.io).
  *
- * Endpoint: POST /api/bypass
+ * Endpoint: POST /bypass
  * Auth:     X-API-Key: bp_live_... (or Authorization: Bearer bp_live_...)
  *
  * Response shape:
@@ -45,7 +45,9 @@ export interface BypassError {
 
 export type BypassResponse = BypassResult | BypassError;
 
-const BYPASS_API_BASE = process.env.BYPASS_API_URL?.replace(/\/$/, "") ?? "https://api.betafiles.qzz.io";
+const BYPASS_API_BASE = (process.env.BYPASS_API_URL || "https://api.betafiles.qzz.io")
+  .replace(/\/(?:api\/bypass|api\/bypass\/|bypass\/?)?$/, "")
+  .replace(/\/$/, "");
 const BYPASS_API_KEY = process.env.BYPASS_API_KEY ?? "";
 const BYPASS_TIMEOUT_MS = Number(process.env.BYPASS_TIMEOUT_MS ?? 30_000);
 const BYPASS_CIRCUIT_FAILURES = Math.max(2, Number(process.env.BYPASS_CIRCUIT_FAILURES ?? 3));
@@ -182,7 +184,7 @@ async function bypassUrlUncached(url: string, opts: { force?: boolean } = {}): P
 
   let response: Response;
   try {
-    response = await fetch(`${BYPASS_API_BASE}/api/bypass`, {
+    response = await fetch(`${BYPASS_API_BASE}/bypass`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

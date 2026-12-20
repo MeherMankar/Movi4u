@@ -73,7 +73,7 @@ test("allows recognized provider hosts to reach the configured bypass API", asyn
   try {
     const result = await bypassUrl("https://www.gofile.io/d/example");
     assert.equal(result.success, true);
-    assert.equal(requestUrl, "https://api.betafiles.qzz.io/api/bypass");
+    assert.equal(requestUrl, "https://api.betafiles.qzz.io/bypass");
   } finally {
     globalThis.fetch = originalFetch;
   }
