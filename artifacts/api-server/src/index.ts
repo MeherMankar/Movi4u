@@ -1,6 +1,6 @@
 import app from "./app";
 import { logger } from "./lib/logger";
-import { initializeMongoDatabase, disconnectMongo, getMongoHealth } from "@workspace/db/mongo";
+import { initializeMongoDatabase, disconnectMongo } from "@workspace/db/mongo";
 import { bootstrapOwner } from "./lib/auth";
 import { validateProductionConfig } from "./lib/config";
 import type { Server } from "node:http";
@@ -40,15 +40,6 @@ if (Number.isNaN(port) || port <= 0) {
 }
 
 async function start() {
-  try {
-    await initializeMongoDatabase();
-    await bootstrapOwner();
-    logger.info("MongoDB initialized");
-  } catch (error) {
-    logger.fatal({ err: error instanceof Error ? error.message : String(error) }, "MongoDB initialization failed");
-    process.exit(1);
-  }
-
   httpServer = app.listen(port, () => {
     logger.info({ port }, "Server listening");
   });
@@ -57,6 +48,19 @@ async function start() {
     void disconnectMongo();
     process.exit(1);
   });
+
+  try {
+    logger.info("Initializing MongoDB");
+    const mongoStartedAt = Date.now();
+    await initializeMongoDatabase();
+    logger.info({ durationMs: Date.now() - mongoStartedAt }, "MongoDB initialized");
+    logger.info("Bootstrapping owner account");
+    await bootstrapOwner();
+    logger.info("Owner account ready");
+  } catch (error) {
+    logger.fatal({ err: error instanceof Error ? error.message : String(error) }, "MongoDB initialization failed");
+    process.exit(1);
+  }
 }
 
 let httpServer: Server | null = null;
@@ -82,5 +86,4 @@ async function shutdown(signal: string) {
 process.once("SIGINT", () => void shutdown("SIGINT"));
 process.once("SIGTERM", () => void shutdown("SIGTERM"));
 
-void getMongoHealth();
 void start();
