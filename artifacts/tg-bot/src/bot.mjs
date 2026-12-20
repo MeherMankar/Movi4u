@@ -11,6 +11,7 @@ import { parsePrivateMessageLink, videoExtensionFor } from './importSupport.mjs'
 import { parseChannelInput } from './channelInput.mjs';
 import { extractMessageUrls, ingestMessageLinks } from './channelLinks.mjs';
 import { indexBotApiChannelPost } from './botApiChannelIndexer.mjs';
+import { forwardIndexedTelegramFile, parseTelegramFileReference } from './telegramDelivery.mjs';
 import { loadUserbotSession, persistUserbotSession } from './userbotSession.mjs';
 import { parseFileName } from './fileParser.mjs';
 import {
@@ -35,6 +36,7 @@ import {
   findDuplicateMediaSource,
   getMediaItemByTmdbId,
   getMediaItemById,
+  getMediaSourceById,
   getMediaSourcesByMediaId,
   searchIndexedMedia,
   getIndexedMedia,
@@ -84,7 +86,16 @@ const PLAYER_URL = process.env.PLAYER_URL ||
     return d ? `https://${d}/movi4u-app/` : '';
   })();
 const MINI_APP_BASE = PLAYER_URL;
-const API_BASE_URL = process.env.API_BASE_URL?.replace(/\/$/, '') || '';
+const PUBLIC_BASE_URL = (() => {
+  const raw = process.env.PUBLIC_APP_URL || process.env.RENDER_EXTERNAL_URL || PLAYER_URL;
+  try {
+    return raw ? new URL(raw).origin : '';
+  } catch {
+    return '';
+  }
+})();
+const API_BASE_URL = process.env.API_BASE_URL?.replace(/\/+$/, '') ||
+  `${PUBLIC_BASE_URL || `http://127.0.0.1:${process.env.PORT || 8080}`}/api`;
 const BOT_INGEST_API_BASE_URL = (
   process.env.API_BASE_URL ||
   `http://127.0.0.1:${process.env.PORT || 8080}/api`
@@ -390,44 +401,77 @@ async function sendTvDetail(chatId, imdbId) {
     console.error('sendTvDetail error:', err?.message);
     await safeEdit(chatId, waitMsg?.message_id, '⚠️ Could not load series details. Please try again.');
   }
+}
 
-  async function sendIndexedMediaDetail(chatId, mediaId) {
-    const waitMsg = await safeSend(chatId, '⏳ Loading indexed title...');
-    try {
-      const item = await getMediaItemById(String(mediaId));
-      if (!item) {
-        await safeEdit(chatId, waitMsg?.message_id, '❌ Indexed title not found.');
-        return;
-      }
-      const sources = await getMediaSourcesByMediaId(String(item.id));
-      const title = String(item.title || 'Untitled');
-      const year = item.releaseYear ? String(item.releaseYear) : '';
-      const category = item.mediaType === 'tv' ? 'Series' : 'Movie';
-      const overview = typeof item.metadata?.overview === 'string' ? item.metadata.overview : '';
-      const text =
-        `<b>${h(title)}</b>\n` +
-        `${category}${year ? ` · ${h(year)}` : ''}\n` +
-        `${sources.length} available source${sources.length === 1 ? '' : 's'}\n\n` +
-        (overview ? `${h(overview).slice(0, 500)}\n\n` : '') +
-        `Open Movi4u to play this title.`;
-      const watchUrl = new URL(MINI_APP_BASE);
-      watchUrl.searchParams.set('type', item.mediaType === 'tv' ? 'tv' : 'movie');
-      watchUrl.searchParams.set('title', title);
-      watchUrl.searchParams.set('mediaId', String(item.id));
-      if (item.tmdbId) watchUrl.searchParams.set('id', String(item.tmdbId));
-      if (item.releaseYear) watchUrl.searchParams.set('year', String(item.releaseYear));
-      if (overview) watchUrl.searchParams.set('overview', overview.slice(0, 150));
-      try { await bot.api.deleteMessage(chatId, waitMsg?.message_id); } catch (_) {}
-      await safeSend(chatId, text, {
-        parse_mode: 'HTML',
-        reply_markup: {
-          inline_keyboard: [[{ text: '▶️ Open in Movi4u', url: watchUrl.toString() }]],
-        },
-      });
-    } catch (error) {
-      console.error('sendIndexedMediaDetail error:', error?.message || error);
-      await safeEdit(chatId, waitMsg?.message_id, '⚠️ Could not load indexed title.');
+async function sendIndexedMediaDetail(ctx, mediaId) {
+  const chatId = ctx.chat?.id || ctx.from?.id;
+  if (!chatId) return;
+  const waitMsg = await safeSend(chatId, '⏳ Loading indexed title...');
+  try {
+    const item = await getMediaItemById(String(mediaId));
+    if (!item) {
+      await safeEdit(chatId, waitMsg?.message_id, '❌ Indexed title not found.');
+      return;
     }
+    const sources = await getMediaSourcesByMediaId(String(item.id));
+    const approvedChannelIds = new Set((await getAllChannels())
+      .filter((channel) => channel.enabled === true && channel.indexingEnabled !== false)
+      .map((channel) => String(channel.telegramChannelId || channel.telegramChatId)));
+    const telegramSources = sources
+      .filter((source) =>
+        source.provider === 'telegram' &&
+        source.id &&
+        source.isActive !== false &&
+        source.isAvailable !== false &&
+        approvedChannelIds.has(parseTelegramFileReference(source.sourceReference)?.chatId || ''),
+      )
+      .slice(0, 5);
+    const title = String(item.title || 'Untitled');
+    const year = item.releaseYear ? String(item.releaseYear) : '';
+    const category = item.mediaType === 'tv' ? 'Series' : 'Movie';
+    const overview = typeof item.metadata?.overview === 'string' ? item.metadata.overview : '';
+    const text =
+      `<b>${h(title)}</b>\n` +
+      `${category}${year ? ` · ${h(year)}` : ''}\n` +
+      `${sources.length} available source${sources.length === 1 ? '' : 's'}\n\n` +
+      (overview ? `${h(overview).slice(0, 500)}\n\n` : '') +
+      `Open Movi4u to play this title.` +
+      (telegramSources.length && ctx.chat?.type !== 'private'
+        ? '\n\nOpen this result in a private bot chat to receive Telegram files.'
+        : '');
+    const watchUrl = new URL(MINI_APP_BASE);
+    watchUrl.searchParams.set('type', item.mediaType === 'tv' ? 'tv' : 'movie');
+    watchUrl.searchParams.set('title', title);
+    watchUrl.searchParams.set('mediaId', String(item.id));
+    if (item.tmdbId) watchUrl.searchParams.set('id', String(item.tmdbId));
+    if (item.releaseYear) watchUrl.searchParams.set('year', String(item.releaseYear));
+    if (overview) watchUrl.searchParams.set('overview', overview.slice(0, 150));
+    const keyboard = [];
+    if (ctx.chat?.type === 'private') {
+      for (const source of telegramSources) {
+        const label = String(source.quality || source.container || 'file').slice(0, 16);
+        const row = [{
+          text: `📥 Send ${label} in Telegram`,
+          callback_data: signed('dl', String(source.id), ctx),
+        }];
+        if (process.env.ENABLE_TELEGRAM_STREAMING === 'true') {
+          row.push({
+            text: `🔗 Stream ${label}`,
+            callback_data: signed('st', String(source.id), ctx),
+          });
+        }
+        keyboard.push(row);
+      }
+    }
+    keyboard.push([{ text: '▶️ Open in Movi4u', url: watchUrl.toString() }]);
+    try { await bot.api.deleteMessage(chatId, waitMsg?.message_id); } catch (_) {}
+    await safeSend(chatId, text, {
+      parse_mode: 'HTML',
+      reply_markup: { inline_keyboard: keyboard },
+    });
+  } catch (error) {
+    console.error('sendIndexedMediaDetail error:', error?.message || error);
+    await safeEdit(chatId, waitMsg?.message_id, '⚠️ Could not load indexed title.');
   }
 }
 
@@ -961,14 +1005,14 @@ bot.command('start', async (ctx) => {
   const name   = h(ctx.from?.first_name || 'there');
 
   if (param?.startsWith('indexed_')) {
-    await sendIndexedMediaDetail(userId, param.slice('indexed_'.length));
+    await sendIndexedMediaDetail(ctx, param.slice('indexed_'.length));
     return;
   }
 
   await ctx.reply(
     `🎬 <b>Hey ${name}, welcome to Movi4u!</b>\n\n` +
     `This bot is for authorized movie/series indexing and opening the Movi4u website.\n\n` +
-    `Use /help for owner indexing commands or /web to open the website.`,
+    `Use /search &lt;title&gt; to find indexed files, /help for commands, or /web to open the website.`,
     {
       parse_mode: 'HTML',
       reply_markup: {
@@ -981,6 +1025,7 @@ bot.command('start', async (ctx) => {
 bot.command('help', async (ctx) => {
   await ctx.reply(
     `🎬 <b>Movi4u — Help</b>\n\n` +
+    `/search &lt;title&gt; — Search indexed titles; open in a private chat to receive files from approved channels\n` +
     `/web — Open Movi4u in a browser\n\n` +
     `/scan — Re-index approved channels\n` +
     `/sync — Queue new messages from approved channels\n` +
@@ -989,7 +1034,7 @@ bot.command('help', async (ctx) => {
     `${OWNER_ID ? '/account — Show the connected Telegram account (owner only)\n/login [qr|sms] — Connect your Telegram account (owner only)\n/logout — Disconnect the userbot account\n/save &lt;url&gt; [movie|tv] [quality] [lang] — Bypass a link &amp; add it to the library; forwarded posts with embedded links are also supported\n/addmovie &lt;private post link&gt; | &lt;title&gt; — Add an authorized video reference\n/import &lt;private post link&gt; | &lt;title&gt; — Legacy import alias\n/channels — List accessible chats and approval status (owner)\n/addchannel — Start approval; then forward a post or send a channel link, username, or ID\n/removechannel -1001234567890 — Remove a channel from automatic scanning (owner)\n\n' : ''}` +
     `${OWNER_ID ? '/removeunknown — Preview and confirm removal of catalog items without a valid TMDB ID (owner)\n\n' : ''}` +
     `${OWNER_ID ? '/removecam — Preview and confirm removal of CAM/theatrical-print sources (owner)\n\n' : ''}` +
-    `<i>Public bot interaction is limited to website access and owner indexing workflows.</i>`,
+    `<i>Telegram file delivery is limited to active approved channels and private chats.</i>`,
     { parse_mode: 'HTML' }
   );
 });
@@ -1735,8 +1780,8 @@ async function tmdbSaveSearch(title, preferredType, year) {
   });
 }
 
-async function generateDirectStreamUrl(mediaId, sourceId) {
-  if (!API_BASE_URL) return null;
+async function generatePlaybackStreamUrl(mediaId, sourceId) {
+  if (!PUBLIC_BASE_URL) return null;
   try {
     const response = await fetch(`${API_BASE_URL}/media/${encodeURIComponent(mediaId)}/playback`, {
       method: 'POST',
@@ -1744,10 +1789,18 @@ async function generateDirectStreamUrl(mediaId, sourceId) {
       body: JSON.stringify({ sourceId }),
       signal: AbortSignal.timeout(30000),
     });
-    if (!response.ok) return null;
+    if (!response.ok) {
+      console.warn(`[playback link] API returned HTTP ${response.status} for source ${sourceId}`);
+      return null;
+    }
     const playback = await response.json();
-    return typeof playback.streamUrl === 'string' ? playback.streamUrl : null;
-  } catch {
+    if (typeof playback.streamUrl !== 'string') return null;
+    return {
+      url: new URL(playback.streamUrl, PUBLIC_BASE_URL).toString(),
+      expiresAt: typeof playback.expiresAt === 'string' ? playback.expiresAt : null,
+    };
+  } catch (error) {
+    console.warn('[playback link] Could not create a temporary stream link:', error?.message || error);
     return null;
   }
 }
@@ -1923,7 +1976,8 @@ async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, 
       if (!existing.label && link.name) changes.label = link.name;
       if (streamable !== undefined && existing.streamable !== streamable) changes.streamable = streamable;
       if (Object.keys(changes).length) await updateMediaSource(String(existing.id), changes);
-      const streamUrl = await generateDirectStreamUrl(mediaId, String(existing.id));
+      const playbackLink = await generatePlaybackStreamUrl(mediaId, String(existing.id));
+      const streamUrl = playbackLink?.url || null;
       saved.push({ id: existing.id, url: link.url, streamUrl, quality: qualityLabel, resolution, container, originalFilename, fileSize, duplicate: true }); continue;
     }
 
@@ -1940,7 +1994,8 @@ async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, 
     });
     if (equivalent) {
       skipped.push({ url: link.url, reason: 'matching media metadata already indexed' });
-      const streamUrl = await generateDirectStreamUrl(mediaId, String(equivalent.id));
+      const playbackLink = await generatePlaybackStreamUrl(mediaId, String(equivalent.id));
+      const streamUrl = playbackLink?.url || null;
       saved.push({
         id: equivalent.id,
         url: link.url,
@@ -1983,7 +2038,8 @@ async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, 
         resolution: null,
       });
       if (source) {
-        const streamUrl = await generateDirectStreamUrl(mediaId, String(source.id));
+        const playbackLink = await generatePlaybackStreamUrl(mediaId, String(source.id));
+        const streamUrl = playbackLink?.url || null;
         saved.push({ id: source.id, url: link.url, streamUrl, quality: qualityLabel, resolution, container, originalFilename, fileSize, duplicate: false });
       }
     } catch (err) {
@@ -2639,13 +2695,97 @@ bot.on('callback_query:data', async (ctx) => {
     return;
   }
 
+  if (data.startsWith('dl_')) {
+    const sourceId = validSigned(data, 'dl', ctx);
+    if (!sourceId || !/^[a-zA-Z0-9]+$/.test(sourceId)) {
+      await ctx.reply('Invalid or unauthorized file request.');
+      return;
+    }
+    try {
+      const result = await forwardIndexedTelegramFile({
+        sourceId,
+        chatId,
+        chatType: ctx.chat?.type,
+        api: ctx.api,
+      });
+      const messages = {
+        private_chat_required: 'Open this result in a private chat with the bot to receive the file.',
+        source_not_found: 'This Telegram source is no longer available.',
+        source_unavailable: 'This Telegram source is disabled, expired, or unavailable.',
+        invalid_reference: 'This Telegram source reference is invalid.',
+        channel_not_approved: 'This file is not from an active approved channel.',
+      };
+      if (result.status !== 'sent') {
+        await ctx.reply(messages[result.status] || 'The Telegram file could not be sent.');
+      }
+    } catch (error) {
+      console.error('[telegram file delivery]', error?.message || error);
+      await ctx.reply('Telegram could not forward this file. Check that the source channel is accessible and forwarding is allowed.');
+    }
+    return;
+  }
+
+  if (data.startsWith('st_')) {
+    const sourceId = validSigned(data, 'st', ctx);
+    if (!sourceId || !/^[a-zA-Z0-9]+$/.test(sourceId)) {
+      await ctx.reply('Invalid or unauthorized stream request.');
+      return;
+    }
+    if (ctx.chat?.type !== 'private') {
+      await ctx.reply('Create stream links in a private chat with the bot.');
+      return;
+    }
+    if (process.env.ENABLE_TELEGRAM_STREAMING !== 'true') {
+      await ctx.reply('Telegram streaming is disabled. Enable ENABLE_TELEGRAM_STREAMING and configure the optional userbot first.');
+      return;
+    }
+    try {
+      const source = await getMediaSourceById(sourceId);
+      if (!source || source.provider !== 'telegram' || !source.mediaId) {
+        await ctx.reply('This Telegram source is no longer available.');
+        return;
+      }
+      const reference = parseTelegramFileReference(source.sourceReference);
+      const channelApproved = reference && (await getAllChannels()).some((channel) =>
+        String(channel.telegramChannelId || channel.telegramChatId) === reference.chatId &&
+        channel.enabled === true &&
+        channel.indexingEnabled !== false,
+      );
+      if (
+        !channelApproved ||
+        source.isActive === false ||
+        source.isAvailable === false ||
+        (source.expiresAt && new Date(String(source.expiresAt)).getTime() <= Date.now())
+      ) {
+        await ctx.reply('This file is not available from an active approved channel.');
+        return;
+      }
+      const playbackLink = await generatePlaybackStreamUrl(String(source.mediaId), sourceId);
+      if (!playbackLink?.url) {
+        await ctx.reply('Could not create a stream link. Check that the API is public and the userbot session is configured.');
+        return;
+      }
+      await ctx.reply(
+        `Temporary signed stream link${playbackLink.expiresAt ? ` (expires ${h(playbackLink.expiresAt)})` : ''}:\n<code>${h(playbackLink.url)}</code>`,
+        {
+          parse_mode: 'HTML',
+          reply_markup: { inline_keyboard: [[{ text: '▶️ Open stream', url: playbackLink.url }]] },
+        },
+      );
+    } catch (error) {
+      console.error('[telegram stream link]', error?.message || error);
+      await ctx.reply('Could not create a stream link. Check the API and userbot streaming configuration.');
+    }
+    return;
+  }
+
   if (data.startsWith('idx_')) {
     const mediaId = validSigned(data, 'idx', ctx);
     if (!mediaId || !/^[a-zA-Z0-9]+$/.test(mediaId)) {
       await ctx.reply('Invalid or unauthorized callback.');
       return;
     }
-    await sendIndexedMediaDetail(chatId, mediaId);
+    await sendIndexedMediaDetail(ctx, mediaId);
     return;
   }
 

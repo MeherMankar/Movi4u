@@ -18,6 +18,8 @@ Add the bot as an administrator in each source channel and approve it with `/add
 
 The bot processes new posts only in channels explicitly approved with `/addchannel` (or added by the owner through the API). `/channels` lists approved channels; use `/removechannel` to remove one. When the optional userbot indexer is active, it also backfills/syncs approved history every 15 minutes by default. Set `INDEXER_AUTO_SCAN_INTERVAL_MS` to change the interval in milliseconds.
 
+Users can search indexed titles in a private bot chat and request **Send in Telegram** to forward a source post from an active approved channel. **Stream** creates a short-lived signed link through the Movi4u API when Telegram streaming is enabled; it requires the optional userbot and relays bytes through the hosting service.
+
 For approved channel posts, the bot extracts external HTTP(S) links and sends them to `/api/bot/ingest`; successful bypass results are saved to the catalog. `BOT_INGEST_KEY` must be available to the API and bot processes (the Render Blueprint generates it). Unsupported links are skipped. Optional userbot backfills retry temporary ingest/API failures on the next sync.
 
 `TMDB_API_KEY` is required for catalog additions from channel media and links. The bot saves an item only when TMDB returns a confident title match (including a compatible release year when one is present); unverified titles are skipped. TMDB outages leave the channel checkpoint unchanged for retry.

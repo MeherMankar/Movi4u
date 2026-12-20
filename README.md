@@ -56,6 +56,8 @@ Add the bot as an administrator in each source channel and approve it with `/add
 
 The optional userbot is also required for relaying private Telegram media through the API. Set `ENABLE_TELEGRAM_STREAMING=true`, configure `TELEGRAM_API_ID` and `TELEGRAM_API_HASH`, and sign in through `/login`. The bot stores that session encrypted in MongoDB; keep `TELEGRAM_SESSION_ENCRYPTION_KEY` (or `AUTH_SESSION_SECRET`) unchanged so it remains readable. Telegram media bytes are relayed through the API host, so enabling this uses its bandwidth. Streaming is off by default; direct hoster playback remains browser-to-hoster.
 
+Users can search indexed titles with `/search` in a private bot chat and choose **Send in Telegram** to have the bot forward an authorized source post from an active approved channel. This forwards the Telegram message; the app does not download and re-upload a copy. With Telegram streaming enabled, **Stream** creates a short-lived signed Movi4u API link that relays byte ranges from Telegram. It is not a permanent public Telegram CDN URL; do not expose or log the signed link.
+
 ### Variables not normally needed on Render
 
 - `MOVI4U_SERVICE_ROLE` is obsolete. The container starts the API and bot; the userbot indexer is optional.
