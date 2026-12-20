@@ -50,3 +50,9 @@ test("Render manifest runs the complete app in one web service", async () => {
   assert.doesNotMatch(render, /key: TELEGRAM_USERBOT_SESSION/);
   assert.doesNotMatch(render, /BYPASS_API_URL|BYPASS_TIMEOUT_MS|MOVI4U_SERVICE_ROLE/);
 });
+
+test("Heroku manifest builds and runs the Docker web process", async () => {
+  const heroku = await readFile(new URL("../heroku.yml", import.meta.url), "utf8");
+  assert.match(heroku, /^build:\s+docker:\s+web: Dockerfile/m);
+  assert.match(heroku, /^run:\s+web: \.\/start\.sh/m);
+});
