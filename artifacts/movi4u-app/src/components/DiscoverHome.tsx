@@ -293,7 +293,7 @@ export default function DiscoverHome() {
           <SpotlightBanner item={featuredItem} />
         ) : (
           <section className="m4u-hero-intro" aria-labelledby="discover-title">
-            <p className="m4u-eyebrow">Movi4u Screening Room</p>
+            <p className="m4u-eyebrow">Movi4u screening room</p>
             <h1 id="discover-title">Movies and series</h1>
             <p className="m4u-subtitle">
               Stream directly from your indexed collection or open a local file on your device.

@@ -210,9 +210,7 @@ button {
   overflow-x: hidden;
   display: flex;
   flex-direction: column;
-  background:
-    radial-gradient(ellipse 80% 45% at 50% -10%, rgba(var(--mov-accent-rgb), 0.12), transparent 65%),
-    var(--catalog-paper);
+  background: var(--catalog-paper);
   color: var(--catalog-ink);
 }
 
@@ -711,9 +709,8 @@ button {
 .m4u-eyebrow {
   font-family: var(--font-mono);
   font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.12em;
+  font-weight: 500;
+  letter-spacing: 0;
   color: var(--mov-accent-ink);
 }
 
@@ -721,7 +718,7 @@ button {
   margin-top: 8px;
   font-family: var(--font-display);
   font-size: clamp(28px, 3.6vw, 44px);
-  font-weight: 800;
+  font-weight: 600;
   letter-spacing: -0.02em;
   line-height: 1.1;
 }
@@ -755,10 +752,7 @@ button {
 }
 
 .m4u-spotlight-bg.is-ambient {
-  background:
-    radial-gradient(circle at 80% 25%, rgba(var(--mov-accent-rgb), 0.38), transparent 52%),
-    radial-gradient(circle at 20% 80%, rgba(56, 189, 248, 0.14), transparent 50%),
-    linear-gradient(135deg, #16161d 0%, #0b0b0e 100%);
+  background: #18181d;
 }
 
 .m4u-spotlight-scrim {
@@ -985,7 +979,7 @@ button {
   flex-wrap: wrap;
   align-items: flex-end;
   gap: 12px;
-  margin: -4px 0 24px;
+  margin: 0 0 24px;
   padding: 16px;
   border: 1px solid var(--catalog-line);
   border-radius: 12px;
@@ -995,7 +989,7 @@ button {
 .m4u-catalog-filters label {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   min-width: 132px;
   color: var(--catalog-muted);
   font-size: 12px;
@@ -1038,14 +1032,14 @@ button {
   height: 36px;
   padding: 0 15px;
   border: 1px solid var(--catalog-line);
-  border-radius: 999px;
+  border-radius: 8px;
   background: var(--catalog-surface);
   color: var(--catalog-secondary);
   font: inherit;
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
-  transition: all 150ms ease;
+  transition: color 150ms ease, background-color 150ms ease, border-color 150ms ease;
 }
 
 .m4u-pill-tab:hover:not(.is-active) {
@@ -1057,7 +1051,7 @@ button {
   border-color: var(--mov-accent);
   background: var(--mov-accent);
   color: var(--mov-accent-contrast);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .m4u-pill-count {
