@@ -25,7 +25,6 @@
     "pino": "^9",
     "pino-http": "^10",
     "telegram": "^2.26.22",
-    "undici": "^8.14.1",
     "utf-8-validate": "^6.0.5",
     "zod": "catalog:"
   },

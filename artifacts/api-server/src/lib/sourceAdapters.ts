@@ -1,6 +1,8 @@
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
-import { Agent, fetch as undiciFetch } from "undici";
+import http from "node:http";
+import https from "node:https";
+import { Readable } from "node:stream";
 import { bypassUrl } from "./bypassClient";
 
 export type SourceStatus = "available" | "expired" | "unsupported" | "unavailable" | "unauthorized" | "invalid";
@@ -197,8 +199,6 @@ export async function assertPublicDestination(rawUrl: string): Promise<URL> {
   return url;
 }
 
-const pinnedAgents = new Map<string, Agent>();
-
 async function resolvePinnedAddress(url: URL): Promise<{ address: string; family: number }> {
   const addresses = await lookup(url.hostname, { all: true, verbatim: true });
   if (!addresses.length) throw new Error("Media hostname could not be resolved.");
@@ -209,36 +209,63 @@ async function resolvePinnedAddress(url: URL): Promise<{ address: string; family
   return { address: selected.address, family: selected.family };
 }
 
-function pinnedAgent(hostname: string, address: string, family: number): Agent {
-  const key = `${hostname}|${address}|${family}`;
-  const existing = pinnedAgents.get(key);
-  if (existing) return existing;
-  const agent = new Agent({
-    connect: {
-      servername: hostname,
-      lookup: (_hostname, _options, callback) => callback(null, address, family),
-    },
-  });
-  pinnedAgents.set(key, agent);
-  if (pinnedAgents.size > 100) {
-    const oldest = pinnedAgents.keys().next().value;
-    if (oldest) pinnedAgents.delete(oldest);
+function requestHeaders(init: RequestInit): Record<string, string> {
+  const result: Record<string, string> = { Host: "" };
+  if (init.headers instanceof Headers) {
+    init.headers.forEach((value, key) => { result[key] = value; });
+  } else if (Array.isArray(init.headers)) {
+    for (const [key, value] of init.headers) result[key] = value;
+  } else if (init.headers) {
+    for (const [key, value] of Object.entries(init.headers)) result[key] = String(value);
   }
-  return agent;
+  delete result.Host;
+  delete result.host;
+  return result;
+}
+
+function nodeRequest(url: URL, address: string, init: RequestInit): Promise<globalThis.Response & { url: string }> {
+  return new Promise((resolve, reject) => {
+    const transport = url.protocol === "https:" ? https : http;
+    const headers = requestHeaders(init);
+    headers.Host = url.host;
+    const request = transport.request({
+      protocol: url.protocol,
+      hostname: address,
+      port: url.port || (url.protocol === "https:" ? 443 : 80),
+      method: init.method || "GET",
+      path: `${url.pathname}${url.search}`,
+      headers,
+      servername: url.protocol === "https:" ? url.hostname : undefined,
+      signal: init.signal || undefined,
+    }, (incoming) => {
+      const responseHeaders = new Headers();
+      for (const [key, value] of Object.entries(incoming.headers)) {
+        if (Array.isArray(value)) for (const item of value) responseHeaders.append(key, item);
+        else if (value !== undefined) responseHeaders.set(key, String(value));
+      }
+      const status = incoming.statusCode || 0;
+      const body = ["HEAD", "204", "304"].includes(init.method?.toUpperCase() || "") ||
+        status === 204 || status === 304
+        ? null
+        : Readable.toWeb(incoming) as ReadableStream<Uint8Array>;
+      const response = new Response(body, { status, headers: responseHeaders }) as globalThis.Response & { url: string };
+      Object.defineProperty(response, "url", { configurable: true, value: url.toString() });
+      resolve(response);
+    });
+    request.on("error", reject);
+    request.end();
+  });
 }
 
 export async function fetchPinnedPublicUrl(rawUrl: string, init: RequestInit = {}): Promise<globalThis.Response> {
   let current = await assertPublicDestination(rawUrl);
   for (let redirects = 0; redirects < 5; redirects++) {
-    const { address, family } = await resolvePinnedAddress(current);
-    const response = await undiciFetch(current, {
-      ...init,
-      dispatcher: pinnedAgent(current.hostname, address, family),
-      redirect: "manual",
-    } as Parameters<typeof undiciFetch>[1]) as unknown as globalThis.Response;
+    const { address } = await resolvePinnedAddress(current);
+    const response = await nodeRequest(current, address, init);
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get("location");
       if (!location) return response;
+      await response.body?.cancel();
       current = await assertPublicDestination(new URL(location, current).toString());
       continue;
     }
