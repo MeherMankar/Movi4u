@@ -27,6 +27,7 @@ export async function copyPrivateTelegramUpload({
   api,
   getChannels = getAllChannels,
   indexPost = indexBotApiChannelPost,
+  tmdbApiKey = process.env.TMDB_API_KEY || "",
 }) {
   if (chatType !== "private") return { status: "private_chat_required" };
   if (!ownerId || String(userId) !== String(ownerId)) return { status: "owner_only" };
@@ -64,7 +65,7 @@ export async function copyPrivateTelegramUpload({
     message_id: copied.message_id,
     chat: destination,
   };
-  const result = await indexPost(copiedMessage, channel);
+  const result = await indexPost(copiedMessage, channel, { tmdbApiKey });
   return {
     ...result,
     storageChatId: channelId,

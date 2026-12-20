@@ -20,6 +20,7 @@ test("copies an owner's private video to the configured private approved channel
     ownerId: "501",
     chatType: "private",
     storageChatId: "-1001234567890",
+    tmdbApiKey: "test-tmdb-key",
     api: {
       getChat: async (chatId) => ({
         id: Number(chatId),
@@ -37,11 +38,12 @@ test("copies an owner's private video to the configured private approved channel
       enabled: true,
       indexingEnabled: true,
     }],
-    indexPost: async (copiedMessage, channel) => {
+    indexPost: async (copiedMessage, channel, options) => {
       assert.equal(copiedMessage.message_id, 203);
       assert.equal(copiedMessage.chat.id, -1001234567890);
       assert.equal(copiedMessage.video.file_name, message.video.file_name);
       assert.equal(channel.title, "Private uploads");
+      assert.deepEqual(options, { tmdbApiKey: "test-tmdb-key" });
       return { status: "indexed", title: "Test Video" };
     },
   });
