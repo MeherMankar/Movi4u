@@ -1290,6 +1290,11 @@ function CinePlayer(props: PlayerProps) {
     };
 
     const normalizeMenus = () => {
+      const resumeStartButton = root.querySelector<HTMLElement>(".movi-resume-no");
+      if (resumeStartButton && resumeStartButton.textContent !== "From start") {
+        resumeStartButton.textContent = "From start";
+      }
+
       root.querySelectorAll<HTMLElement>(".movi-audio-track-item[data-track-id]").forEach((item) => {
         const label = item.querySelector<HTMLElement>(".movi-audio-track-label");
         const info = item.querySelector<HTMLElement>(".movi-audio-track-info");

@@ -448,6 +448,22 @@ test("player resumes saved progress and preserves its current position after sou
   await expect.poll(() => player.evaluate((element) =>
     Array.from(element.shadowRoot?.querySelectorAll(".movi-subtitle-track-label") || []).map((item) => item.textContent),
   )).toEqual(["Hindi", "Tamil"]);
+  await player.evaluate((element) => {
+    const root = element.shadowRoot;
+    let resumeDialog = root?.querySelector(".movi-resume-dialog");
+    if (!resumeDialog) {
+      resumeDialog = document.createElement("div");
+      resumeDialog.className = "movi-resume-dialog";
+      resumeDialog.innerHTML = '<div class="movi-resume-text">Resume from <span class="movi-resume-time">35:11</span>?</div><div class="movi-resume-buttons"><button class="movi-resume-no">Cancel</button><button class="movi-resume-yes">Resume</button></div>';
+      root?.appendChild(resumeDialog);
+    } else {
+      const cancel = resumeDialog.querySelector(".movi-resume-no");
+      if (cancel) cancel.textContent = "Cancel";
+    }
+  });
+  await expect.poll(() => player.evaluate((element) =>
+    element.shadowRoot?.querySelector(".movi-resume-no")?.textContent,
+  )).toBe("From start");
   await expect.poll(() => player.evaluate((element) => (element as HTMLElement & { currentTime: number }).currentTime)).toBe(1200);
   await player.evaluate((element) => {
     const video = element as HTMLElement & { currentTime: number };
