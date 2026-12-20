@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { assessTheaterPrint } from "../lib/theaterPrintAssessment";
 
 const router = Router();
 const WATCHMODE_BASE = "https://api.watchmode.com/v1";
@@ -27,6 +28,7 @@ async function watchmodeGet(path: string, params: Record<string, string>, apiKey
 router.get("/watchmode-release-dates", async (req, res) => {
   const tmdbId = String(req.query.tmdbId || "");
   const mediaType = String(req.query.type || "");
+  const filename = String(req.query.filename || "");
   const region = String(req.query.region || process.env.WATCHMODE_REGION || "US").toUpperCase();
   if (!/^\d+$/.test(tmdbId) || !["movie", "tv"].includes(mediaType)) {
     res.status(400).json({ error: "tmdbId and type=movie|tv are required." });
@@ -84,10 +86,39 @@ router.get("/watchmode-release-dates", async (req, res) => {
       if (status !== 401 && status !== 403) throw error;
     }
 
+    const earliestOttRelease = streamingReleases
+      .map((release) => String(release.release_date || ""))
+      .filter(Boolean)
+      .sort()[0] || null;
+
+    let theatricalDate: string | null = null;
+    const tmdbKey = process.env.TMDB_API_KEY;
+    if (tmdbKey) {
+      try {
+        const tmdbUrl = new URL(`https://api.themoviedb.org/3/${mediaType === "tv" ? "tv" : "movie"}/${tmdbId}`);
+        tmdbUrl.searchParams.set("api_key", tmdbKey);
+        tmdbUrl.searchParams.set("language", "en-US");
+        const tmdbResponse = await fetch(tmdbUrl, { signal: AbortSignal.timeout(10000) });
+        if (tmdbResponse.ok) {
+          const tmdb = await tmdbResponse.json() as { release_date?: string; first_air_date?: string };
+          theatricalDate = mediaType === "tv" ? null : (tmdb.release_date || null);
+        }
+      } catch {
+        theatricalDate = null;
+      }
+    }
+
+    const theaterPrintAssessment = assessTheaterPrint({
+      filename,
+      theatricalDate,
+      ottReleaseDate: earliestOttRelease,
+    });
     const value = {
       provider: "watchmode",
       watchmodeTitleId: title.id,
       region,
+      theatricalDate,
+      theaterPrintAssessment,
       releases: streamingReleases
         .map((release) => ({
           type: String(release.type),

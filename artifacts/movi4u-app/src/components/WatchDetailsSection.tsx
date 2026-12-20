@@ -57,6 +57,13 @@ export interface WatchDetailMeta {
     providerName: string | null;
     verificationStatus: string | null;
   }>;
+  theatricalDate?: string | null;
+  theaterPrintAssessment?: {
+    score: number;
+    strongKeywordMatch: boolean;
+    ambiguousKeywordMatch: boolean;
+    action: "allow" | "review";
+  };
 }
 
 export interface SourceSummary {

@@ -1610,6 +1610,8 @@ export default function App() {
       .then(([detail, watchmode]) => {
         if (detail) setDetailMeta({
           ...detail,
+          theatricalDate: watchmode?.theatricalDate ?? null,
+          theaterPrintAssessment: watchmode?.theaterPrintAssessment,
           ottReleases: Array.isArray(watchmode?.releases) ? watchmode.releases : [],
         });
       })
