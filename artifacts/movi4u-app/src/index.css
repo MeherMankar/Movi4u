@@ -3779,3 +3779,31 @@ video {
   margin: 8px auto 0;
 }
 
+
+/* On-demand fetch banner */
+.m4u-on-demand-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  margin-bottom: 16px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.7);
+}
+.m4u-on-demand-banner.is-found {
+  background: rgba(39, 174, 96, 0.1);
+  border-color: rgba(39, 174, 96, 0.25);
+  color: rgba(255, 255, 255, 0.85);
+}
+.m4u-on-demand-spinner {
+  width: 16px;
+  height: 16px;
+  min-width: 16px;
+  border: 2px solid rgba(255, 255, 255, 0.15);
+  border-top-color: var(--mov-accent, #e50914);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}

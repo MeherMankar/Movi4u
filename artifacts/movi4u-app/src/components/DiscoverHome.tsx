@@ -224,49 +224,74 @@ export default function DiscoverHome() {
         const data = await response.json() as IndexedResponse;
         setCatalog(data);
 
-        // ── On-demand fetch: when search has a query but catalog has no results ──
-        // Try to find a TMDB match for the query, then ask FZBypassBot to fetch it.
-        if (query && page === 1 && data.totalResults === 0 && !controller.signal.aborted) {
-          setOnDemandStatus("searching");
-          setOnDemandTitle(query);
-          try {
-            // Use TMDB search to get tmdbId + type for the query
-            const tmdbRes = await fetch(
-              `/api/catalog?query=${encodeURIComponent(query)}&type=${type || "movie"}&page=1`,
-              { signal: controller.signal },
-            );
-            if (tmdbRes.ok) {
-              const tmdbData = await tmdbRes.json() as { results?: Array<{ id: number; title?: string; name?: string; releaseDate?: string }> };
-              const hit = tmdbData.results?.[0];
-              if (hit?.id) {
-                const resolvedType = type || (hit.name ? "tv" : "movie");
-                const year = hit.releaseDate?.slice(0, 4) ?? "";
-                const hitTitle = hit.title ?? hit.name ?? query;
+        // ── On-demand fetch ───────────────────────────────────────────────────
+        // Fire when the user searched for something but the catalog results
+        // don't confidently contain the title they're looking for.
+        // This handles both zero results AND results that don't match the query.
+        if (query && page === 1 && !controller.signal.aborted) {
+          // Check if any catalog result title matches the query well enough
+          const qWords = query.toLowerCase().split(/\s+/).filter(w => w.length > 2);
+          const catalogHasMatch = (data.results ?? []).some(item => {
+            const t = item.title.toLowerCase();
+            return qWords.length > 0 && qWords.filter(w => t.includes(w)).length / qWords.length >= 0.6;
+          });
 
-                const onDemandRes = await fetch(
-                  `/api/on-demand?tmdbId=${hit.id}&type=${resolvedType}&title=${encodeURIComponent(hitTitle)}&year=${year}`,
-                  { signal: controller.signal },
-                );
-                const onDemandData = await onDemandRes.json() as { status: string };
+          if (!catalogHasMatch) {
+            setOnDemandStatus("searching");
+            setOnDemandTitle(query);
+            try {
+              // TMDB search to resolve title → tmdbId (try both movie and tv)
+              const resolvedMediaType = type || "movie";
+              const tmdbRes = await fetch(
+                `/api/catalog?query=${encodeURIComponent(query)}&type=${resolvedMediaType}&page=1`,
+                { signal: controller.signal },
+              );
+              if (tmdbRes.ok) {
+                const tmdbData = await tmdbRes.json() as { results?: Array<{ id: number; title?: string; name?: string; releaseDate?: string }> };
+                let hit = tmdbData.results?.[0];
 
-                if (onDemandData.status === "found") {
-                  setOnDemandStatus("found");
-                  // Reload catalog to show the newly added title
-                  if (!controller.signal.aborted) {
-                    const refreshRes = await fetch(`/api/indexed-media?${params.toString()}`, {
-                      signal: controller.signal,
-                    });
-                    if (refreshRes.ok) setCatalog(await refreshRes.json());
+                // If no hit for movie, try tv
+                if (!hit && !type) {
+                  const tvRes = await fetch(
+                    `/api/catalog?query=${encodeURIComponent(query)}&type=tv&page=1`,
+                    { signal: controller.signal },
+                  );
+                  if (tvRes.ok) {
+                    const tvData = await tvRes.json() as { results?: Array<{ id: number; title?: string; name?: string; releaseDate?: string }> };
+                    hit = tvData.results?.[0];
+                  }
+                }
+
+                if (hit?.id) {
+                  const resolvedType = type || (hit.name && !hit.title ? "tv" : "movie");
+                  const year = hit.releaseDate?.slice(0, 4) ?? "";
+                  const hitTitle = hit.title ?? hit.name ?? query;
+
+                  const onDemandRes = await fetch(
+                    `/api/on-demand?tmdbId=${hit.id}&type=${resolvedType}&title=${encodeURIComponent(hitTitle)}&year=${year}`,
+                    { signal: controller.signal },
+                  );
+                  const onDemandData = await onDemandRes.json() as { status: string };
+
+                  if (onDemandData.status === "found") {
+                    setOnDemandStatus("found");
+                    // Reload catalog to show the newly added title
+                    if (!controller.signal.aborted) {
+                      const refreshRes = await fetch(`/api/indexed-media?${params.toString()}`, {
+                        signal: controller.signal,
+                      });
+                      if (refreshRes.ok) setCatalog(await refreshRes.json());
+                    }
+                  } else {
+                    setOnDemandStatus("not_found");
                   }
                 } else {
                   setOnDemandStatus("not_found");
                 }
-              } else {
-                setOnDemandStatus("not_found");
               }
+            } catch {
+              if (!controller.signal.aborted) setOnDemandStatus("not_found");
             }
-          } catch {
-            if (!controller.signal.aborted) setOnDemandStatus("not_found");
           }
         }
       } catch (cause) {
@@ -566,6 +591,19 @@ export default function DiscoverHome() {
                   : "Available in catalog"}
               </h2>
             </div>
+
+            {/* On-demand banner — shown when searching for a title not yet in catalog */}
+            {onDemandStatus === "searching" && (
+              <div className="m4u-on-demand-banner">
+                <div className="m4u-on-demand-spinner" aria-hidden="true" />
+                <span>Searching external sites for <b>"{onDemandTitle}"</b>…</span>
+              </div>
+            )}
+            {onDemandStatus === "found" && (
+              <div className="m4u-on-demand-banner is-found">
+                <span>✅ Found and added <b>"{onDemandTitle}"</b> from external sources.</span>
+              </div>
+            )}
 
             <div className="m4u-grid is-centered" aria-label="Indexed media catalog">
               {catalog.results.map((item) => (
