@@ -198,12 +198,15 @@ export default function DiscoverHome() {
   const [catalog, setCatalog] = useState<IndexedResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [onDemandStatus, setOnDemandStatus] = useState<"idle" | "searching" | "found" | "not_found">("idle");
+  const [onDemandTitle, setOnDemandTitle] = useState("");
 
   useEffect(() => {
     const controller = new AbortController();
     async function loadCatalog() {
       setLoading(true);
       setError("");
+      setOnDemandStatus("idle");
       const params = new URLSearchParams({ page: String(page), limit: "35" });
       if (type) params.set("type", type);
       if (query) params.set("query", query);
@@ -218,7 +221,54 @@ export default function DiscoverHome() {
           signal: controller.signal,
         });
         if (!response.ok) throw new Error("Indexed media unavailable.");
-        setCatalog(await response.json());
+        const data = await response.json() as IndexedResponse;
+        setCatalog(data);
+
+        // ── On-demand fetch: when search has a query but catalog has no results ──
+        // Try to find a TMDB match for the query, then ask FZBypassBot to fetch it.
+        if (query && page === 1 && data.totalResults === 0 && !controller.signal.aborted) {
+          setOnDemandStatus("searching");
+          setOnDemandTitle(query);
+          try {
+            // Use TMDB search to get tmdbId + type for the query
+            const tmdbRes = await fetch(
+              `/api/catalog?query=${encodeURIComponent(query)}&type=${type || "movie"}&page=1`,
+              { signal: controller.signal },
+            );
+            if (tmdbRes.ok) {
+              const tmdbData = await tmdbRes.json() as { results?: Array<{ id: number; title?: string; name?: string; releaseDate?: string }> };
+              const hit = tmdbData.results?.[0];
+              if (hit?.id) {
+                const resolvedType = type || (hit.name ? "tv" : "movie");
+                const year = hit.releaseDate?.slice(0, 4) ?? "";
+                const hitTitle = hit.title ?? hit.name ?? query;
+
+                const onDemandRes = await fetch(
+                  `/api/on-demand?tmdbId=${hit.id}&type=${resolvedType}&title=${encodeURIComponent(hitTitle)}&year=${year}`,
+                  { signal: controller.signal },
+                );
+                const onDemandData = await onDemandRes.json() as { status: string };
+
+                if (onDemandData.status === "found") {
+                  setOnDemandStatus("found");
+                  // Reload catalog to show the newly added title
+                  if (!controller.signal.aborted) {
+                    const refreshRes = await fetch(`/api/indexed-media?${params.toString()}`, {
+                      signal: controller.signal,
+                    });
+                    if (refreshRes.ok) setCatalog(await refreshRes.json());
+                  }
+                } else {
+                  setOnDemandStatus("not_found");
+                }
+              } else {
+                setOnDemandStatus("not_found");
+              }
+            }
+          } catch {
+            if (!controller.signal.aborted) setOnDemandStatus("not_found");
+          }
+        }
       } catch (cause) {
         if (!controller.signal.aborted) {
           setCatalog(null);
@@ -466,18 +516,29 @@ export default function DiscoverHome() {
           <div className="m4u-status-card">
             <strong>
               {query
-                ? `No results for "${query}"`
+                ? onDemandStatus === "searching"
+                  ? `Searching external sites for "${query}"…`
+                  : onDemandStatus === "not_found"
+                  ? `No sources found for "${query}"`
+                  : `No results for "${query}"`
                 : hasActiveFilters
                 ? "No titles match these filters"
                 : "Nothing available yet"}
             </strong>
             <p>
-              {query
+              {onDemandStatus === "searching"
+                ? "Looking for download sources on HDHub4u, VegaMovieZ, ExtraFlix and other sites…"
+                : onDemandStatus === "not_found"
+                ? "This title isn't available on any supported site right now. Try again later or search a different title."
+                : query
                 ? "Try clearing your search or switching between Movies and Series."
                 : hasActiveFilters
                 ? "Try changing or clearing the selected filters."
                 : "Check back soon as new titles are indexed into Movi4u."}
             </p>
+            {onDemandStatus === "searching" && (
+              <div className="m4u-on-demand-spinner" aria-label="Searching external sites" />
+            )}
             {query || hasActiveFilters ? (
               <button
                 type="button"

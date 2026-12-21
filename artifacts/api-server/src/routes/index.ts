@@ -17,6 +17,7 @@ import indexingRouter from "./indexing";
 import directStreamRouter from "./directStream";
 import botIngestRouter from "./botIngest";
 import indexedMediaRouter from "./indexedMedia";
+import onDemandRouter from "./onDemand";
 import subtitlesRouter from "./subtitles";
 import ownerDashboardRouter from "./ownerDashboard";
 import playbackTelemetryRouter from "./playbackTelemetry";
@@ -42,6 +43,7 @@ router.use(sourcesRouter);
 router.use(telegramStreamRouter);
 router.use(botIngestRouter);
 router.use(indexedMediaRouter);
+router.use(onDemandRouter);
 router.use(subtitlesRouter);
 router.use(ownerDashboardRouter);
 
