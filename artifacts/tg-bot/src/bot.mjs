@@ -595,7 +595,9 @@ function buildSeriesMessage(s, cineMeta) {
 
 // ── Keyboard builders ─────────────────────────────────────────────────────────
 // ── Bot init ─────────────────────────────────────────────────────────────────
-const bot = new Bot(TOKEN);
+const bot = new Bot(TOKEN, process.env.TELEGRAM_BOT_API_BASE_URL
+  ? { client: { apiRoot: process.env.TELEGRAM_BOT_API_BASE_URL } }
+  : {});
 
 bot.use(async (ctx, next) => {
   const text = ctx.message?.text;

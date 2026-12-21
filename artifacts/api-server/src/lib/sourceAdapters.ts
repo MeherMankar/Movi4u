@@ -1,5 +1,6 @@
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
+import { getTelegramBotFileInfo } from "./telegramBotApi";
 import http from "node:http";
 import https from "node:https";
 import { Readable } from "node:stream";
@@ -147,8 +148,13 @@ export interface MediaSourceAdapter {
   provider: string;
   capabilities: SourceCapabilities;
   canResolve(reference: string): boolean;
-  resolve(reference: string, quality?: string): Promise<ResolvedSource>;
+  resolve(reference: string, quality?: string, context?: { telegramFileId?: string; fileSize?: number }): Promise<ResolvedSource>;
   validate(source: ResolvedSource): Promise<{ status: SourceStatus; source: ResolvedSource }>;
+}
+
+export function canStreamTelegramSource(source: { telegramFileId?: unknown }): boolean {
+  return process.env.ENABLE_TELEGRAM_STREAMING === "true" ||
+    (Boolean(process.env.TELEGRAM_BOT_TOKEN) && typeof source.telegramFileId === "string" && source.telegramFileId.length > 0);
 }
 
 function isPrivateAddress(address: string): boolean {
@@ -435,22 +441,56 @@ export class TelegramMediaAdapter implements MediaSourceAdapter {
     return /^telegram:(?:channel|chat):-?\d+:\d+$/.test(reference);
   }
 
-  async resolve(reference: string): Promise<ResolvedSource> {
+  async resolve(reference: string, _quality = "", context?: { telegramFileId?: string; fileSize?: number }): Promise<ResolvedSource> {
     if (!this.canResolve(reference)) throw new Error("Invalid Telegram media reference.");
-    if (process.env.ENABLE_TELEGRAM_STREAMING !== "true") {
+    const fileId = context?.telegramFileId || "";
+    const userbotEnabled = process.env.ENABLE_TELEGRAM_STREAMING === "true";
+    const botApiAvailable = Boolean(fileId && process.env.TELEGRAM_BOT_TOKEN && !userbotEnabled);
+    if (!botApiAvailable && !userbotEnabled) {
       throw new Error("Telegram streaming is disabled.");
     }
     return {
       provider: this.provider,
       playbackType: "telegram",
       supportsRange: true,
-      metadata: { reference },
+      metadata: {
+        reference,
+        fileId,
+        fileSize: context?.fileSize,
+        transport: botApiAvailable ? "bot-api" : "userbot",
+      },
     };
   }
 
   async validate(source: ResolvedSource): Promise<{ status: SourceStatus; source: ResolvedSource }> {
     const reference = String(source.metadata.reference || "");
     if (!this.canResolve(reference)) return { status: "unsupported", source };
+    if (source.metadata.transport === "bot-api") {
+      try {
+        const info = await getTelegramBotFileInfo(String(source.metadata.fileId || ""), {
+          knownFileSize: Number(source.metadata.fileSize),
+        });
+        return {
+          status: "available",
+          source: {
+            ...source,
+            supportsRange: true,
+            metadata: { ...source.metadata, fileSize: info.fileSize },
+          },
+        };
+      } catch (error) {
+        if (error instanceof Error && "statusCode" in error && error.statusCode === 413) {
+          return {
+            status: "unsupported",
+            source: {
+              ...source,
+              metadata: { ...source.metadata, streamingError: error.message },
+            },
+          };
+        }
+        return { status: "unavailable", source };
+      }
+    }
     return { status: "available", source };
   }
 }

@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DirectMediaAdapter, requiresProviderPageResolution, TelegramMediaAdapter } from "./sourceAdapters";
+import {
+  canStreamTelegramSource,
+  DirectMediaAdapter,
+  requiresProviderPageResolution,
+  TelegramMediaAdapter,
+} from "./sourceAdapters";
 
 test("direct adapter accepts only recognized HTTP(S) URLs", () => {
   const adapter = new DirectMediaAdapter();
@@ -18,6 +23,79 @@ test("telegram adapter requires an explicit Telegram reference", () => {
   const adapter = new TelegramMediaAdapter();
   assert.equal(adapter.canResolve("telegram:channel:-100123:42"), true);
   assert.equal(adapter.canResolve("https://t.me/c/123/42"), false);
+});
+
+test("Telegram Bot API streaming needs no userbot credentials or session", async () => {
+  const originalToken = process.env.TELEGRAM_BOT_TOKEN;
+  const originalEnabled = process.env.ENABLE_TELEGRAM_STREAMING;
+  const originalApiId = process.env.TELEGRAM_API_ID;
+  const originalApiHash = process.env.TELEGRAM_API_HASH;
+  const originalSession = process.env.TELEGRAM_USERBOT_SESSION;
+  const originalFetch = globalThis.fetch;
+  process.env.TELEGRAM_BOT_TOKEN = "test-bot-token";
+  delete process.env.ENABLE_TELEGRAM_STREAMING;
+  delete process.env.TELEGRAM_API_ID;
+  delete process.env.TELEGRAM_API_HASH;
+  delete process.env.TELEGRAM_USERBOT_SESSION;
+  globalThis.fetch = (async () => Response.json({
+    ok: true,
+    result: { file_path: "videos/movie.mp4", file_size: 1024 },
+  })) as typeof fetch;
+
+  try {
+    const adapter = new TelegramMediaAdapter();
+    const source = await adapter.resolve("telegram:channel:-100123:42", "", {
+      telegramFileId: "bot-api-file-id",
+      fileSize: 1024,
+    });
+    const result = await adapter.validate(source);
+
+    assert.equal(canStreamTelegramSource({ telegramFileId: "bot-api-file-id" }), true);
+    assert.equal(source.metadata.transport, "bot-api");
+    assert.equal(result.status, "available");
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalToken === undefined) delete process.env.TELEGRAM_BOT_TOKEN;
+    else process.env.TELEGRAM_BOT_TOKEN = originalToken;
+    if (originalEnabled === undefined) delete process.env.ENABLE_TELEGRAM_STREAMING;
+    else process.env.ENABLE_TELEGRAM_STREAMING = originalEnabled;
+    if (originalApiId === undefined) delete process.env.TELEGRAM_API_ID;
+    else process.env.TELEGRAM_API_ID = originalApiId;
+    if (originalApiHash === undefined) delete process.env.TELEGRAM_API_HASH;
+    else process.env.TELEGRAM_API_HASH = originalApiHash;
+    if (originalSession === undefined) delete process.env.TELEGRAM_USERBOT_SESSION;
+    else process.env.TELEGRAM_USERBOT_SESSION = originalSession;
+  }
+});
+
+test("Telegram Bot API file-size limits surface an actionable playback error", async () => {
+  const originalToken = process.env.TELEGRAM_BOT_TOKEN;
+  const originalEnabled = process.env.ENABLE_TELEGRAM_STREAMING;
+  const originalFetch = globalThis.fetch;
+  process.env.TELEGRAM_BOT_TOKEN = "test-bot-token";
+  delete process.env.ENABLE_TELEGRAM_STREAMING;
+  globalThis.fetch = (async () => Response.json({
+    ok: false,
+    description: "Bad Request: file is too big",
+  }, { status: 400 })) as typeof fetch;
+
+  try {
+    const adapter = new TelegramMediaAdapter();
+    const source = await adapter.resolve("telegram:channel:-100123:42", "", {
+      telegramFileId: "bot-api-file-id",
+      fileSize: 1024 * 1024 * 100,
+    });
+    const result = await adapter.validate(source);
+
+    assert.equal(result.status, "unsupported");
+    assert.match(String(result.source.metadata.streamingError), /local Bot API server/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalToken === undefined) delete process.env.TELEGRAM_BOT_TOKEN;
+    else process.env.TELEGRAM_BOT_TOKEN = originalToken;
+    if (originalEnabled === undefined) delete process.env.ENABLE_TELEGRAM_STREAMING;
+    else process.env.ENABLE_TELEGRAM_STREAMING = originalEnabled;
+  }
 });
 
 test("known file-host landing pages require bypass resolution", () => {

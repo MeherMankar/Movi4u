@@ -114,6 +114,7 @@ export async function indexBotApiChannelPost(message, channel, {
         provider: "telegram",
         sourceType: "telegram",
         sourceReference,
+        telegramFileId: file.file_id ? String(file.file_id) : null,
         label: title,
         resolution: null,
         tags,
@@ -136,6 +137,7 @@ export async function indexBotApiChannelPost(message, channel, {
   } else if (mediaSource?.id && mediaItem?.id) {
     mediaSource = await updateMediaSourceFn(String(mediaSource.id), {
       mediaId: String(mediaItem.id),
+      telegramFileId: file.file_id ? String(file.file_id) : null,
       label: title,
       quality: parsed.quality,
       language: parsed.language,

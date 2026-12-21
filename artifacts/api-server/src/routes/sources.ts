@@ -30,6 +30,7 @@ import { createRateLimiter } from "../lib/rateLimit";
 import { z } from "zod";
 import {
   DirectMediaAdapter,
+  canStreamTelegramSource,
   requiresProviderPageResolution,
   TelegramMediaAdapter,
 } from "../lib/sourceAdapters";
@@ -125,7 +126,7 @@ function safeSource(source: Record<string, unknown>) {
   const providerPageResolvable = source.provider === "direct" &&
     typeof source.sourceReference === "string" &&
     requiresProviderPageResolution(source.sourceReference);
-  const telegramStreamingEnabled = process.env.ENABLE_TELEGRAM_STREAMING === "true";
+  const telegramStreamingEnabled = canStreamTelegramSource(source);
   const telegramUrl = sourceTelegramUrl(source);
   const isTelegramBotLink = source.provider === "direct" && telegramUrl !== null;
   const supportsStreaming = source.provider === "telegram"
@@ -144,7 +145,7 @@ function safeSource(source: Record<string, unknown>) {
     : source.streamable === false
     ? providerPageResolvable
     : source.provider === "telegram"
-    ? false
+    ? telegramStreamingEnabled
     : null;
   return {
     id: source.id,
@@ -357,7 +358,8 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
   }
   if (
     source.supportsStreaming === false &&
-    !(source.provider === "direct" && requiresProviderPageResolution(String(source.sourceReference)))
+    !(source.provider === "direct" && requiresProviderPageResolution(String(source.sourceReference))) &&
+    !(source.provider === "telegram" && canStreamTelegramSource(source))
   ) {
     res.status(422).json({ error: "Source does not support streaming.", supportsStreaming: false });
     return;
@@ -378,7 +380,10 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
   try {
     let result: Awaited<ReturnType<typeof adapter.validate>> | null = null;
     try {
-      const resolved = await adapter.resolve(reference, String(source.quality || ""));
+      const resolved = await adapter.resolve(reference, String(source.quality || ""), {
+        telegramFileId: typeof source.telegramFileId === "string" ? source.telegramFileId : undefined,
+        fileSize: typeof source.fileSize === "number" ? source.fileSize : undefined,
+      });
       result = await adapter.validate(resolved);
     } catch (error) {
       logger.warn(
@@ -510,7 +515,10 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
         const candidateAdapter = findSourceAdapter(candidateProvider, candidateReference);
         if (!candidateAdapter) continue;
         try {
-          const candidateResolved = await candidateAdapter.resolve(candidateReference, String(candidate.quality || ""));
+          const candidateResolved = await candidateAdapter.resolve(candidateReference, String(candidate.quality || ""), {
+            telegramFileId: typeof candidate.telegramFileId === "string" ? candidate.telegramFileId : undefined,
+            fileSize: typeof candidate.fileSize === "number" ? candidate.fileSize : undefined,
+          });
           const candidateResult = await candidateAdapter.validate(candidateResolved);
           if (candidateResult.status === "unauthorized") {
             result = candidateResult;
@@ -567,7 +575,9 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
           ? 422
           : 502,
       ).json({
-        error: status,
+        error: typeof result?.source.metadata.streamingError === "string"
+          ? result.source.metadata.streamingError
+          : status,
         supportsStreaming: status === "unsupported" ? false : undefined,
       });
       return;
@@ -796,7 +806,10 @@ router.post("/sources/:sourceId/check", requireAuth, requireOwner, async (req, r
   const provider = String(source.provider);
   const adapter = provider === "telegram" ? new TelegramMediaAdapter() : new DirectMediaAdapter();
   try {
-    const resolved = await adapter.resolve(String(source.sourceReference), String(source.quality || ""));
+    const resolved = await adapter.resolve(String(source.sourceReference), String(source.quality || ""), {
+      telegramFileId: typeof source.telegramFileId === "string" ? source.telegramFileId : undefined,
+      fileSize: typeof source.fileSize === "number" ? source.fileSize : undefined,
+    });
     const checked = await adapter.validate(resolved);
     const health = await updateSourceHealth(sourceId, {
       status: checked.status,

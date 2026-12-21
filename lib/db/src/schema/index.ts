@@ -16,6 +16,7 @@ export const mediaSourceSchema = z.object({
   provider: z.enum(["telegram", "direct"]),
   sourceType: z.string().min(1),
   sourceReference: z.string().min(1),
+  telegramFileId: z.string().nullable().optional(),
   originUrl: z.string().nullable().optional(),       // original bypass page URL for auto-refresh
   originalFilename: z.string().nullable().optional(),
   quality: z.string().nullable().optional(),

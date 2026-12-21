@@ -8,6 +8,11 @@ import { verifyPlaybackToken } from "../lib/playbackToken";
 import { getMediaSourceById, getPlaybackSession } from "@workspace/db/mongo";
 import { createHash } from "node:crypto";
 import { createRateLimiter } from "../lib/rateLimit";
+import {
+  downloadTelegramBotFile,
+  getTelegramBotFileInfo,
+  TelegramBotApiError,
+} from "../lib/telegramBotApi";
 
 const router: IRouter = Router();
 const activeStreams = new Set<symbol>();
@@ -39,6 +44,127 @@ function telegramLocation(document: InstanceType<typeof Api.Document>) {
   });
 }
 
+function contentDispositionExtension(mimeType: string): string {
+  return ({
+    "video/mp4": "mp4",
+    "video/webm": "webm",
+    "video/x-matroska": "mkv",
+    "video/quicktime": "mov",
+    "video/x-msvideo": "avi",
+    "video/mpeg": "mpeg",
+  } as Record<string, string>)[mimeType] || "bin";
+}
+
+async function waitForDrainOrClose(res: Response): Promise<void> {
+  await new Promise<void>((resolve) => {
+    const finish = () => {
+      res.off("drain", finish);
+      res.off("close", finish);
+      resolve();
+    };
+    res.once("drain", finish);
+    res.once("close", finish);
+  });
+}
+
+async function handleBotApiStream(
+  req: AuthenticatedRequest,
+  res: Response,
+  source: Record<string, unknown>,
+  headOnly: boolean,
+  download: boolean,
+): Promise<void> {
+  const fileId = String(source.telegramFileId || "");
+  const info = await getTelegramBotFileInfo(fileId, {
+    knownFileSize: typeof source.fileSize === "number" ? source.fileSize : undefined,
+  });
+  const range = typeof req.headers.range === "string" ? req.headers.range : undefined;
+  const parsedRange = parseByteRange(range, info.fileSize);
+  if (range && parsedRange === null) {
+    res.setHeader("Content-Range", `bytes */${info.fileSize}`);
+    res.status(416).end();
+    return;
+  }
+  if (!headOnly && streamLimitReached()) {
+    res.status(503).json({ error: "Maximum concurrent Telegram streams reached." });
+    return;
+  }
+
+  const start = parsedRange?.start ?? 0;
+  const end = parsedRange?.end ?? info.fileSize - 1;
+  const length = end - start + 1;
+  const mimeTypeValue = String(source.mimeType || "").toLowerCase();
+  const mimeType = mimeTypeValue.startsWith("video/") || mimeTypeValue.startsWith("audio/")
+    ? mimeTypeValue
+    : "application/octet-stream";
+  res.setHeader("Accept-Ranges", "bytes");
+  res.setHeader("Cache-Control", "private, no-store");
+  res.setHeader("Content-Type", mimeType);
+  res.setHeader("Content-Length", String(length));
+  if (parsedRange) res.setHeader("Content-Range", `bytes ${start}-${end}/${info.fileSize}`);
+  if (download) {
+    res.setHeader("Content-Disposition", `attachment; filename="movi4u-${String(source.id)}.${contentDispositionExtension(mimeType)}"`);
+  }
+  res.status(parsedRange ? 206 : 200);
+  if (headOnly) {
+    res.end();
+    return;
+  }
+
+  const streamKey = Symbol("telegram-bot-api-stream");
+  activeStreams.add(streamKey);
+  const controller = new AbortController();
+  res.on("close", () => {
+    if (!res.writableEnded) controller.abort();
+  });
+  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+  try {
+    const upstream = await downloadTelegramBotFile(info, {
+      range,
+      signal: controller.signal,
+    });
+    if (parsedRange && upstream.status === 206) {
+      const upstreamRange = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(upstream.headers.get("content-range") || "");
+      if (!upstreamRange || Number(upstreamRange[1]) !== start || Number(upstreamRange[2]) < end) {
+        await upstream.body?.cancel();
+        throw new TelegramBotApiError("Telegram file server returned an invalid byte range.", 502);
+      }
+    } else if (upstream.status !== 200) {
+      await upstream.body?.cancel();
+      throw new TelegramBotApiError("Telegram file server returned an unexpected response.", 502);
+    }
+
+    reader = upstream.body?.getReader() || null;
+    if (!reader) throw new TelegramBotApiError("Telegram file server returned an empty response.", 502);
+    let upstreamOffset = upstream.status === 206 && parsedRange ? start : 0;
+    let bytesSent = 0;
+    while (bytesSent < length && !controller.signal.aborted && !res.destroyed) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const chunkStart = Math.max(start - upstreamOffset, 0);
+      const chunkEnd = Math.min(end - upstreamOffset + 1, value.byteLength);
+      if (chunkEnd > chunkStart) {
+        const chunk = Buffer.from(value.subarray(chunkStart, chunkEnd));
+        if (!res.write(chunk)) await waitForDrainOrClose(res);
+        bytesSent += chunk.byteLength;
+      }
+      upstreamOffset += value.byteLength;
+    }
+    if (controller.signal.aborted || res.destroyed) return;
+    if (bytesSent !== length) {
+      res.destroy(new Error("Telegram file stream ended before the requested range was complete."));
+      return;
+    }
+    res.end();
+  } finally {
+    if (reader) {
+      await reader.cancel().catch(() => undefined);
+      reader.releaseLock();
+    }
+    activeStreams.delete(streamKey);
+  }
+}
+
 async function handleStream(req: AuthenticatedRequest, res: Response, headOnly: boolean) {
   const sourceId = typeof req.params.sourceId === "string" ? req.params.sourceId : "";
   const token = typeof req.query.token === "string" ? req.query.token : "";
@@ -65,6 +191,27 @@ async function handleStream(req: AuthenticatedRequest, res: Response, headOnly: 
   if (source.isActive === false || source.isAvailable === false ||
       (source.expiresAt && new Date(String(source.expiresAt)).getTime() <= Date.now())) {
     res.status(410).json({ error: "Telegram source is disabled, unavailable, or expired." });
+    return;
+  }
+  if (
+    typeof source.telegramFileId === "string" &&
+    process.env.TELEGRAM_BOT_TOKEN &&
+    process.env.ENABLE_TELEGRAM_STREAMING !== "true"
+  ) {
+    try {
+      await handleBotApiStream(req, res, source, headOnly, download);
+    } catch (error) {
+      if (res.headersSent) {
+        res.destroy();
+        return;
+      }
+      for (const header of ["Accept-Ranges", "Cache-Control", "Content-Type", "Content-Length", "Content-Range", "Content-Disposition"]) {
+        res.removeHeader(header);
+      }
+      const message = error instanceof Error ? error.message : "Telegram media unavailable.";
+      const status = error instanceof TelegramBotApiError ? error.statusCode : 502;
+      res.status(status).json({ error: message });
+    }
     return;
   }
   const reference = parseTelegramReference(String(source.sourceReference));
@@ -95,15 +242,7 @@ async function handleStream(req: AuthenticatedRequest, res: Response, headOnly: 
     res.setHeader("Content-Length", String(length));
     if (parsedRange) res.setHeader("Content-Range", `bytes ${start}-${end}/${media.size}`);
     if (download) {
-      const extension = ({
-        "video/mp4": "mp4",
-        "video/webm": "webm",
-        "video/x-matroska": "mkv",
-        "video/quicktime": "mov",
-        "video/x-msvideo": "avi",
-        "video/mpeg": "mpeg",
-      } as Record<string, string>)[mimeType] || "bin";
-      const fileName = `movi4u-${sourceId}.${extension}`;
+      const fileName = `movi4u-${sourceId}.${contentDispositionExtension(mimeType)}`;
       res.setHeader("Content-Disposition", `attachment; filename="${fileName}"`);
     }
     res.status(parsedRange ? 206 : 200);

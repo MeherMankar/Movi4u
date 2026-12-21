@@ -54,6 +54,7 @@ const message = {
   video: {
     file_name: "Arrival.2016.1080p.WEB-DL.x265.mp4",
     file_unique_id: "unique-123",
+    file_id: "bot-api-file-123",
     file_size: 1024,
     mime_type: "video/mp4",
     duration: 120,
@@ -79,6 +80,7 @@ test("indexes a Bot API channel video and links it to its media source", async (
   assert.equal(records.telegramMedia[0].fileUniqueId, "unique-123");
   assert.equal(records.telegramMedia[0].sourceId, "source-1");
   assert.equal(records.mediaSource.supportsRange, true);
+  assert.equal(records.mediaSource.telegramFileId, "bot-api-file-123");
 });
 
 test("skips a previously indexed Bot API message before TMDB lookup", async () => {

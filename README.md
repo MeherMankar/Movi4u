@@ -56,15 +56,15 @@ Add the bot as an administrator in each source channel and approve it with `/add
 
 The bot owner can also send a video to the bot in a private chat. Set `UPLOAD_CHANNEL_ID` to a private channel where the bot is an administrator, then approve that channel with `/addchannel`. The bot copies the upload there and indexes it into the shared Movi4u catalog; only the configured owner can use this intake path.
 
-The optional userbot is also required for relaying private Telegram media through the API. Set `ENABLE_TELEGRAM_STREAMING=true`, configure `TELEGRAM_API_ID` and `TELEGRAM_API_HASH`, and sign in through `/login`. The bot stores that session encrypted in MongoDB; keep `TELEGRAM_SESSION_ENCRYPTION_KEY` (or `AUTH_SESSION_SECRET`) unchanged so it remains readable. Telegram media bytes are relayed through the API host, so enabling this uses its bandwidth. Streaming is off by default; direct hoster playback remains browser-to-hoster.
+Newly indexed Telegram files stream through the API using the bot token and saved Bot API file ID; a userbot session and Telegram API ID/hash are not required by Movi4u. Telegram's hosted Bot API limits file downloads to 20 MB. To stream larger files without a userbot session, configure `TELEGRAM_BOT_API_BASE_URL` to a reachable local Bot API server and use that base URL for both the bot and API; the local Bot API server itself requires API ID/hash. Older indexed records without Bot API file IDs need re-indexing or the optional userbot fallback. For that fallback, set `ENABLE_TELEGRAM_STREAMING=true`, configure `TELEGRAM_API_ID` and `TELEGRAM_API_HASH`, and sign in through `/login`. The bot stores that session encrypted in MongoDB; keep `TELEGRAM_SESSION_ENCRYPTION_KEY` (or `AUTH_SESSION_SECRET`) unchanged so it remains readable. Relayed media uses API-host bandwidth; direct hoster playback remains browser-to-hoster.
 
-Users can search indexed titles with `/search` in a private bot chat and choose **Send in Telegram** to have the bot forward an authorized source post from an active approved channel. This forwards the Telegram message; the app does not download and re-upload a copy. With Telegram streaming enabled, **Stream** creates a short-lived signed Movi4u API link that relays byte ranges from Telegram. It is not a permanent public Telegram CDN URL; do not expose or log the signed link.
+Users can search indexed titles with `/search` in a private bot chat and choose **Send in Telegram** to have the bot forward an authorized source post from an active approved channel. This forwards the Telegram message; the app does not download and re-upload a copy. **Stream** creates a short-lived signed Movi4u API link that relays byte ranges from Telegram. It is not a permanent public Telegram CDN URL; do not expose or log the signed link.
 
 ### Variables not normally needed on Render
 
 - `MOVI4U_SERVICE_ROLE` is obsolete. The container starts the API and bot; the userbot indexer is optional.
 - `PORT`, `PLAYER_URL`, and `PUBLIC_APP_URL` are supplied or detected by Render.
-- `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, and `TELEGRAM_SESSION_ENCRYPTION_KEY` are only needed for optional userbot backfill/login or private Telegram streaming.
+- `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, and `TELEGRAM_SESSION_ENCRYPTION_KEY` are only needed for optional userbot backfill/login or the streaming fallback.
 - `TELEGRAM_USERBOT_SESSION` is optional when you sign in through `/login`; the API and indexer can use the encrypted MongoDB session.
 - `BOT_INGEST_KEY` authenticates approved-channel and forwarded multi-link ingestion through `/api/bot/ingest`; the Render Blueprint generates it.
 - `BYPASS_API_URL` and `BYPASS_TIMEOUT_MS` have code defaults and usually do not need to be set.
@@ -134,7 +134,7 @@ The repository includes `render.yaml` for a single Docker web service:
 
 1. Create a Render Blueprint from this repository.
 2. Set `MONGO_URI` in the generated database environment group.
-3. Set `TELEGRAM_BOT_TOKEN` and `OWNER_ID`. Add `TELEGRAM_API_ID` and `TELEGRAM_API_HASH` only if you want optional userbot backfills or private Telegram streaming.
+3. Set `TELEGRAM_BOT_TOKEN` and `OWNER_ID`. Add `TELEGRAM_API_ID` and `TELEGRAM_API_HASH` only if you want optional userbot backfills or the streaming fallback.
 4. Set `AUTH_OWNER_EMAIL` and `AUTH_OWNER_PASSWORD_HASH`.
 5. Set the bypass-provider and TMDB keys if you use those features, then sync and deploy the Blueprint.
 
@@ -144,7 +144,7 @@ Render supplies the service port and public URL and generates the signing secret
 
 Add the bot as an administrator in a source channel, then use `/addchannel <id|username|link>` in a private chat. `/channels` lists approved channels; `/removechannel <id>` stops processing their new posts. The bot immediately indexes supported video posts and external HTTP(S) links from approved channels using the Bot API. A confident TMDB match is required before video posts are added to the catalog.
 
-The Bot API cannot enumerate channel history or fetch arbitrary old messages. For historical indexing, configure `TELEGRAM_API_ID` and `TELEGRAM_API_HASH`, use `/login` in a private chat, then `/scan` for a full backfill or `/sync` for new history since the checkpoint. This userbot is optional and is also required for private Telegram streaming. Use `/account` to inspect the connected account and `/logout` to disconnect it. Keep the session encryption key unchanged while a session is stored. Only import content you have permission to access and stream.
+The Bot API cannot enumerate channel history or fetch arbitrary old messages. For historical indexing, configure `TELEGRAM_API_ID` and `TELEGRAM_API_HASH`, use `/login` in a private chat, then `/scan` for a full backfill or `/sync` for new history since the checkpoint. This userbot is optional; Bot API streaming is available for newly indexed files, with a local Bot API server needed for files over 20 MB. Use `/account` to inspect the connected account and `/logout` to disconnect it. Keep the session encryption key unchanged while a session is stored. Only import content you have permission to access and stream.
 
 In a private chat, the configured owner can also forward or send a message with embedded or multiple links; the bot sends each extracted URL to the authenticated `/api/bot/ingest` endpoint. Telegram links, private destinations, unsupported hosts, and unapproved channel posts are skipped.
 
