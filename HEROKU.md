@@ -1,6 +1,6 @@
 # Heroku deployment
 
-Deploy Movi4u on the Heroku-24 Node.js buildpack. This repository's `packageManager` field selects pnpm; `Procfile` starts the API, website, and Telegram bot under the existing supervisor. The userbot history indexer is optional and starts only when Telegram API credentials are configured. Heroku's Container stack and `heroku.yml` are not used.
+Deploy Movi4u on the Heroku-24 Node.js buildpack. This repository's `packageManager` field selects pnpm; `Procfile` starts the API, website, and Telegram bot under the existing supervisor. The userbot history indexer is optional and starts only when `ENABLE_TELEGRAM_INDEXER=true` and Telegram API credentials are configured. Heroku's Container stack and `heroku.yml` are not used.
 
 ## Configure the app
 

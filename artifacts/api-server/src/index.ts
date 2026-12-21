@@ -5,7 +5,7 @@ import { bootstrapOwner } from "./lib/auth";
 import { validateProductionConfig } from "./lib/config";
 import type { Server } from "node:http";
 
-const rawPort = process.env["PORT"];
+const rawPort = process.env["PORT"] || "8080";
 validateProductionConfig();
 
 const sourceTimeout = Number(process.env["SOURCE_CHECK_TIMEOUT_MS"] || 10000);
@@ -25,12 +25,6 @@ if (process.env.NODE_ENV === "production") {
   if (!process.env.MEDIA_STREAM_SECRET || process.env.MEDIA_STREAM_SECRET.length < 32) {
     throw new Error("MEDIA_STREAM_SECRET must contain at least 32 characters in production.");
   }
-}
-
-if (!rawPort) {
-  throw new Error(
-    "PORT environment variable is required but was not provided.",
-  );
 }
 
 const port = Number(rawPort);
