@@ -2,7 +2,7 @@ import { Router, type IRouter, type Request, type Response as ExpressResponse } 
 import { createHash } from "node:crypto";
 import { optionalAuth, type AuthenticatedRequest } from "../lib/auth";
 import { verifyPlaybackToken } from "../lib/playbackToken";
-import { getPlaybackSession, getMediaSourceById, updateMediaSource, deleteMediaSource } from "@workspace/db/mongo";
+import { getPlaybackSession, getMediaSourceById, updateMediaSource } from "@workspace/db/mongo";
 import {
   assertPublicDestination,
   fetchPinnedPublicUrl,
@@ -10,7 +10,7 @@ import {
   resolveProviderPage,
 } from "../lib/sourceAdapters";
 import { extractVideoQuality, rankVideoQualityLinks } from "../lib/sourceMetadata";
-import { persistRefreshedSourceReference } from "../lib/sourceReferenceUpdate";
+import { canRefreshSourceReference, persistRefreshedSourceReference } from "../lib/sourceReferenceUpdate";
 import { logger } from "../lib/logger";
 import { bypassUrl } from "../lib/bypassClient";
 import { parseByteRange } from "../lib/httpRange";
@@ -52,7 +52,7 @@ function downloadFilename(label: unknown, sourceId: string, contentType: string)
 }
 
 function canRefreshSource(source: Record<string, unknown>): boolean {
-  return Boolean(source.originUrl) || requiresProviderPageResolution(String(source.sourceReference || ""));
+  return canRefreshSourceReference(source);
 }
 
 function needsSourceRefresh(response: globalThis.Response): boolean {
@@ -234,7 +234,6 @@ async function refreshSourceReference(
     isAvailable: false,
     lastCheckedAt: new Date(),
   });
-  await deleteMediaSource(sourceId);
   return null;
 }
 

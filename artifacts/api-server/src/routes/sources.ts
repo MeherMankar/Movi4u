@@ -37,7 +37,7 @@ import {
 import { extractVideoQuality, isCamOrTheaterPrint, rankVideoQualityLinks, sameVideoQuality } from "../lib/sourceMetadata";
 import { telegramExternalUrl } from "../lib/telegramStream";
 import { logger } from "../lib/logger";
-import { persistRefreshedSourceReference } from "../lib/sourceReferenceUpdate";
+import { canRefreshSourceReference, persistRefreshedSourceReference } from "../lib/sourceReferenceUpdate";
 import { parseCorsOrigins } from "../lib/corsConfig";
 
 const router: IRouter = Router();
@@ -129,17 +129,24 @@ function safeSource(source: Record<string, unknown>) {
   const telegramStreamingEnabled = canStreamTelegramSource(source);
   const telegramUrl = sourceTelegramUrl(source);
   const isTelegramBotLink = source.provider === "direct" && telegramUrl !== null;
+  const refreshableDirectSource = source.provider === "direct" &&
+    !isTelegramBotLink &&
+    canRefreshSourceReference(source);
   const supportsStreaming = source.provider === "telegram"
     ? telegramStreamingEnabled
     : providerPageResolvable
     ? true
     : isTelegramBotLink
     ? false
+    : refreshableDirectSource
+    ? true
     : typeof source.supportsStreaming === "boolean"
     ? source.supportsStreaming
     : null;
   const streamable = isTelegramBotLink
     ? false
+    : refreshableDirectSource
+    ? true
     : source.streamable === true
     ? true
     : source.streamable === false
@@ -199,8 +206,11 @@ router.get("/media/by-tmdb/:tmdbId/:mediaType", async (req, res) => {
     media: { id: media.id, tmdbId: media.tmdbId, mediaType: media.mediaType, title: media.title },
     sources: sources
       .filter((source) => source.isActive !== false)
-      .filter((source) => source.isAvailable !== false)
-      .filter((source) => !source.expiresAt || new Date(String(source.expiresAt)).getTime() > Date.now())
+      .filter((source) =>
+        (source.isAvailable !== false &&
+          (!source.expiresAt || new Date(String(source.expiresAt)).getTime() > Date.now())) ||
+        (source.provider === "direct" && canRefreshSourceReference(source)),
+      )
       .sort((a, b) => streamableScore(b) - streamableScore(a))
       .map(safeSource),
   });
@@ -359,6 +369,7 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
   if (
     source.supportsStreaming === false &&
     !(source.provider === "direct" && requiresProviderPageResolution(String(source.sourceReference))) &&
+    !(source.provider === "direct" && canRefreshSourceReference(source)) &&
     !(source.provider === "telegram" && canStreamTelegramSource(source))
   ) {
     res.status(422).json({ error: "Source does not support streaming.", supportsStreaming: false });
@@ -415,8 +426,6 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
       : provider === "direct" && requiresProviderPageResolution(reference)
       ? reference
       : null;
-    let refreshResponseSucceeded = false;
-    let replacementPersisted = false;
     if (
       (!result || (result.status !== "available" && result.status !== "unsupported")) &&
       provider === "direct" &&
@@ -425,7 +434,6 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
       try {
         const refreshed = await bypassUrl(refreshReference, { force: true });
         if (refreshed.success && refreshed.links.length > 0) {
-          refreshResponseSucceeded = true;
           const quality = extractVideoQuality(
             String(source.resolution || ""),
             String(source.quality || ""),
@@ -459,7 +467,6 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
               if (!referencePersisted) {
                 logger.warn({ sourceId }, "refreshed source URL is already assigned to another source");
               }
-              replacementPersisted = true;
               break;
             } catch (candidateError) {
               logger.warn(
@@ -475,17 +482,7 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
       }
     }
 
-    let removedExpiredRefreshTarget = false;
-    if (
-      refreshResponseSucceeded &&
-      !replacementPersisted &&
-      (!result || result.status !== "available")
-    ) {
-      await deleteMediaSource(requestedSourceId);
-      removedExpiredRefreshTarget = true;
-    }
-
-    if (!removedExpiredRefreshTarget && (!result || result.status !== "available") && result?.status !== "unsupported") {
+    if ((!result || result.status !== "available") && result?.status !== "unsupported") {
       await updateMediaSource(requestedSourceId, {
         status: result?.status || "expired",
         isAvailable: false,
@@ -658,8 +655,9 @@ router.get("/media/:mediaId/sources", async (req, res) => {
     sources: sources
       .filter((source) =>
         source.isActive !== false &&
-        (source.isAvailable !== false) &&
-        (!source.expiresAt || new Date(String(source.expiresAt)).getTime() > now),
+        ((source.isAvailable !== false &&
+          (!source.expiresAt || new Date(String(source.expiresAt)).getTime() > now)) ||
+          (source.provider === "direct" && canRefreshSourceReference(source))),
       )
       .map(safeSource),
   });
@@ -668,7 +666,16 @@ router.get("/media/:mediaId/sources", async (req, res) => {
 router.get("/playback/:mediaId/sources", async (req, res) => {
   const mediaId = typeof req.params.mediaId === "string" ? req.params.mediaId : "";
   const sources = await getMediaSourcesByMediaId(mediaId);
-  res.json({ sources: sources.filter((source) => source.isActive !== false).map(safeSource) });
+  res.json({
+    sources: sources
+      .filter((source) => source.isActive !== false)
+      .filter((source) =>
+        (source.isAvailable !== false &&
+          (!source.expiresAt || new Date(String(source.expiresAt)).getTime() > Date.now())) ||
+        (source.provider === "direct" && canRefreshSourceReference(source)),
+      )
+      .map(safeSource),
+  });
 });
 
 router.post("/media/:mediaId/sources", requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {

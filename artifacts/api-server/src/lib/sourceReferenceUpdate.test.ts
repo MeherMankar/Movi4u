@@ -1,6 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { persistRefreshedSourceReference } from "./sourceReferenceUpdate";
+import { canRefreshSourceReference, persistRefreshedSourceReference } from "./sourceReferenceUpdate";
+
+test("identifies sources with a retained origin as refreshable", () => {
+  assert.equal(canRefreshSourceReference({
+    sourceReference: "https://cdn.example/video.mp4",
+    originUrl: "https://gofile.io/d/example",
+  }), true);
+  assert.equal(canRefreshSourceReference({
+    sourceReference: "https://buzzheavier.com/example",
+  }), true);
+  assert.equal(canRefreshSourceReference({
+    sourceReference: "https://cdn.example/video.mp4",
+  }), false);
+});
 
 test("keeps a refreshed source URL ephemeral when another source owns it", async () => {
   const updates: Array<Record<string, unknown>> = [];

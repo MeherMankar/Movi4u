@@ -1,6 +1,12 @@
 import { isDuplicateKeyError } from "@workspace/db/mongo";
+import { requiresProviderPageResolution } from "./sourceAdapters";
 
 type UpdateSource = (sourceId: string, changes: Record<string, unknown>) => Promise<unknown>;
+
+export function canRefreshSourceReference(source: Record<string, unknown>): boolean {
+  return (typeof source.originUrl === "string" && source.originUrl.trim().length > 0) ||
+    (typeof source.sourceReference === "string" && requiresProviderPageResolution(source.sourceReference));
+}
 
 export async function persistRefreshedSourceReference(
   sourceId: string,

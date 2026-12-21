@@ -917,6 +917,7 @@ function CinePlayer(props: PlayerProps) {
   const autoBufferRecoveryRetriesRef = useRef(0);
   const [lockControlTarget, setLockControlTarget] = useState<HTMLElement | null>(null);
   const failedSourceIdsRef = useRef(new Set<string>());
+  const expiredLinkRefreshAttemptedRef = useRef(new Set<string>());
   const failedSourceQualityRef = useRef('');
   const relayFallbackAttemptedSourceIdsRef = useRef(new Set<string>());
   const sourceFallbackInProgressRef = useRef(false);
@@ -1384,6 +1385,7 @@ function CinePlayer(props: PlayerProps) {
 
   useEffect(() => {
     relayFallbackAttemptedSourceIdsRef.current.clear();
+    expiredLinkRefreshAttemptedRef.current.clear();
   }, [mediaId, currentSeason, currentEpisode]);
 
   const handleSourcePlaybackError = useCallback(() => {
@@ -1397,29 +1399,49 @@ function CinePlayer(props: PlayerProps) {
       failedSourceIdsRef.current.clear();
       failedSourceQualityRef.current = qualityKey;
     }
-    failedSourceIdsRef.current.add(activeRegisteredSource.id);
 
-    const qualityGroup = qualityGroups.find((group) => group.key === qualityKey);
-    const fallback = qualityGroup
-      ? pickRandomSource(qualityGroup.sources.filter((source) =>
-        source.provider === activeRegisteredSource.provider &&
-        !failedSourceIdsRef.current.has(source.id)
-      ))
-      : null;
-    if (!fallback) {
-      setPlaybackError(true);
+    const tryAlternateSource = () => {
+      failedSourceIdsRef.current.add(activeRegisteredSource.id);
+      const qualityGroup = qualityGroups.find((group) => group.key === qualityKey);
+      const fallback = qualityGroup
+        ? pickRandomSource(qualityGroup.sources.filter((source) =>
+          source.provider === activeRegisteredSource.provider &&
+          !failedSourceIdsRef.current.has(source.id)
+        ))
+        : null;
+      if (!fallback) {
+        setPlaybackError(true);
+        return;
+      }
+
+      sourceFallbackInProgressRef.current = true;
+      void Promise.resolve(onRegisteredSourceSelect(fallback))
+        .then((selected) => {
+          if (selected === false) setPlaybackError(true);
+        })
+        .catch(() => setPlaybackError(true))
+        .finally(() => {
+          sourceFallbackInProgressRef.current = false;
+        });
+    };
+
+    if (!expiredLinkRefreshAttemptedRef.current.has(activeRegisteredSource.id)) {
+      expiredLinkRefreshAttemptedRef.current.add(activeRegisteredSource.id);
+      sourceFallbackInProgressRef.current = true;
+      void Promise.resolve(onRegisteredSourceSelect(activeRegisteredSource))
+        .then((selected) => {
+          sourceFallbackInProgressRef.current = false;
+          if (selected === false) tryAlternateSource();
+          else setPlaybackError(false);
+        })
+        .catch(() => {
+          sourceFallbackInProgressRef.current = false;
+          tryAlternateSource();
+        });
       return;
     }
 
-    sourceFallbackInProgressRef.current = true;
-    void Promise.resolve(onRegisteredSourceSelect(fallback))
-      .then((selected) => {
-        if (selected === false) setPlaybackError(true);
-      })
-      .catch(() => setPlaybackError(true))
-      .finally(() => {
-        sourceFallbackInProgressRef.current = false;
-      });
+    tryAlternateSource();
   }, [activeRegisteredSource, onRegisteredSourceSelect, qualityGroups]);
 
   const handlePlayerErrorDisplay = useCallback((info: {
