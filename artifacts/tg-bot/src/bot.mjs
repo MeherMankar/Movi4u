@@ -1275,7 +1275,6 @@ bot.on('message', async (ctx, next) => {
       storage_channel_must_be_private: 'The upload destination must be a private Telegram channel with no public username.',
       invalid_message: 'Telegram did not provide a valid upload message.',
       blocked_release: 'This release is not accepted for indexing.',
-      unverified: 'Could not confidently match this filename to a library title, so it was not indexed.',
       duplicate: 'This file is already indexed.',
     };
 
@@ -1290,8 +1289,10 @@ bot.on('message', async (ctx, next) => {
       return;
     }
 
-    const text = messages[result.status] ||
-      `Could not index this upload (${h(result.status || 'unknown error')}).`;
+    const text = result.status === 'unverified'
+      ? `TMDB found no confident match for <b>${h(result.parsedTitle || 'unknown title')}</b>${result.releaseYear ? ` (${result.releaseYear})` : ''}. Check the filename title and year, then retry.`
+      : messages[result.status] ||
+        `Could not index this upload (${h(result.status || 'unknown error')}).`;
     await safeEdit(ctx.chat.id, status.message_id, text);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error || 'Unknown error');

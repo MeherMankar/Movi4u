@@ -55,14 +55,26 @@ export async function indexBotApiChannelPost(message, channel, {
     isSeries: parsed.season != null || parsed.episode != null,
     apiKey: tmdbApiKey,
   });
-  if (!approval) return { status: "unverified" };
+  if (!approval) {
+    return {
+      status: "unverified",
+      parsedTitle: parsed.title,
+      releaseYear: parsed.releaseYear,
+    };
+  }
 
   const title =
     approval.hit.title ||
     approval.hit.name ||
     approval.hit.original_title ||
     approval.hit.original_name;
-  if (!title) return { status: "unverified" };
+  if (!title) {
+    return {
+      status: "unverified",
+      parsedTitle: parsed.title,
+      releaseYear: parsed.releaseYear,
+    };
+  }
 
   const releaseYear = Number(
     String(approval.hit.release_date || approval.hit.first_air_date || "").slice(0, 4),

@@ -102,3 +102,23 @@ test("ignores unsupported files and cam releases", async () => {
   assert.equal((await indexBotApiChannelPost(blocked, { title: "Films" }, dependencies)).status, "blocked_release");
   assert.equal(records.tmdbCalls, 0);
 });
+
+test("returns the parsed title and year when TMDB has no confident match", async () => {
+  const { dependencies } = createDependencies({
+    findTmdbApprovalFn: async () => null,
+  });
+
+  const result = await indexBotApiChannelPost({
+    ...message,
+    video: {
+      ...message.video,
+      file_name: "ENE.Repeat.2026.V2.1080p.WEBRip.mkv",
+    },
+  }, { title: "Films" }, dependencies);
+
+  assert.deepEqual(result, {
+    status: "unverified",
+    parsedTitle: "ENE Repeat",
+    releaseYear: 2026,
+  });
+});

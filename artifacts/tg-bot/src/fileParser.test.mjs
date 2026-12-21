@@ -39,3 +39,27 @@ test("does not strip channel-like words from inside a movie title", () => {
   });
   assert.equal(parsed.title, "The PrakyTV Story");
 });
+
+test("strips release-version tags before the quality marker", () => {
+  const parsed = parseFileName(
+    "ENE.Repeat.2026.V2.1080p.10bit.DS4K.NF.WEBRip.Hindi-Telugu.DDP5.1.x265.HEVC-Ospreay.mkv",
+  );
+  assert.equal(parsed.title, "ENE Repeat");
+  assert.equal(parsed.releaseYear, 2026);
+  assert.equal(parsed.quality, "1080p");
+});
+
+test("extracts titles consistently from the supplied video filenames", () => {
+  const files = [
+    ["ENE Repeat (2026) 720p 10bit DS4K NF WEBRip x265 HEVC [Hindi DDP 5.1 + Telugu DDP 5.1] ESub - Immortal.mkv", "ENE Repeat"],
+    ["ENE.Repeat.2026.V2.1080p.10bit.DS4K.NF.WEBRip.Hindi-Telugu.DDP5.1.x265.HEVC-Ospreay.mkv", "ENE Repeat"],
+    ["Chor Nikal Ke Bhaga 2 (2026) 720p 10bit DS4K NF WEBRip x265 HEVC Hindi DDP 5.1 ESub - Immortal.mkv", "Chor Nikal Ke Bhaga 2"],
+    ["Chor.Nikal.Ke.Bhaga.2.2026.1080p.10bit.DS4K.NF.WEBRip.Hindi.DDP5.1.Atmos.x265.HEVC-Ospreay.mkv", "Chor Nikal Ke Bhaga 2"],
+  ];
+
+  for (const [filename, expectedTitle] of files) {
+    const parsed = parseFileName(filename);
+    assert.equal(parsed.title, expectedTitle);
+    assert.equal(parsed.releaseYear, 2026);
+  }
+});

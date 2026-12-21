@@ -41,3 +41,41 @@ test("returns no approval for unmatched titles and propagates TMDB outages", asy
     fetchImpl: async () => ({ ok: false, status: 503 }),
   }), /TMDB lookup failed/);
 });
+
+test("retries an empty year-filtered search and still requires the exact release year", async () => {
+  const requests = [];
+  const match = await findTmdbApproval("ENE Repeat", {
+    year: 2026,
+    apiKey: "test",
+    fetchImpl: async (rawUrl) => {
+      const url = new URL(rawUrl);
+      requests.push(url);
+      const hasYearFilter = url.searchParams.has("year") || url.searchParams.has("first_air_date_year");
+      const results = hasYearFilter
+        ? []
+        : url.pathname.endsWith("/search/movie")
+          ? [{ id: 1505644, title: "ENE Repeat", release_date: "2026-11-18" }]
+          : [];
+      return { ok: true, json: async () => ({ results }) };
+    },
+  });
+
+  assert.equal(match?.hit.id, 1505644);
+  assert.equal(requests.length, 4);
+  assert.equal(requests[0].searchParams.get("year"), "2026");
+  assert.equal(requests[2].searchParams.has("year"), false);
+
+  const wrongYear = await findTmdbApproval("ENE Repeat", {
+    year: 2026,
+    apiKey: "test",
+    fetchImpl: async (rawUrl) => {
+      const url = new URL(rawUrl);
+      const hasYearFilter = url.searchParams.has("year") || url.searchParams.has("first_air_date_year");
+      const results = hasYearFilter || !url.pathname.endsWith("/search/movie")
+        ? []
+        : [{ id: 1, title: "ENE Repeat", release_date: "2025-11-18" }];
+      return { ok: true, json: async () => ({ results }) };
+    },
+  });
+  assert.equal(wrongYear, null);
+});

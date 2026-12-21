@@ -75,45 +75,54 @@ export async function findTmdbApproval(
   if (!meaningfulTokens(query).length) return null;
 
   const types = isSeries ? ["tv", "movie"] : ["movie", "tv"];
-  let bestMatch = null;
-  let bestScore = 0;
+  async function searchTypes(filterByYear, requireExactYear = false) {
+    let bestMatch = null;
+    let bestScore = 0;
 
-  for (const type of types) {
-    const url = new URL(`${TMDB_BASE_URL}/search/${type}`);
-    url.searchParams.set("api_key", apiKey);
-    url.searchParams.set("query", query);
-    url.searchParams.set("language", "en-US");
-    if (year) {
-      url.searchParams.set(type === "tv" ? "first_air_date_year" : "year", String(year));
-    }
+    for (const type of types) {
+      const url = new URL(`${TMDB_BASE_URL}/search/${type}`);
+      url.searchParams.set("api_key", apiKey);
+      url.searchParams.set("query", query);
+      url.searchParams.set("language", "en-US");
+      if (year && filterByYear) {
+        url.searchParams.set(type === "tv" ? "first_air_date_year" : "year", String(year));
+      }
 
-    let response;
-    try {
-      response = await fetchImpl(url.toString(), { signal: AbortSignal.timeout(10_000) });
-    } catch (error) {
-      throw new TmdbLookupError(`TMDB lookup failed: ${error?.message || "network error"}`);
-    }
-    if (!response.ok) {
-      throw new TmdbLookupError(`TMDB lookup failed (HTTP ${response.status}).`);
-    }
+      let response;
+      try {
+        response = await fetchImpl(url.toString(), { signal: AbortSignal.timeout(10_000) });
+      } catch (error) {
+        throw new TmdbLookupError(`TMDB lookup failed: ${error?.message || "network error"}`);
+      }
+      if (!response.ok) {
+        throw new TmdbLookupError(`TMDB lookup failed (HTTP ${response.status}).`);
+      }
 
-    let data;
-    try {
-      data = await response.json();
-    } catch {
-      throw new TmdbLookupError("TMDB returned an invalid search response.");
-    }
+      let data;
+      try {
+        data = await response.json();
+      } catch {
+        throw new TmdbLookupError("TMDB returned an invalid search response.");
+      }
 
-    for (const hit of (Array.isArray(data?.results) ? data.results : []).slice(0, 10)) {
-      const score = scoreTmdbTitle(query, hit);
-      const matchedYear = resultYear(hit, type);
-      if (score < 0.85 || (year && matchedYear && matchedYear !== year)) continue;
-      if (score > bestScore) {
-        bestMatch = { hit, type };
-        bestScore = score;
+      for (const hit of (Array.isArray(data?.results) ? data.results : []).slice(0, 10)) {
+        const score = scoreTmdbTitle(query, hit);
+        const matchedYear = resultYear(hit, type);
+        if (
+          score < 0.85 ||
+          (year && (requireExactYear ? matchedYear !== year : matchedYear && matchedYear !== year))
+        ) continue;
+        if (score > bestScore) {
+          bestMatch = { hit, type };
+          bestScore = score;
+        }
       }
     }
+
+    return bestMatch;
   }
 
-  return bestMatch;
+  const yearFilteredMatch = await searchTypes(true);
+  if (yearFilteredMatch || !year) return yearFilteredMatch;
+  return searchTypes(false, true);
 }

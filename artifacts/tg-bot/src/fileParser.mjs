@@ -15,6 +15,7 @@ function cleanTitle(text) {
     .replace(SEASON_RE, "")
     .replace(EPISODE_RE, "")
     .replace(PART_RE, "")
+    .replace(/\bV\d+(?=[._\s-]*(?:2160p|4k|1080p|720p|480p|360p)\b).*$/i, "")
     .replace(/\b(2160p|4k|1080p|720p|480p|360p|x265|x264|hevc|av1|web[- ]?dl|web[- ]?rip|bluray|bdrip|dvdrip|hdtv|hdts|camrip|hindi|telugu|tamil|english|malayalam|kannada|marathi|punjabi|gujarati|bengali|korean|japanese|chinese|spanish|french|german|arabic|russian|portuguese)\b.*$/i, "")
     .replace(/\(\s*\)|\[\s*\]|\{\s*\}/g, "")
     .replace(/[._]+/g, " ")
