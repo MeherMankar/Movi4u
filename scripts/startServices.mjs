@@ -25,14 +25,13 @@ export function superviseServices({
   const apiId = Number(runtime.env.TELEGRAM_API_ID);
   const hasUserbotCredentials = Number.isSafeInteger(apiId) && apiId > 0 &&
     Boolean(runtime.env.TELEGRAM_API_HASH);
+  const indexerEnabled = runtime.env.ENABLE_TELEGRAM_INDEXER === "true" && hasUserbotCredentials;
   if (runtime.env.ENABLE_TELEGRAM_INDEXER === "true" && !hasUserbotCredentials) {
-    logger.error("[supervisor] ENABLE_TELEGRAM_INDEXER=true requires TELEGRAM_API_ID and TELEGRAM_API_HASH");
-    runtime.exitCode = 1;
-    return Promise.resolve(1);
+    logger.error("[supervisor] optional indexer disabled: ENABLE_TELEGRAM_INDEXER=true requires TELEGRAM_API_ID and TELEGRAM_API_HASH");
   }
   const servicesToStart = enabledServiceList.filter(({ name }) =>
     name !== "indexer" ||
-    runtime.env.ENABLE_TELEGRAM_INDEXER === "true",
+    indexerEnabled,
   );
 
   const children = [];
@@ -85,6 +84,17 @@ export function superviseServices({
   }
 
   for (const service of servicesToStart) {
+    let failureHandled = false;
+    const handleFailure = (reason) => {
+      if (failureHandled) return;
+      failureHandled = true;
+      if (service.name === "indexer") {
+        logger.error(`[supervisor] optional indexer ${reason}; API and bot will continue running`);
+        return;
+      }
+      stopAll(1, `${service.name} ${reason}`);
+    };
+
     let child;
     try {
       child = spawnProcess(process.execPath, service.args, {
@@ -93,19 +103,19 @@ export function superviseServices({
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      stopAll(1, `could not start ${service.name}: ${message}`);
-      break;
+      handleFailure(`could not start: ${message}`);
+      if (service.name !== "indexer") break;
+      continue;
     }
 
     children.push({ name: service.name, child });
     child.once("error", (error) => {
-      logger.error(`[supervisor] ${service.name} failed to start: ${error.message}`);
-      stopAll(1, `${service.name} failed to start`);
+      handleFailure(`failed to start: ${error.message}`);
     });
     child.once("exit", (code, signal) => {
       if (stopping) return;
       const status = signal ? `signal ${signal}` : `exit code ${code}`;
-      stopAll(1, `${service.name} exited unexpectedly (${status})`);
+      handleFailure(`exited unexpectedly (${status})`);
     });
   }
 

@@ -64,4 +64,4 @@ heroku logs --tail --app <app-name>
 
 The API binds Heroku's `PORT` before MongoDB/index initialization finishes, so the static site can respond during database bootstrap. Compare the `Server listening` and `MongoDB initialized` log entries to see how long initialization takes; `/api/ready` reports database readiness.
 
-Run only one web dyno for each bot token and Telegram user session; multiple dynos would start duplicate bot polling and, when configured, indexer processes. Heroku's filesystem is ephemeral, so keep persistent application data in MongoDB or another external store.
+Run only one web dyno for each bot token and Telegram user session; multiple dynos would start duplicate bot polling and can connect the same userbot session from multiple workers, causing Telegram's `AUTH_KEY_DUPLICATED` error. An indexer startup or runtime failure no longer takes down the API and bot, but the history backfill remains unavailable until the Telegram session conflict is resolved. Heroku's filesystem is ephemeral, so keep persistent application data in MongoDB or another external store.
