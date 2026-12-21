@@ -81,6 +81,7 @@ const BUY_ME_A_COFFEE_URL = 'https://buymeacoffee.com/meherpatilz';
 const TMDB_BASE = 'https://api.themoviedb.org/3';
 const IMG_BASE = 'https://image.tmdb.org/t/p/w500';
 const PLAYER_URL = process.env.PLAYER_URL ||
+  process.env.PUBLIC_APP_URL ||
   process.env.RENDER_EXTERNAL_URL ||
   (() => {
     const d = process.env.REPLIT_DEV_DOMAIN || process.env.REPLIT_DOMAINS?.split(',')[0] || '';

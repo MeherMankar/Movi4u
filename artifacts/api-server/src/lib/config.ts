@@ -25,10 +25,7 @@ export function validateProductionConfig() {
     process.env.PUBLIC_APP_URL = process.env.RENDER_EXTERNAL_URL;
   }
   if (!process.env.MONGO_URI) throw new Error("MONGO_URI is required.");
-  if ((deploymentEnvironment === "staging" || deploymentEnvironment === "production") && !process.env.MONGO_DB_NAME) {
-    throw new Error(`MONGO_DB_NAME is required for ${deploymentEnvironment}.`);
-  }
-  if (deploymentEnvironment === "development" && !process.env.MONGO_DB_NAME) {
+  if (!process.env.MONGO_DB_NAME) {
     process.env.MONGO_DB_NAME = "movi4u";
   }
 

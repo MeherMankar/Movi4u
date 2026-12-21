@@ -17,26 +17,15 @@ Set these config vars in the Heroku Dashboard or with `heroku config:set KEY=val
 | Config var | Value |
 | --- | --- |
 | `NODE_ENV` | `production` |
-| `DEPLOYMENT_ENV` | `production` |
 | `PUBLIC_APP_URL` | `https://<app-name>.herokuapp.com` (or your custom HTTPS domain, without a trailing slash) |
-| `PLAYER_URL` | Same public app URL, used for Telegram Mini App links |
 | `MONGO_URI` | URI for your external MongoDB database |
-| `MONGO_DB_NAME` | `movi4u` |
 | `AUTH_OWNER_EMAIL` | Owner account email |
 | `AUTH_OWNER_PASSWORD_HASH` | Bcrypt hash for the owner account password |
 | `AUTH_SESSION_SECRET` | Unique random secret, at least 32 characters |
 | `MEDIA_STREAM_SECRET` | A different unique random secret, at least 32 characters |
-| `STREAM_STARTUP_TIMEOUT_MS` | Optional upstream startup budget; defaults to `20000` and is capped at `25000` to stay below Heroku's 30-second router timeout |
 | `TELEGRAM_BOT_TOKEN` | Token from BotFather |
 | `OWNER_ID` | Numeric Telegram user ID |
-| `UPLOAD_CHANNEL_ID` | Optional private channel ID for owner-only video uploads in a bot DM; approve it with `/addchannel` |
-| `TELEGRAM_API_ID` / `TELEGRAM_API_HASH` | Optional for Bot API-sized files; enable large-file bot-token MTProto streaming and userbot backfills |
-| `ENABLE_TELEGRAM_INDEXER` | Set to `true` only to run the optional userbot history indexer |
 | `CALLBACK_SIGNING_SECRET` | Unique random secret |
-| `TELEGRAM_SESSION_ENCRYPTION_KEY` | Optional for userbot login; keep it unchanged while a session is stored |
-| `TELEGRAM_BOT_API_BASE_URL` | Optional local Bot API server URL as an alternative for files larger than the hosted 20 MB limit |
-| `BOT_INGEST_KEY` | Unique secret for the bot-ingest API |
-| `BYPASS_API_KEY` | Provider key used for URL bypass and ingestion |
 | `TMDB_API_KEY` | TMDB API key for metadata and title matching |
 
 Generate a different secret for each secret-valued config var; for example, run this locally and set its output in Heroku:
@@ -45,7 +34,11 @@ Generate a different secret for each secret-valued config var; for example, run 
 node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
 ```
 
-Heroku supplies `PORT` at runtime; do not set it as a config var. Vite uses build-only defaults for `PORT` and `BASE_PATH`, so the build does not depend on runtime dyno settings.
+Most other settings are optional: `MONGO_DB_NAME` defaults to `movi4u`; `PLAYER_URL` uses `PUBLIC_APP_URL`; and `BYPASS_API_URL` and `BYPASS_TIMEOUT_MS` have built-in defaults. Do not configure those four unless you need overrides. `BOT_INGEST_KEY` and `BYPASS_API_KEY` are only needed for external link ingestion; Telegram video indexing and playback do not use them.
+
+Set `TELEGRAM_API_ID` and `TELEGRAM_API_HASH` only for files above 20 MB or historical indexing. For history backfills, also set `ENABLE_TELEGRAM_INDEXER=true` and sign in with `/login`. `TELEGRAM_SESSION_ENCRYPTION_KEY` is optional for a new setup because it falls back to `AUTH_SESSION_SECRET`; **keep its current value if an existing userbot session was encrypted with it**, or sign in again after changing/removing it. `UPLOAD_CHANNEL_ID`, `TELEGRAM_BOT_API_BASE_URL`, and `WATCHMODE_API_KEY` are feature-specific optional settings.
+
+Heroku supplies `PORT` and `NODE_ENV` at runtime; **remove any manually configured `PORT` variable** so the app binds to the dyno's assigned port. Locally the API port defaults to `8080`. `DEPLOYMENT_ENV` defaults from `NODE_ENV`. Vite uses build-only defaults for `PORT` and `BASE_PATH`, so the build does not depend on runtime dyno settings.
 
 ## Optional Telegram file streaming
 

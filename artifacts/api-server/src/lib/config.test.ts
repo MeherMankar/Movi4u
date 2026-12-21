@@ -2,12 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { validateCorsOrigins, validateProductionConfig } from "./config";
 
-test("production requires explicit MongoDB database and application origin", () => {
+test("production defaults the MongoDB database and requires an application origin", () => {
   const previous = { ...process.env };
   process.env = { ...previous, NODE_ENV: "production", DEPLOYMENT_ENV: "production", MONGO_URI: "mongodb://127.0.0.1/test", AUTH_SESSION_SECRET: "x".repeat(32), MEDIA_STREAM_SECRET: "y".repeat(32), AUTH_OWNER_EMAIL: "owner@example.com", AUTH_OWNER_PASSWORD_HASH: "$2a$10$test", PORT: "8080" };
   delete process.env.MONGO_DB_NAME;
   delete process.env.PUBLIC_APP_URL;
-  assert.throws(() => validateProductionConfig(), /MONGO_DB_NAME/);
+  assert.throws(() => validateProductionConfig(), /PUBLIC_APP_URL/);
+  assert.equal(process.env.MONGO_DB_NAME, "movi4u");
   process.env.MONGO_DB_NAME = "movi4u_staging";
   assert.throws(() => validateProductionConfig(), /PUBLIC_APP_URL/);
   process.env = previous;

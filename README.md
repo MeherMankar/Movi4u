@@ -160,7 +160,7 @@ Browser playback depends on the source's codecs and the browser's support; a fil
 
 ## MongoDB
 
-Set `MONGO_URI` and, in production, `MONGO_DB_NAME`. API startup initializes MongoDB and creates required indexes. To run the index setup separately:
+Set `MONGO_URI`; the database name defaults to `movi4u` (override `MONGO_DB_NAME` only if you use a different name). API startup initializes MongoDB and creates required indexes. To run the index setup separately:
 
 ```powershell
 pnpm --filter @workspace/db run indexes
