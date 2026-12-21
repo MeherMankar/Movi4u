@@ -62,9 +62,9 @@ export function requiresProviderPageResolution(reference: string): boolean {
   }
 }
 
-async function resolveProviderPageUncached(current: URL, quality: string): Promise<string> {
+async function resolveProviderPageUncached(current: URL, quality: string, signal?: AbortSignal): Promise<string> {
   for (let attempt = 0; requiresProviderPageResolution(current.toString()) && attempt < 3; attempt += 1) {
-    const bypass = await bypassUrl(current.toString(), { force: true });
+    const bypass = await bypassUrl(current.toString(), { force: true, signal });
     if (!bypass.success) {
       throw new Error(`Provider link could not be resolved: ${bypass.error}`);
     }
@@ -93,7 +93,7 @@ async function resolveProviderPageUncached(current: URL, quality: string): Promi
     let resolved: URL | null = null;
     for (const candidate of candidates) {
       try {
-        resolved = await assertPublicDestination(candidate.url);
+        resolved = await assertPublicDestination(candidate.url, signal);
         break;
       } catch {
         continue;
@@ -108,13 +108,19 @@ async function resolveProviderPageUncached(current: URL, quality: string): Promi
   return current.toString();
 }
 
-export async function resolveProviderPage(rawUrl: string, quality = "", forceRefresh = false): Promise<string> {
-  let current = await assertPublicDestination(rawUrl);
+export async function resolveProviderPage(
+  rawUrl: string,
+  quality = "",
+  forceRefresh = false,
+  signal?: AbortSignal,
+): Promise<string> {
+  let current = await assertPublicDestination(rawUrl, signal);
   if (!requiresProviderPageResolution(current.toString())) return current.toString();
 
   const key = `${current.href}|${quality.toLowerCase()}|${forceRefresh}`;
   const cached = providerPageCache.get(key);
   if (!forceRefresh && cached && cached.expiresAt > Date.now()) return cached.url;
+  if (signal) return resolveProviderPageUncached(current, quality, signal);
 
   let pending = providerPageResolutions.get(key);
   if (!pending) {
@@ -185,13 +191,37 @@ export function validatePlaybackUrl(rawUrl: string): URL {
   return url;
 }
 
-export async function assertPublicDestination(rawUrl: string): Promise<URL> {
+function awaitWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(signal.reason);
+
+  return new Promise<T>((resolve, reject) => {
+    const cleanup = () => signal.removeEventListener("abort", onAbort);
+    const onAbort = () => {
+      cleanup();
+      reject(signal.reason);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        cleanup();
+        resolve(value);
+      },
+      (error: unknown) => {
+        cleanup();
+        reject(error);
+      },
+    );
+  });
+}
+
+export async function assertPublicDestination(rawUrl: string, signal?: AbortSignal): Promise<URL> {
   const url = validatePlaybackUrl(rawUrl);
   if (/^(?:localhost|.*\.localhost)$/i.test(url.hostname)) {
     throw new Error("Private network destinations are not allowed.");
   }
 
-  const addresses = await lookup(url.hostname, { all: true, verbatim: true });
+  const addresses = await awaitWithAbort(lookup(url.hostname, { all: true, verbatim: true }), signal);
   if (!addresses.length) throw new Error("Media hostname could not be resolved.");
   if (addresses.some(({ address }) => isPrivateAddress(address))) {
     throw new Error("Private network destinations are not allowed.");
@@ -199,8 +229,8 @@ export async function assertPublicDestination(rawUrl: string): Promise<URL> {
   return url;
 }
 
-async function resolvePinnedAddress(url: URL): Promise<{ address: string; family: number }> {
-  const addresses = await lookup(url.hostname, { all: true, verbatim: true });
+async function resolvePinnedAddress(url: URL, signal?: AbortSignal): Promise<{ address: string; family: number }> {
+  const addresses = await awaitWithAbort(lookup(url.hostname, { all: true, verbatim: true }), signal);
   if (!addresses.length) throw new Error("Media hostname could not be resolved.");
   if (addresses.some(({ address }) => isPrivateAddress(address))) {
     throw new Error("Private network destinations are not allowed.");
@@ -258,15 +288,16 @@ function nodeRequest(url: URL, address: string, init: RequestInit): Promise<glob
 }
 
 export async function fetchPinnedPublicUrl(rawUrl: string, init: RequestInit = {}): Promise<globalThis.Response> {
-  let current = await assertPublicDestination(rawUrl);
+  const signal = init.signal ?? undefined;
+  let current = await assertPublicDestination(rawUrl, signal);
   for (let redirects = 0; redirects < 5; redirects++) {
-    const { address } = await resolvePinnedAddress(current);
+    const { address } = await resolvePinnedAddress(current, signal);
     const response = await nodeRequest(current, address, init);
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get("location");
       if (!location) return response;
       await response.body?.cancel();
-      current = await assertPublicDestination(new URL(location, current).toString());
+      current = await assertPublicDestination(new URL(location, current).toString(), signal);
       continue;
     }
     return response;

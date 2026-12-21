@@ -78,3 +78,27 @@ test("allows recognized provider hosts to reach the configured bypass API", asyn
     globalThis.fetch = originalFetch;
   }
 });
+
+test("uses and honors a caller-provided abort signal", async () => {
+  const originalFetch = globalThis.fetch;
+  const controller = new AbortController();
+  let receivedSignal: AbortSignal | null | undefined;
+  globalThis.fetch = ((_input, init) => {
+    receivedSignal = init?.signal;
+    return new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+    });
+  }) as typeof fetch;
+
+  try {
+    const request = bypassUrl("https://gofile.io/d/example", {
+      force: true,
+      signal: controller.signal,
+    });
+    controller.abort(new Error("request deadline reached"));
+    await assert.rejects(request, /request deadline reached/);
+    assert.equal(receivedSignal, controller.signal);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

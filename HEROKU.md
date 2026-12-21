@@ -26,6 +26,7 @@ Set these config vars in the Heroku Dashboard or with `heroku config:set KEY=val
 | `AUTH_OWNER_PASSWORD_HASH` | Bcrypt hash for the owner account password |
 | `AUTH_SESSION_SECRET` | Unique random secret, at least 32 characters |
 | `MEDIA_STREAM_SECRET` | A different unique random secret, at least 32 characters |
+| `STREAM_STARTUP_TIMEOUT_MS` | Optional upstream startup budget; defaults to `20000` and is capped at `25000` to stay below Heroku's 30-second router timeout |
 | `TELEGRAM_BOT_TOKEN` | Token from BotFather |
 | `OWNER_ID` | Numeric Telegram user ID |
 | `UPLOAD_CHANNEL_ID` | Optional private channel ID for owner-only video uploads in a bot DM; approve it with `/addchannel` |

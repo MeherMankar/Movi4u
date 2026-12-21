@@ -18,6 +18,11 @@ import { createRateLimiter } from "../lib/rateLimit";
 
 const router: IRouter = Router();
 const activeStreams = new Set<string>();
+const STREAM_STARTUP_TIMEOUT_MS = Math.min(
+  Math.max(Number(process.env.STREAM_STARTUP_TIMEOUT_MS) || 20_000, 1_000),
+  25_000,
+);
+const STREAM_HEAD_PROBE_TIMEOUT_MS = 5_000;
 const streamLimiter = createRateLimiter({
   windowMs: Number(process.env.STREAM_RATE_WINDOW_MS || 10 * 60 * 1000),
   limit: Number(process.env.STREAM_RATE_LIMIT || 120),
@@ -69,7 +74,11 @@ function isIncompleteResponse(source: Record<string, unknown>, response: globalT
     Number.isFinite(size) && size < expectedSize / 100;
 }
 
-async function resolveSourceCandidatesFromBypass(source: Record<string, unknown>, rejectedUrl: string): Promise<string[]> {
+async function resolveSourceCandidatesFromBypass(
+  source: Record<string, unknown>,
+  rejectedUrl: string,
+  signal: AbortSignal,
+): Promise<string[]> {
   const references = [...new Set([source.originUrl, source.sourceReference]
     .filter((reference): reference is string => typeof reference === "string" && reference.length > 0))];
   const quality = extractVideoQuality(
@@ -83,14 +92,14 @@ async function resolveSourceCandidatesFromBypass(source: Record<string, unknown>
   for (const reference of references) {
     let publicReference: URL;
     try {
-      publicReference = await assertPublicDestination(reference);
+      publicReference = await assertPublicDestination(reference, signal);
     } catch {
       continue;
     }
 
     let bypass: Awaited<ReturnType<typeof bypassUrl>>;
     try {
-      bypass = await bypassUrl(publicReference.toString(), { force: true });
+      bypass = await bypassUrl(publicReference.toString(), { force: true, signal });
     } catch (error) {
       lastBypassError = error instanceof Error ? error.message : String(error);
       continue;
@@ -103,14 +112,14 @@ async function resolveSourceCandidatesFromBypass(source: Record<string, unknown>
     for (const candidate of rankVideoQualityLinks(quality, bypass.links)) {
       let publicUrl: URL;
       try {
-        publicUrl = await assertPublicDestination(candidate.url);
+        publicUrl = await assertPublicDestination(candidate.url, signal);
       } catch {
         continue;
       }
       let url: string;
       try {
         url = requiresProviderPageResolution(publicUrl.toString())
-          ? await resolveProviderPage(publicUrl.toString(), quality || "", true)
+          ? await resolveProviderPage(publicUrl.toString(), quality || "", true, signal)
           : publicUrl.toString();
       } catch {
         continue;
@@ -126,16 +135,43 @@ async function resolveSourceCandidatesFromBypass(source: Record<string, unknown>
   return resolvedCandidates;
 }
 
-async function fetchSourceProbe(url: string): Promise<globalThis.Response> {
-  let response = await fetchWithValidatedRedirect(url, { method: "HEAD" });
-  if ([400, 405, 501].includes(response.status)) {
-    await response.body?.cancel();
-    response = await fetchWithValidatedRedirect(url, {
-      method: "GET",
-      headers: { Range: "bytes=0-0" },
+export async function fetchSourceProbe(
+  url: string,
+  signal: AbortSignal,
+  fetcher = fetchWithValidatedRedirect,
+  headTimeoutMs = STREAM_HEAD_PROBE_TIMEOUT_MS,
+): Promise<globalThis.Response> {
+  const headController = new AbortController();
+  const abortHead = () => headController.abort(signal.reason);
+  const headTimeout = setTimeout(
+    () => headController.abort(new Error("Provider HEAD probe timed out.")),
+    headTimeoutMs,
+  );
+  if (signal.aborted) headController.abort(signal.reason);
+  else signal.addEventListener("abort", abortHead, { once: true });
+
+  let response: globalThis.Response | null = null;
+  try {
+    response = await fetcher(url, {
+      method: "HEAD",
+      signal: headController.signal,
     });
+  } catch (error) {
+    if (signal.aborted) throw error;
+  } finally {
+    clearTimeout(headTimeout);
+    signal.removeEventListener("abort", abortHead);
   }
-  return response;
+
+  if (response && !([400, 405, 501].includes(response.status) || response.status >= 500)) {
+    return response;
+  }
+  await response?.body?.cancel();
+  return fetcher(url, {
+    method: "GET",
+    headers: { Range: "bytes=0-0" },
+    signal,
+  });
 }
 
 async function refreshSourceReference(
@@ -143,16 +179,19 @@ async function refreshSourceReference(
   sourceId: string,
   rejectedUrl: string,
   init: RequestInit,
+  signal: AbortSignal,
 ): Promise<{ url: string; response: globalThis.Response } | null> {
   let candidates: string[];
   try {
-    candidates = await resolveSourceCandidatesFromBypass(source, rejectedUrl);
+    candidates = await resolveSourceCandidatesFromBypass(source, rejectedUrl, signal);
   } catch (error) {
-    await updateMediaSource(sourceId, {
-      status: "expired",
-      isAvailable: false,
-      lastCheckedAt: new Date(),
-    });
+    if (!signal.aborted) {
+      await updateMediaSource(sourceId, {
+        status: "expired",
+        isAvailable: false,
+        lastCheckedAt: new Date(),
+      });
+    }
     throw error;
   }
 
@@ -160,8 +199,8 @@ async function refreshSourceReference(
     let response: globalThis.Response;
     try {
       response = init.method === "HEAD"
-        ? await fetchSourceProbe(url)
-        : await fetchWithValidatedRedirect(url, init);
+        ? await fetchSourceProbe(url, signal)
+        : await fetchWithValidatedRedirect(url, { ...init, signal });
     } catch {
       continue;
     }
@@ -262,6 +301,13 @@ async function handle(req: AuthenticatedRequest, res: ExpressResponse, headOnly:
   const source = await authorize(req, res, mediaId, sourceId);
   if (!source) return;
   const download = req.query.download === "1";
+  const startupController = new AbortController();
+  const startupTimeout = setTimeout(
+    () => startupController.abort(new Error("Media source timed out during playback startup.")),
+    STREAM_STARTUP_TIMEOUT_MS,
+  );
+  startupTimeout.unref();
+  const startupSignal = startupController.signal;
 
   try {
     let rawUrl: string;
@@ -270,15 +316,18 @@ async function handle(req: AuthenticatedRequest, res: ExpressResponse, headOnly:
       rawUrl = await resolveProviderPage(
         String(source.sourceReference),
         String(source.quality || ""),
+        false,
+        startupSignal,
       );
-      head = await fetchSourceProbe(rawUrl);
+      head = await fetchSourceProbe(rawUrl, startupSignal);
     } catch (error) {
-      if (!canRefreshSource(source)) throw error;
+      if (startupSignal.aborted || !canRefreshSource(source)) throw error;
       const refreshed = await refreshSourceReference(
         source,
         sourceId,
         String(source.sourceReference),
         { method: "HEAD" },
+        startupSignal,
       );
       if (!refreshed) {
         res.status(410).json({ error: "The direct source is no longer available." });
@@ -296,8 +345,9 @@ async function handle(req: AuthenticatedRequest, res: ExpressResponse, headOnly:
         String(source.sourceReference),
         String(source.quality || ""),
         true,
+        startupSignal,
       );
-      head = await fetchWithValidatedRedirect(rawUrl, { method: "HEAD" });
+      head = await fetchWithValidatedRedirect(rawUrl, { method: "HEAD", signal: startupSignal });
     }
     if (
       requiresProviderPageResolution(head.url) &&
@@ -305,12 +355,12 @@ async function handle(req: AuthenticatedRequest, res: ExpressResponse, headOnly:
     ) {
       const landingUrl = head.url;
       await head.body?.cancel();
-      rawUrl = await resolveProviderPage(landingUrl, String(source.quality || ""), true);
-      head = await fetchSourceProbe(rawUrl);
+      rawUrl = await resolveProviderPage(landingUrl, String(source.quality || ""), true, startupSignal);
+      head = await fetchSourceProbe(rawUrl, startupSignal);
     }
     if (needsSourceRefresh(head) && canRefreshSource(source)) {
       await head.body?.cancel();
-      const refreshed = await refreshSourceReference(source, sourceId, rawUrl, { method: "HEAD" });
+      const refreshed = await refreshSourceReference(source, sourceId, rawUrl, { method: "HEAD" }, startupSignal);
       if (refreshed) {
         rawUrl = refreshed.url;
         head = refreshed.response;
@@ -356,6 +406,7 @@ async function handle(req: AuthenticatedRequest, res: ExpressResponse, headOnly:
     await head.body?.cancel();
 
     if (headOnly) {
+      clearTimeout(startupTimeout);
       res.setHeader("Accept-Ranges", acceptsRanges ? "bytes" : "none");
       res.setHeader("Content-Type", contentType);
       if (Number.isSafeInteger(size) && size >= 0) res.setHeader("Content-Length", String(size));
@@ -384,6 +435,7 @@ async function handle(req: AuthenticatedRequest, res: ExpressResponse, headOnly:
     let upstream = await fetchWithValidatedRedirect(rawUrl, {
       method: "GET",
       headers: rangeHeader ? { Range: rangeHeader } : {},
+      signal: startupSignal,
     });
     if (
       (upstream.status === 401 || upstream.status === 403) &&
@@ -394,10 +446,12 @@ async function handle(req: AuthenticatedRequest, res: ExpressResponse, headOnly:
         String(source.sourceReference),
         String(source.quality || ""),
         true,
+        startupSignal,
       );
       upstream = await fetchWithValidatedRedirect(rawUrl, {
         method: "GET",
         headers: rangeHeader ? { Range: rangeHeader } : {},
+        signal: startupSignal,
       });
     } else if (
       requiresProviderPageResolution(upstream.url) &&
@@ -405,10 +459,11 @@ async function handle(req: AuthenticatedRequest, res: ExpressResponse, headOnly:
     ) {
       const landingUrl = upstream.url;
       await upstream.body?.cancel();
-      rawUrl = await resolveProviderPage(landingUrl, String(source.quality || ""));
+      rawUrl = await resolveProviderPage(landingUrl, String(source.quality || ""), false, startupSignal);
       upstream = await fetchWithValidatedRedirect(rawUrl, {
         method: "GET",
         headers: rangeHeader ? { Range: rangeHeader } : {},
+        signal: startupSignal,
       });
     }
     if (needsSourceRefresh(upstream) && canRefreshSource(source)) {
@@ -416,7 +471,7 @@ async function handle(req: AuthenticatedRequest, res: ExpressResponse, headOnly:
       const refreshed = await refreshSourceReference(source, sourceId, rawUrl, {
         method: "GET",
         headers: rangeHeader ? { Range: rangeHeader } : {},
-      });
+      }, startupSignal);
       if (refreshed) {
         rawUrl = refreshed.url;
         upstream = refreshed.response;
@@ -451,6 +506,7 @@ async function handle(req: AuthenticatedRequest, res: ExpressResponse, headOnly:
 
     const reader = upstream.body.getReader();
     const firstChunk = await reader.read();
+    clearTimeout(startupTimeout);
     if (!firstChunk.done && looksLikeProviderError(firstChunk.value)) {
       await reader.cancel();
       res.status(502).json({ error: "Provider returned an error page instead of the media file." });
@@ -491,11 +547,18 @@ async function handle(req: AuthenticatedRequest, res: ExpressResponse, headOnly:
       if (!res.writableEnded) res.end();
     }
   } catch (error) {
+    clearTimeout(startupTimeout);
     if (!res.headersSent) {
-      res.status(502).json({ error: error instanceof Error ? error.message : "Direct source unavailable." });
+      res.status(502).json({
+        error: startupSignal.aborted
+          ? "Media source timed out during playback startup."
+          : error instanceof Error ? error.message : "Direct source unavailable.",
+      });
     } else {
       res.destroy();
     }
+  } finally {
+    clearTimeout(startupTimeout);
   }
 }
 

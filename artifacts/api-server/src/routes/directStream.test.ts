@@ -1,0 +1,60 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { fetchSourceProbe } from "./directStream";
+
+test("falls back to a ranged GET when a provider HEAD probe stalls", async () => {
+  const methods: string[] = [];
+  const ranges: Array<string | null> = [];
+  const fetcher: typeof fetch = async (_input, init) => {
+    const method = String(init?.method);
+    methods.push(method);
+    ranges.push(new Headers(init?.headers).get("range"));
+    if (method === "HEAD") {
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+      });
+    }
+    return new Response(new Uint8Array([0]), {
+      status: 206,
+      headers: {
+        "content-range": "bytes 0-0/100",
+        "content-type": "video/mp4",
+      },
+    });
+  };
+
+  const response = await fetchSourceProbe(
+    "https://media.example/video.mp4",
+    AbortSignal.timeout(1_000),
+    fetcher,
+    10,
+  );
+
+  assert.equal(response.status, 206);
+  assert.deepEqual(methods, ["HEAD", "GET"]);
+  assert.deepEqual(ranges, [null, "bytes=0-0"]);
+});
+
+test("does not retry the range probe after the overall startup deadline", async () => {
+  const controller = new AbortController();
+  const methods: string[] = [];
+  const fetcher: typeof fetch = async (_input, init) => {
+    methods.push(String(init?.method));
+    if (String(init?.method) === "HEAD") {
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+      });
+    }
+    return new Response(null, { status: 206 });
+  };
+
+  const request = fetchSourceProbe(
+    "https://media.example/video.mp4",
+    controller.signal,
+    fetcher,
+    10,
+  );
+  setTimeout(() => controller.abort(new Error("overall deadline")), 1);
+  await assert.rejects(request, /overall deadline/);
+  assert.deepEqual(methods, ["HEAD"]);
+});

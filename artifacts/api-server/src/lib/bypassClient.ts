@@ -162,7 +162,12 @@ function normaliseLinks(data: Record<string, unknown> | null | undefined, root: 
  * Sends a URL to the bypass API and returns structured results.
  * Throws on network errors; returns a BypassError on API-level failures.
  */
-async function bypassUrlUncached(url: string, opts: { force?: boolean } = {}): Promise<BypassResponse> {
+interface BypassOptions {
+  force?: boolean;
+  signal?: AbortSignal;
+}
+
+async function bypassUrlUncached(url: string, opts: BypassOptions = {}): Promise<BypassResponse> {
   if (!isSupportedBypassUrl(url)) {
     return {
       success: false,
@@ -191,7 +196,7 @@ async function bypassUrlUncached(url: string, opts: { force?: boolean } = {}): P
         "X-API-Key": BYPASS_API_KEY,
       },
       body,
-      signal: AbortSignal.timeout(BYPASS_TIMEOUT_MS),
+      signal: opts.signal ?? AbortSignal.timeout(BYPASS_TIMEOUT_MS),
     });
   } catch (error) {
     bypassCircuitFailures += 1;
@@ -257,7 +262,9 @@ const BYPASS_FAILURE_CACHE_MS = Number(process.env.BYPASS_FAILURE_CACHE_MS ?? 30
 const bypassResponseCache = new Map<string, { expiresAt: number; value: BypassResponse }>();
 const bypassInFlight = new Map<string, Promise<BypassResponse>>();
 
-export function bypassUrl(url: string, opts: { force?: boolean } = {}): Promise<BypassResponse> {
+export function bypassUrl(url: string, opts: BypassOptions = {}): Promise<BypassResponse> {
+  if (opts.signal) return bypassUrlUncached(url, opts);
+
   const force = opts.force ?? false;
   const cacheKey = String(url);
   if (!force) {
