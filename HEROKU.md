@@ -46,7 +46,7 @@ The app can stream newly indexed Telegram media through the Heroku web dyno usin
 
 Telegram's hosted Bot API only allows downloads up to 20 MB. For larger files, configure `TELEGRAM_API_ID` and `TELEGRAM_API_HASH` on Movi4u to enable bot-token MTProto streaming; it uses the existing bot account, needs no `/login` userbot session, and works with sources the bot can access. Alternatively, run a local Bot API server reachable by the web dyno and set `TELEGRAM_BOT_API_BASE_URL`; the bot and API both use this URL, and the local Bot API server itself needs API ID/hash. Older indexed sources can use bot-token MTProto if the bot can access the channel.
 
-The optional userbot backfill indexer starts only when `ENABLE_TELEGRAM_INDEXER=true`; configure API ID/hash and sign in through `/login`. The userbot streaming fallback can also be enabled with `ENABLE_TELEGRAM_STREAMING=true`. The API reads the encrypted session from MongoDB; keep `TELEGRAM_SESSION_ENCRYPTION_KEY` unchanged while a session is stored. `MAX_CONCURRENT_STREAMS` defaults to 4; lower it to limit simultaneous streams.
+The optional userbot backfill indexer starts only when `ENABLE_TELEGRAM_INDEXER=true`; configure API ID/hash and sign in through `/login`. The userbot streaming fallback can also be enabled with `ENABLE_TELEGRAM_STREAMING=true`. On Heroku, the first read of the encrypted session from MongoDB is delayed by 60 seconds after dyno startup to allow an old dyno to shut down first. Override with `TELEGRAM_SESSION_STARTUP_DELAY_MS` (0–120000); this delay does not make multiple continuously running dynos safe. Keep `TELEGRAM_SESSION_ENCRYPTION_KEY` unchanged while a session is stored. `MAX_CONCURRENT_STREAMS` defaults to 4; lower it to limit simultaneous streams.
 
 ## Deploy
 
