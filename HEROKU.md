@@ -30,10 +30,11 @@ Set these config vars in the Heroku Dashboard or with `heroku config:set KEY=val
 | `TELEGRAM_BOT_TOKEN` | Token from BotFather |
 | `OWNER_ID` | Numeric Telegram user ID |
 | `UPLOAD_CHANNEL_ID` | Optional private channel ID for owner-only video uploads in a bot DM; approve it with `/addchannel` |
-| `TELEGRAM_API_ID` / `TELEGRAM_API_HASH` | Optional to the Movi4u app; needed for userbot backfills/fallback, or configure them on a separate local Bot API server |
+| `TELEGRAM_API_ID` / `TELEGRAM_API_HASH` | Optional for Bot API-sized files; enable large-file bot-token MTProto streaming and userbot backfills |
+| `ENABLE_TELEGRAM_INDEXER` | Set to `true` only to run the optional userbot history indexer |
 | `CALLBACK_SIGNING_SECRET` | Unique random secret |
 | `TELEGRAM_SESSION_ENCRYPTION_KEY` | Optional for userbot login; keep it unchanged while a session is stored |
-| `TELEGRAM_BOT_API_BASE_URL` | Optional local Bot API server URL for streaming files larger than Telegram's hosted 20 MB download limit |
+| `TELEGRAM_BOT_API_BASE_URL` | Optional local Bot API server URL as an alternative for files larger than the hosted 20 MB limit |
 | `BOT_INGEST_KEY` | Unique secret for the bot-ingest API |
 | `BYPASS_API_KEY` | Provider key used for URL bypass and ingestion |
 | `TMDB_API_KEY` | TMDB API key for metadata and title matching |
@@ -48,11 +49,11 @@ Heroku supplies `PORT` at runtime; do not set it as a config var. Vite uses buil
 
 ## Optional Telegram file streaming
 
-The app can stream newly indexed Telegram media through the Heroku web dyno using the existing bot token and Bot API `file_id`; no userbot login or Telegram API ID/hash is required. This relays media bytes through Heroku and consumes Heroku bandwidth; direct hoster sources continue to play directly in the browser.
+The app can stream newly indexed Telegram media through the Heroku web dyno using the existing bot token and Bot API `file_id`; files up to Telegram's hosted Bot API limit need no API ID/hash or userbot login. This relays media bytes through Heroku and consumes Heroku bandwidth; direct hoster sources continue to play directly in the browser.
 
-Telegram's hosted Bot API only allows downloads up to 20 MB. To stream larger files without a userbot session, run a local Bot API server that the web dyno can reach and set `TELEGRAM_BOT_API_BASE_URL` to its base URL. The bot and API both use this setting, so move the bot to the local server before switching; the local Bot API server itself requires its own `TELEGRAM_API_ID` and `TELEGRAM_API_HASH`, but Movi4u does not need a userbot session. Older indexed sources that predate stored Bot API file IDs cannot use this path; they need to be re-indexed or streamed with the optional userbot.
+Telegram's hosted Bot API only allows downloads up to 20 MB. For larger files, configure `TELEGRAM_API_ID` and `TELEGRAM_API_HASH` on Movi4u to enable bot-token MTProto streaming; it uses the existing bot account, needs no `/login` userbot session, and works with sources the bot can access. Alternatively, run a local Bot API server reachable by the web dyno and set `TELEGRAM_BOT_API_BASE_URL`; the bot and API both use this URL, and the local Bot API server itself needs API ID/hash. Older indexed sources can use bot-token MTProto if the bot can access the channel.
 
-As an alternative for larger files or older sources, userbot streaming can be enabled by setting `ENABLE_TELEGRAM_STREAMING=true` after signing in through the bot's `/login` command. The API reads the encrypted session from MongoDB; keep `TELEGRAM_SESSION_ENCRYPTION_KEY` unchanged while a session is stored. This fallback requires `TELEGRAM_API_ID` and `TELEGRAM_API_HASH`. `MAX_CONCURRENT_STREAMS` defaults to 4; lower it to limit simultaneous streams.
+The optional userbot backfill indexer starts only when `ENABLE_TELEGRAM_INDEXER=true`; configure API ID/hash and sign in through `/login`. The userbot streaming fallback can also be enabled with `ENABLE_TELEGRAM_STREAMING=true`. The API reads the encrypted session from MongoDB; keep `TELEGRAM_SESSION_ENCRYPTION_KEY` unchanged while a session is stored. `MAX_CONCURRENT_STREAMS` defaults to 4; lower it to limit simultaneous streams.
 
 ## Deploy
 

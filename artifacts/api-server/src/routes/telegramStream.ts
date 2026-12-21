@@ -2,7 +2,7 @@ import { Router, type IRouter, type Request, type Response } from "express";
 import bigInt from "big-integer";
 import { Api } from "telegram";
 import { parseByteRange } from "../lib/httpRange";
-import { getTelegramMessage, parseTelegramReference } from "../lib/telegramStream";
+import { getTelegramMessage, hasTelegramBotMtprotoCredentials, parseTelegramReference } from "../lib/telegramStream";
 import { optionalAuth, type AuthenticatedRequest } from "../lib/auth";
 import { verifyPlaybackToken } from "../lib/playbackToken";
 import { getMediaSourceById, getPlaybackSession } from "@workspace/db/mongo";
@@ -193,35 +193,49 @@ async function handleStream(req: AuthenticatedRequest, res: Response, headOnly: 
     res.status(410).json({ error: "Telegram source is disabled, unavailable, or expired." });
     return;
   }
-  if (
-    typeof source.telegramFileId === "string" &&
-    process.env.TELEGRAM_BOT_TOKEN &&
-    process.env.ENABLE_TELEGRAM_STREAMING !== "true"
-  ) {
+  const userbotEnabled = process.env.ENABLE_TELEGRAM_STREAMING === "true";
+  const botMtprotoEnabled = hasTelegramBotMtprotoCredentials() && !userbotEnabled;
+  if (typeof source.telegramFileId === "string" && process.env.TELEGRAM_BOT_TOKEN && !userbotEnabled) {
     try {
       await handleBotApiStream(req, res, source, headOnly, download);
+      return;
     } catch (error) {
-      if (res.headersSent) {
-        res.destroy();
+      if (
+        error instanceof TelegramBotApiError &&
+        error.statusCode === 413 &&
+        botMtprotoEnabled
+      ) {
+        // Continue with the bot-authenticated MTProto transport for large files.
+      } else {
+        if (res.headersSent) {
+          res.destroy();
+          return;
+        }
+        for (const header of ["Accept-Ranges", "Cache-Control", "Content-Type", "Content-Length", "Content-Range", "Content-Disposition"]) {
+          res.removeHeader(header);
+        }
+        const message = error instanceof Error ? error.message : "Telegram media unavailable.";
+        const status = error instanceof TelegramBotApiError ? error.statusCode : 502;
+        res.status(status).json({ error: message });
         return;
       }
-      for (const header of ["Accept-Ranges", "Cache-Control", "Content-Type", "Content-Length", "Content-Range", "Content-Disposition"]) {
-        res.removeHeader(header);
-      }
-      const message = error instanceof Error ? error.message : "Telegram media unavailable.";
-      const status = error instanceof TelegramBotApiError ? error.statusCode : 502;
-      res.status(status).json({ error: message });
     }
-    return;
   }
   const reference = parseTelegramReference(String(source.sourceReference));
   if (!reference) {
     res.status(404).json({ error: "Invalid Telegram source reference." });
     return;
   }
+  const authMode = botMtprotoEnabled ? "bot" : "userbot";
+  if (!botMtprotoEnabled && !userbotEnabled) {
+    res.status(503).json({
+      error: "Telegram streaming needs a Bot API file ID, bot-token MTProto credentials, or the optional userbot session.",
+    });
+    return;
+  }
 
   try {
-    const media = await getTelegramMessage(reference);
+    const media = await getTelegramMessage(reference, authMode);
     const mimeType = parseMime(media.document);
     const range = typeof req.headers.range === "string" ? req.headers.range : undefined;
     const parsedRange = parseByteRange(range, media.size);

@@ -52,19 +52,19 @@ Copy `.env.example` to `.env` for local development. Do not commit `.env` or pas
 
 `BYPASS_API_KEY` enables the bot's URL import and provider-backed features. `TMDB_API_KEY` enables TMDB metadata and catalog search. They are feature credentials rather than container startup secrets. The Render Blueprint generates `BOT_INGEST_KEY`; configure it manually on other hosts.
 
-Add the bot as an administrator in each source channel and approve it with `/addchannel`. The bot indexes new channel posts directly through Telegram's Bot API, so no userbot login or Telegram API ID/hash is needed for ongoing indexing. Telegram's Bot API cannot read old channel history; `/scan` and `/sync` backfills require the optional userbot configured with `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, and a `/login` session. Without it, new posts continue to be indexed, but historical posts are not fetched.
+Add the bot as an administrator in each source channel and approve it with `/addchannel`. The bot indexes new channel posts directly through Telegram's Bot API, so no userbot login or Telegram API ID/hash is needed for ongoing indexing. Telegram's Bot API cannot read old channel history; `/scan` and `/sync` backfills require the optional userbot configured with `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, `ENABLE_TELEGRAM_INDEXER=true`, and a `/login` session. Without it, new posts continue to be indexed, but historical posts are not fetched.
 
 The bot owner can also send a video to the bot in a private chat. Set `UPLOAD_CHANNEL_ID` to a private channel where the bot is an administrator, then approve that channel with `/addchannel`. The bot copies the upload there and indexes it into the shared Movi4u catalog; only the configured owner can use this intake path.
 
-Newly indexed Telegram files stream through the API using the bot token and saved Bot API file ID; a userbot session and Telegram API ID/hash are not required by Movi4u. Telegram's hosted Bot API limits file downloads to 20 MB. To stream larger files without a userbot session, configure `TELEGRAM_BOT_API_BASE_URL` to a reachable local Bot API server and use that base URL for both the bot and API; the local Bot API server itself requires API ID/hash. Older indexed records without Bot API file IDs need re-indexing or the optional userbot fallback. For that fallback, set `ENABLE_TELEGRAM_STREAMING=true`, configure `TELEGRAM_API_ID` and `TELEGRAM_API_HASH`, and sign in through `/login`. The bot stores that session encrypted in MongoDB; keep `TELEGRAM_SESSION_ENCRYPTION_KEY` (or `AUTH_SESSION_SECRET`) unchanged so it remains readable. Relayed media uses API-host bandwidth; direct hoster playback remains browser-to-hoster.
+Newly indexed Telegram files stream through the API using the bot token and saved Bot API file ID; small-file streaming does not need Telegram API ID/hash or a userbot session. Telegram's hosted Bot API limits file downloads to 20 MB. For larger files, configure `TELEGRAM_API_ID` and `TELEGRAM_API_HASH` to enable bot-token MTProto streaming; this uses the existing bot account and does not require `/login` or a userbot session. The source bot must be an administrator in the channel. Alternatively, configure `TELEGRAM_BOT_API_BASE_URL` to a reachable local Bot API server and use that base URL for both the bot and API; the local Bot API server itself needs API ID/hash. Older source records without Bot API file IDs can use bot-token MTProto when the bot can access the channel, or be re-indexed. The optional userbot fallback remains available: set `ENABLE_TELEGRAM_STREAMING=true`, configure API ID/hash, and sign in through `/login`; its session is encrypted in MongoDB, so keep `TELEGRAM_SESSION_ENCRYPTION_KEY` (or `AUTH_SESSION_SECRET`) unchanged. Relayed media uses API-host bandwidth; direct hoster playback remains browser-to-hoster.
 
 Users can search indexed titles with `/search` in a private bot chat and choose **Send in Telegram** to have the bot forward an authorized source post from an active approved channel. This forwards the Telegram message; the app does not download and re-upload a copy. **Stream** creates a short-lived signed Movi4u API link that relays byte ranges from Telegram. It is not a permanent public Telegram CDN URL; do not expose or log the signed link.
 
 ### Variables not normally needed on Render
 
-- `MOVI4U_SERVICE_ROLE` is obsolete. The container starts the API and bot; the userbot indexer is optional.
+- `MOVI4U_SERVICE_ROLE` is obsolete. The container starts the API and bot; the userbot indexer is optional and requires `ENABLE_TELEGRAM_INDEXER=true`.
 - `PORT`, `PLAYER_URL`, and `PUBLIC_APP_URL` are supplied or detected by Render.
-- `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, and `TELEGRAM_SESSION_ENCRYPTION_KEY` are only needed for optional userbot backfill/login or the streaming fallback.
+- `TELEGRAM_API_ID` and `TELEGRAM_API_HASH` are optional for Bot API-only playback; they enable larger-file bot-token MTProto streaming and optional userbot backfill/login. API credentials alone do not start the userbot indexer; set `ENABLE_TELEGRAM_INDEXER=true` to run it. `TELEGRAM_SESSION_ENCRYPTION_KEY` is only needed when storing a userbot session.
 - `TELEGRAM_USERBOT_SESSION` is optional when you sign in through `/login`; the API and indexer can use the encrypted MongoDB session.
 - `BOT_INGEST_KEY` authenticates approved-channel and forwarded multi-link ingestion through `/api/bot/ingest`; the Render Blueprint generates it.
 - `BYPASS_API_URL` and `BYPASS_TIMEOUT_MS` have code defaults and usually do not need to be set.
@@ -134,7 +134,7 @@ The repository includes `render.yaml` for a single Docker web service:
 
 1. Create a Render Blueprint from this repository.
 2. Set `MONGO_URI` in the generated database environment group.
-3. Set `TELEGRAM_BOT_TOKEN` and `OWNER_ID`. Add `TELEGRAM_API_ID` and `TELEGRAM_API_HASH` only if you want optional userbot backfills or the streaming fallback.
+3. Set `TELEGRAM_BOT_TOKEN` and `OWNER_ID`. Add `TELEGRAM_API_ID` and `TELEGRAM_API_HASH` for large-file bot-token MTProto streaming or optional userbot backfills. Set `ENABLE_TELEGRAM_INDEXER=true` only when you want the userbot history indexer.
 4. Set `AUTH_OWNER_EMAIL` and `AUTH_OWNER_PASSWORD_HASH`.
 5. Set the bypass-provider and TMDB keys if you use those features, then sync and deploy the Blueprint.
 

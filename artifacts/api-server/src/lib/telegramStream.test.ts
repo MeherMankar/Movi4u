@@ -1,7 +1,30 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { decryptUserbotSession, encryptUserbotSession } from "@workspace/db/telegramSessionCrypto";
-import { parseTelegramReference, resolveTelegramSession, telegramExternalUrl, telegramPostUrl } from "./telegramStream";
+import {
+  hasTelegramBotMtprotoCredentials,
+  parseTelegramReference,
+  resolveTelegramSession,
+  telegramExternalUrl,
+  telegramPostUrl,
+} from "./telegramStream";
+
+test("bot-token MTProto credentials do not require a userbot session", () => {
+  assert.equal(hasTelegramBotMtprotoCredentials({
+    TELEGRAM_API_ID: "12345",
+    TELEGRAM_API_HASH: "api-hash",
+    TELEGRAM_BOT_TOKEN: "bot-token",
+  }), true);
+  assert.equal(hasTelegramBotMtprotoCredentials({
+    TELEGRAM_API_ID: "12345",
+    TELEGRAM_BOT_TOKEN: "bot-token",
+  }), false);
+  assert.equal(hasTelegramBotMtprotoCredentials({
+    TELEGRAM_API_ID: "invalid",
+    TELEGRAM_API_HASH: "api-hash",
+    TELEGRAM_BOT_TOKEN: "bot-token",
+  }), false);
+});
 
 test("Telegram source references map to their Telegram post URLs", () => {
   assert.equal(telegramPostUrl("telegram:channel:-1001234567890:42"), "https://t.me/c/1234567890/42");

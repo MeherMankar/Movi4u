@@ -98,6 +98,50 @@ test("Telegram Bot API file-size limits surface an actionable playback error", a
   }
 });
 
+test("large Telegram Bot API files can use bot-token MTProto without a userbot session", async () => {
+  const originalToken = process.env.TELEGRAM_BOT_TOKEN;
+  const originalApiId = process.env.TELEGRAM_API_ID;
+  const originalApiHash = process.env.TELEGRAM_API_HASH;
+  const originalEnabled = process.env.ENABLE_TELEGRAM_STREAMING;
+  const originalFetch = globalThis.fetch;
+  process.env.TELEGRAM_BOT_TOKEN = "test-bot-token";
+  process.env.TELEGRAM_API_ID = "12345";
+  process.env.TELEGRAM_API_HASH = "test-api-hash";
+  delete process.env.ENABLE_TELEGRAM_STREAMING;
+  globalThis.fetch = (async () => Response.json({
+    ok: false,
+    description: "Bad Request: file is too big",
+  }, { status: 400 })) as typeof fetch;
+
+  try {
+    const adapter = new TelegramMediaAdapter();
+    const source = await adapter.resolve("telegram:channel:-100123:42", "", {
+      telegramFileId: "bot-api-file-id",
+      fileSize: 1024 * 1024 * 100,
+    });
+    const result = await adapter.validate(source);
+
+    assert.equal(canStreamTelegramSource({}), true);
+    assert.equal(result.status, "available");
+    assert.equal(result.source.metadata.transport, "bot-mtproto");
+
+    const legacySource = await adapter.resolve("telegram:channel:-100123:43");
+    const legacyResult = await adapter.validate(legacySource);
+    assert.equal(legacySource.metadata.transport, "bot-mtproto");
+    assert.equal(legacyResult.status, "available");
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalToken === undefined) delete process.env.TELEGRAM_BOT_TOKEN;
+    else process.env.TELEGRAM_BOT_TOKEN = originalToken;
+    if (originalApiId === undefined) delete process.env.TELEGRAM_API_ID;
+    else process.env.TELEGRAM_API_ID = originalApiId;
+    if (originalApiHash === undefined) delete process.env.TELEGRAM_API_HASH;
+    else process.env.TELEGRAM_API_HASH = originalApiHash;
+    if (originalEnabled === undefined) delete process.env.ENABLE_TELEGRAM_STREAMING;
+    else process.env.ENABLE_TELEGRAM_STREAMING = originalEnabled;
+  }
+});
+
 test("known file-host landing pages require bypass resolution", () => {
   assert.equal(requiresProviderPageResolution("https://buzzheavier.com/abc"), true);
   assert.equal(requiresProviderPageResolution("https://www.vikingfile.com/file/abc"), true);

@@ -76,9 +76,35 @@ test("container shutdown is propagated gracefully to all services", async () => 
   assert.deepEqual(children.map(({ signals }) => signals), [["SIGTERM"], ["SIGTERM"]]);
 });
 
-test("the userbot indexer is skipped unless Telegram API credentials are configured", async () => {
+test("the userbot indexer is skipped unless explicitly enabled", async () => {
   const started = [];
   const runtime = createRuntime();
+  const completion = superviseServices({
+    runtime,
+    logger: { log() {}, error() {} },
+    spawnProcess: (_command, args) => {
+      started.push(args.join(" "));
+      const child = new FakeChild();
+      if (started.length === 2) setTimeout(() => runtime.emit("SIGTERM"), 10);
+      return child;
+    },
+  });
+
+  await completion;
+  assert.deepEqual(started, [
+    "--enable-source-maps artifacts/api-server/dist/index.mjs",
+    "artifacts/tg-bot/src/bot.mjs",
+  ]);
+});
+
+test("Telegram API credentials for bot MTProto do not automatically start the userbot indexer", async () => {
+  const started = [];
+  const runtime = createRuntime();
+  runtime.env = {
+    TELEGRAM_API_ID: "12345",
+    TELEGRAM_API_HASH: "test-api-hash",
+    TELEGRAM_BOT_TOKEN: "test-bot-token",
+  };
   const completion = superviseServices({
     runtime,
     logger: { log() {}, error() {} },
@@ -121,6 +147,7 @@ test("MOVI4U_SERVICES limits the services started by a container", async () => {
     MOVI4U_SERVICES: "api,indexer",
     TELEGRAM_API_ID: "12345",
     TELEGRAM_API_HASH: "test-api-hash",
+    ENABLE_TELEGRAM_INDEXER: "true",
   };
   const completion = superviseServices({
     runtime,

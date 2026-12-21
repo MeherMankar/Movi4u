@@ -4,7 +4,17 @@ import { StringSession } from "telegram/sessions/index.js";
 import { getEncryptedUserbotSession } from "@workspace/db/mongo";
 import { decryptUserbotSession } from "@workspace/db/telegramSessionCrypto";
 
-let clientPromise: Promise<TelegramClient> | null = null;
+let userbotClientPromise: Promise<TelegramClient> | null = null;
+let botClientPromise: Promise<TelegramClient> | null = null;
+
+export function hasTelegramBotMtprotoCredentials(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  const apiId = Number(env.TELEGRAM_API_ID);
+  return Number.isSafeInteger(apiId) && apiId > 0 &&
+    Boolean(env.TELEGRAM_API_HASH?.trim()) &&
+    Boolean(env.TELEGRAM_BOT_TOKEN?.trim());
+}
 
 export interface TelegramMediaReference {
   chatId: string;
@@ -64,12 +74,38 @@ export async function resolveTelegramSession({
   return decryptUserbotSession(encryptedSession, secret);
 }
 
-export async function getTelegramClient(): Promise<TelegramClient> {
-  if (process.env.ENABLE_TELEGRAM_STREAMING !== "true") {
-    throw new Error("Telegram streaming is disabled.");
+export async function getTelegramClient(authMode: "userbot" | "bot" = "userbot"): Promise<TelegramClient> {
+  if (authMode === "bot") {
+    if (!hasTelegramBotMtprotoCredentials()) {
+      throw new Error("Telegram bot MTProto credentials are not configured.");
+    }
+    if (!botClientPromise) {
+      botClientPromise = (async () => {
+        const apiId = Number(process.env.TELEGRAM_API_ID);
+        const apiHash = process.env.TELEGRAM_API_HASH || "";
+        const botToken = process.env.TELEGRAM_BOT_TOKEN || "";
+        const client = new TelegramClient(new StringSession(""), apiId, apiHash, {
+          connectionRetries: 5,
+          retryDelay: 1000,
+        });
+        await client.start({ botAuthToken: botToken });
+        await client.getMe();
+        // Load channel access hashes so private channel IDs from indexed sources can be resolved.
+        await client.getDialogs({ limit: 1000 });
+        return client;
+      })().catch((error) => {
+        botClientPromise = null;
+        throw error;
+      });
+    }
+    return botClientPromise;
   }
-  if (!clientPromise) {
-    clientPromise = (async () => {
+
+  if (process.env.ENABLE_TELEGRAM_STREAMING !== "true") {
+    throw new Error("Telegram userbot streaming is disabled.");
+  }
+  if (!userbotClientPromise) {
+    userbotClientPromise = (async () => {
       const apiId = Number(process.env.TELEGRAM_API_ID);
       const apiHash = process.env.TELEGRAM_API_HASH || "";
       const session = await resolveTelegramSession();
@@ -84,15 +120,18 @@ export async function getTelegramClient(): Promise<TelegramClient> {
       await client.getMe();
       return client;
     })().catch((error) => {
-      clientPromise = null;
+      userbotClientPromise = null;
       throw error;
     });
   }
-  return clientPromise;
+  return userbotClientPromise;
 }
 
-export async function getTelegramMessage(reference: TelegramMediaReference) {
-  const client = await getTelegramClient();
+export async function getTelegramMessage(
+  reference: TelegramMediaReference,
+  authMode: "userbot" | "bot" = "userbot",
+) {
+  const client = await getTelegramClient(authMode);
   const entity = await client.getEntity(reference.chatId);
   const messages = await client.getMessages(entity, { ids: [reference.messageId] });
   const message = messages[0];

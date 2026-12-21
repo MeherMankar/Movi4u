@@ -1,6 +1,7 @@
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { getTelegramBotFileInfo } from "./telegramBotApi";
+import { hasTelegramBotMtprotoCredentials } from "./telegramStream";
 import http from "node:http";
 import https from "node:https";
 import { Readable } from "node:stream";
@@ -154,7 +155,8 @@ export interface MediaSourceAdapter {
 
 export function canStreamTelegramSource(source: { telegramFileId?: unknown }): boolean {
   return process.env.ENABLE_TELEGRAM_STREAMING === "true" ||
-    (Boolean(process.env.TELEGRAM_BOT_TOKEN) && typeof source.telegramFileId === "string" && source.telegramFileId.length > 0);
+    (Boolean(process.env.TELEGRAM_BOT_TOKEN) && typeof source.telegramFileId === "string" && source.telegramFileId.length > 0) ||
+    hasTelegramBotMtprotoCredentials();
 }
 
 function isPrivateAddress(address: string): boolean {
@@ -446,7 +448,8 @@ export class TelegramMediaAdapter implements MediaSourceAdapter {
     const fileId = context?.telegramFileId || "";
     const userbotEnabled = process.env.ENABLE_TELEGRAM_STREAMING === "true";
     const botApiAvailable = Boolean(fileId && process.env.TELEGRAM_BOT_TOKEN && !userbotEnabled);
-    if (!botApiAvailable && !userbotEnabled) {
+    const botMtprotoAvailable = hasTelegramBotMtprotoCredentials() && !userbotEnabled;
+    if (!botApiAvailable && !botMtprotoAvailable && !userbotEnabled) {
       throw new Error("Telegram streaming is disabled.");
     }
     return {
@@ -457,7 +460,7 @@ export class TelegramMediaAdapter implements MediaSourceAdapter {
         reference,
         fileId,
         fileSize: context?.fileSize,
-        transport: botApiAvailable ? "bot-api" : "userbot",
+        transport: botApiAvailable ? "bot-api" : botMtprotoAvailable ? "bot-mtproto" : "userbot",
       },
     };
   }
@@ -480,6 +483,15 @@ export class TelegramMediaAdapter implements MediaSourceAdapter {
         };
       } catch (error) {
         if (error instanceof Error && "statusCode" in error && error.statusCode === 413) {
+          if (hasTelegramBotMtprotoCredentials()) {
+            return {
+              status: "available",
+              source: {
+                ...source,
+                metadata: { ...source.metadata, transport: "bot-mtproto" },
+              },
+            };
+          }
           return {
             status: "unsupported",
             source: {

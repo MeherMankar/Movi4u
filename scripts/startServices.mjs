@@ -32,7 +32,7 @@ export function superviseServices({
   }
   const servicesToStart = enabledServiceList.filter(({ name }) =>
     name !== "indexer" ||
-    (runtime.env.ENABLE_TELEGRAM_INDEXER !== "false" && hasUserbotCredentials),
+    runtime.env.ENABLE_TELEGRAM_INDEXER === "true",
   );
 
   const children = [];
