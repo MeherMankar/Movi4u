@@ -1452,6 +1452,14 @@ function CinePlayer(props: PlayerProps) {
   }) => {
     const activeSourceId = activeRegisteredSource?.id || "";
     if (
+      activeRegisteredSource &&
+      !expiredLinkRefreshAttemptedRef.current.has(activeRegisteredSource.id)
+    ) {
+      handleSourcePlaybackError();
+      return;
+    }
+
+    if (
       info.canTrySoftware &&
       playerRef.current &&
       softwareAttemptedSourceIdRef.current !== activeSourceId
