@@ -19,6 +19,16 @@ test("direct adapter rejects embedded URL credentials", () => {
   assert.equal(adapter.canResolve("https://user:pass@example.com/movie.mp4"), false);
 });
 
+test("direct adapter resolution honors an aborted playback signal", async () => {
+  const controller = new AbortController();
+  controller.abort(new Error("Playback request timed out."));
+
+  await assert.rejects(
+    new DirectMediaAdapter().resolve("https://example.com/movie.mp4", "", { signal: controller.signal }),
+    /Playback request timed out/,
+  );
+});
+
 test("telegram adapter requires an explicit Telegram reference", () => {
   const adapter = new TelegramMediaAdapter();
   assert.equal(adapter.canResolve("telegram:channel:-100123:42"), true);

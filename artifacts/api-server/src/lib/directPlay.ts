@@ -93,7 +93,7 @@ const probeCache = new Map<string, { result: DirectPlayProbe; expiresAt: number 
 export async function probeDirectPlay(
   resolvedUrl: string,
   appOrigin: string,
-  opts: { noCache?: boolean; timeoutMs?: number } = {},
+  opts: { noCache?: boolean; timeoutMs?: number; signal?: AbortSignal } = {},
 ): Promise<DirectPlayProbe> {
   const timeoutMs = opts.timeoutMs ?? 8_000;
 
@@ -128,7 +128,9 @@ export async function probeDirectPlay(
   try {
     res = await fetchPinnedPublicUrl(resolvedUrl, {
       method: "HEAD",
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: opts.signal
+        ? AbortSignal.any([opts.signal, AbortSignal.timeout(timeoutMs)])
+        : AbortSignal.timeout(timeoutMs),
       headers: appOrigin ? { Origin: appOrigin } : {},
     });
   } catch (err) {
@@ -141,7 +143,9 @@ export async function probeDirectPlay(
     try {
       res = await fetchPinnedPublicUrl(resolvedUrl, {
         method: "GET",
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: opts.signal
+          ? AbortSignal.any([opts.signal, AbortSignal.timeout(timeoutMs)])
+          : AbortSignal.timeout(timeoutMs),
         headers: {
           Range: "bytes=0-0",
           ...(appOrigin ? { Origin: appOrigin } : {}),

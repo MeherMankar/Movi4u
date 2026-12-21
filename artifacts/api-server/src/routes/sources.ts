@@ -46,6 +46,7 @@ const playbackLimiter = createRateLimiter({
   limit: Number(process.env.PLAYBACK_RATE_LIMIT || 60),
   name: "playback",
 });
+const PLAYBACK_RESOLUTION_TIMEOUT_MS = 22_000;
 
 async function recordPlaybackFailure(input: { mediaId: string; sourceId: string; category: string; safeMessage: string }) {
   await createPlaybackFailure({ ...input, correlationId: randomUUID() }).catch((error) => {
@@ -388,15 +389,26 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
     return;
   }
 
+  const playbackController = new AbortController();
+  const playbackTimeout = setTimeout(
+    () => playbackController.abort(new Error("Playback source resolution timed out.")),
+    PLAYBACK_RESOLUTION_TIMEOUT_MS,
+  );
+  const abortPlaybackOnRequestAbort = () => playbackController.abort(new Error("Playback request was aborted."));
+  req.once("aborted", abortPlaybackOnRequestAbort);
+  const playbackSignal = playbackController.signal;
+
   try {
     let result: Awaited<ReturnType<typeof adapter.validate>> | null = null;
     try {
       const resolved = await adapter.resolve(reference, String(source.quality || ""), {
         telegramFileId: typeof source.telegramFileId === "string" ? source.telegramFileId : undefined,
         fileSize: typeof source.fileSize === "number" ? source.fileSize : undefined,
+        signal: playbackSignal,
       });
-      result = await adapter.validate(resolved);
+      result = await adapter.validate(resolved, playbackSignal);
     } catch (error) {
+      if (playbackSignal.aborted) throw error;
       logger.warn(
         { err: error instanceof Error ? error.message : String(error), sourceId },
         "source resolution failed; attempting refresh",
@@ -432,7 +444,7 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
       refreshReference
     ) {
       try {
-        const refreshed = await bypassUrl(refreshReference, { force: true });
+        const refreshed = await bypassUrl(refreshReference, { force: true, signal: playbackSignal });
         if (refreshed.success && refreshed.links.length > 0) {
           const quality = extractVideoQuality(
             String(source.resolution || ""),
@@ -443,8 +455,10 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
 
           for (const candidate of candidates) {
             try {
-              const freshResolved = await adapter.resolve(candidate.url, String(source.quality || ""));
-              const freshResult = await adapter.validate(freshResolved);
+              const freshResolved = await adapter.resolve(candidate.url, String(source.quality || ""), {
+                signal: playbackSignal,
+              });
+              const freshResult = await adapter.validate(freshResolved, playbackSignal);
               if (freshResult.status !== "available") continue;
 
               reference = candidate.url;
@@ -469,6 +483,7 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
               }
               break;
             } catch (candidateError) {
+              if (playbackSignal.aborted) throw candidateError;
               logger.warn(
                 { err: candidateError instanceof Error ? candidateError.message : String(candidateError), sourceId },
                 "refreshed source validation failed",
@@ -477,6 +492,7 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
           }
         }
       } catch (refreshErr) {
+        if (playbackSignal.aborted) throw refreshErr;
         console.warn(`[playback] auto-refresh failed for source ${sourceId}:`, (refreshErr as Error).message);
         // Fall through to return the original error
       }
@@ -507,6 +523,7 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
         })
         .slice(0, 10);
       for (const candidate of candidates) {
+        if (playbackSignal.aborted) throw playbackSignal.reason;
         const candidateProvider = String(candidate.provider);
         const candidateReference = String(candidate.sourceReference);
         const candidateAdapter = findSourceAdapter(candidateProvider, candidateReference);
@@ -515,8 +532,9 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
           const candidateResolved = await candidateAdapter.resolve(candidateReference, String(candidate.quality || ""), {
             telegramFileId: typeof candidate.telegramFileId === "string" ? candidate.telegramFileId : undefined,
             fileSize: typeof candidate.fileSize === "number" ? candidate.fileSize : undefined,
+            signal: playbackSignal,
           });
-          const candidateResult = await candidateAdapter.validate(candidateResolved);
+          const candidateResult = await candidateAdapter.validate(candidateResolved, playbackSignal);
           if (candidateResult.status === "unauthorized") {
             result = candidateResult;
             break;
@@ -545,6 +563,7 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
             break;
           }
         } catch (error) {
+          if (playbackSignal.aborted) throw error;
           logger.warn({ err: error instanceof Error ? error.message : String(error), sourceId: candidate.id }, "fallback source validation failed");
         }
       }
@@ -607,7 +626,10 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
       const appOrigin = requestOrigin && configuredOrigins.includes(requestOrigin)
         ? requestOrigin
         : configuredOrigins[0] || "";
-      const probe = await probeDirectPlay(result.source.resolvedUrl, appOrigin).catch(() => null);
+      const probe = await probeDirectPlay(result.source.resolvedUrl, appOrigin, {
+        timeoutMs: 2_000,
+        signal: playbackSignal,
+      }).catch(() => null);
       if (probe?.eligible) {
         directPlay = {
           url: probe.url,
@@ -637,9 +659,16 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
       metadata: {},
     });
   } catch (error) {
+    if (playbackSignal.aborted) {
+      if (!res.headersSent) res.status(504).json({ error: "Playback source resolution timed out. Please retry." });
+      return;
+    }
     const message = error instanceof Error ? error.message : "Source validation failed.";
     await recordPlaybackFailure({ mediaId, sourceId, category: "streaming", safeMessage: "Source validation failed" });
     res.status(422).json({ error: message });
+  } finally {
+    clearTimeout(playbackTimeout);
+    req.off("aborted", abortPlaybackOnRequestAbort);
   }
 });
 

@@ -149,8 +149,12 @@ export interface MediaSourceAdapter {
   provider: string;
   capabilities: SourceCapabilities;
   canResolve(reference: string): boolean;
-  resolve(reference: string, quality?: string, context?: { telegramFileId?: string; fileSize?: number }): Promise<ResolvedSource>;
-  validate(source: ResolvedSource): Promise<{ status: SourceStatus; source: ResolvedSource }>;
+  resolve(reference: string, quality?: string, context?: {
+    telegramFileId?: string;
+    fileSize?: number;
+    signal?: AbortSignal;
+  }): Promise<ResolvedSource>;
+  validate(source: ResolvedSource, signal?: AbortSignal): Promise<{ status: SourceStatus; source: ResolvedSource }>;
 }
 
 export function canStreamTelegramSource(source: { telegramFileId?: unknown }): boolean {
@@ -341,10 +345,14 @@ export class DirectMediaAdapter implements MediaSourceAdapter {
     }
   }
 
-  async resolve(reference: string, quality = ""): Promise<ResolvedSource> {
-    const publicUrl = await assertPublicDestination(reference);
+  async resolve(
+    reference: string,
+    quality = "",
+    context?: { telegramFileId?: string; fileSize?: number; signal?: AbortSignal },
+  ): Promise<ResolvedSource> {
+    const publicUrl = await assertPublicDestination(reference, context?.signal);
     const url = requiresProviderPageResolution(publicUrl.toString())
-      ? new URL(await resolveProviderPage(publicUrl.toString(), quality))
+      ? new URL(await resolveProviderPage(publicUrl.toString(), quality, false, context?.signal))
       : publicUrl;
     return {
       provider: this.provider,
@@ -355,18 +363,23 @@ export class DirectMediaAdapter implements MediaSourceAdapter {
     };
   }
 
-  async validate(source: ResolvedSource): Promise<{ status: SourceStatus; source: ResolvedSource }> {
+  async validate(source: ResolvedSource, signal?: AbortSignal): Promise<{ status: SourceStatus; source: ResolvedSource }> {
     if (!source.resolvedUrl) return { status: "invalid", source };
     if (source.expiresAt && new Date(source.expiresAt).getTime() <= Date.now()) {
       return { status: "expired", source };
     }
 
-    let current = await assertPublicDestination(source.resolvedUrl);
+    let current = await assertPublicDestination(source.resolvedUrl, signal);
+    const configuredTimeout = Number(process.env.SOURCE_CHECK_TIMEOUT_MS || 10000);
+    const probeTimeout = signal ? Math.min(configuredTimeout, 6000) : configuredTimeout;
+    const probeSignal = signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(probeTimeout)])
+      : AbortSignal.timeout(probeTimeout);
     for (let redirectCount = 0; redirectCount < 5; redirectCount++) {
       let response = await fetch(current, {
         method: "GET",
         redirect: "manual",
-        signal: AbortSignal.timeout(Number(process.env.SOURCE_CHECK_TIMEOUT_MS || 10000)),
+        signal: probeSignal,
         headers: { Range: "bytes=0-0" },
       });
 
@@ -375,14 +388,14 @@ export class DirectMediaAdapter implements MediaSourceAdapter {
         response = await fetch(current, {
           method: "GET",
           redirect: "manual",
-          signal: AbortSignal.timeout(Number(process.env.SOURCE_CHECK_TIMEOUT_MS || 10000)),
+          signal: probeSignal,
         });
       }
 
       if (response.status >= 300 && response.status < 400) {
         const location = response.headers.get("location");
         if (!location) return { status: "unavailable", source };
-        current = await assertPublicDestination(new URL(location, current).toString());
+        current = await assertPublicDestination(new URL(location, current).toString(), signal);
         continue;
       }
 
@@ -443,7 +456,11 @@ export class TelegramMediaAdapter implements MediaSourceAdapter {
     return /^telegram:(?:channel|chat):-?\d+:\d+$/.test(reference);
   }
 
-  async resolve(reference: string, _quality = "", context?: { telegramFileId?: string; fileSize?: number }): Promise<ResolvedSource> {
+  async resolve(
+    reference: string,
+    _quality = "",
+    context?: { telegramFileId?: string; fileSize?: number; signal?: AbortSignal },
+  ): Promise<ResolvedSource> {
     if (!this.canResolve(reference)) throw new Error("Invalid Telegram media reference.");
     const fileId = context?.telegramFileId || "";
     const userbotEnabled = process.env.ENABLE_TELEGRAM_STREAMING === "true";
@@ -465,7 +482,7 @@ export class TelegramMediaAdapter implements MediaSourceAdapter {
     };
   }
 
-  async validate(source: ResolvedSource): Promise<{ status: SourceStatus; source: ResolvedSource }> {
+  async validate(source: ResolvedSource, _signal?: AbortSignal): Promise<{ status: SourceStatus; source: ResolvedSource }> {
     const reference = String(source.metadata.reference || "");
     if (!this.canResolve(reference)) return { status: "unsupported", source };
     if (source.metadata.transport === "bot-api") {
