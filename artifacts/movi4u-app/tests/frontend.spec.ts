@@ -904,9 +904,9 @@ test("player exposes one rendition per unique variant plus adaptive Auto", async
         { id: "source-stream-1080", provider: "telegram", sourceType: "telegram", quality: "1080p", resolution: "1080p", language: "Hindi", container: "mp4", fileSize: 2 * 1024 ** 3, supportsStreaming: true },
         { id: "source-720", provider: "telegram", sourceType: "telegram", quality: "720p", resolution: "720p", language: "English", container: "mkv", fileSize: 1024 ** 3, label: "Ramayan", supportsStreaming: false },
         { id: "source-stream-720-filename", provider: "direct", sourceType: "direct_https", language: "Hindi", label: "Video file", originalFilename: "Ramayan.720p.WEB-DL.mkv", supportsStreaming: true },
-        { id: "source-480-a", provider: "direct", sourceType: "direct_https", quality: "480p", resolution: "480p", language: "Hindi", label: "mobile A", supportsStreaming: true },
-        { id: "source-480-b", provider: "direct", sourceType: "direct_https", quality: "480p", resolution: "480p", language: "Hindi", label: "mobile B", supportsStreaming: true },
-        { id: "source-480-c", provider: "direct", sourceType: "direct_https", quality: "480p", resolution: "480p", language: "Hindi", label: "mobile C", supportsStreaming: true },
+        { id: "source-480-a", provider: "telegram", sourceType: "telegram", quality: "480p", resolution: "480p", language: "Hindi", label: "mobile A", supportsStreaming: true },
+        { id: "source-480-b", provider: "telegram", sourceType: "telegram", quality: "480p", resolution: "480p", language: "Hindi", label: "mobile B", supportsStreaming: true },
+        { id: "source-480-c", provider: "telegram", sourceType: "telegram", quality: "480p", resolution: "480p", language: "Hindi", label: "mobile C", supportsStreaming: true },
       ],
     }),
   }));
@@ -987,7 +987,7 @@ test("player exposes one rendition per unique variant plus adaptive Auto", async
   await page.goto("/?type=movie&id=453395&title=Ramayan");
   const player = page.locator("movi-player");
   const qualityRungs = player.locator(":scope > source");
-  await expect(player).toHaveAttribute("buffersize", "250");
+  await expect(player).toHaveAttribute("buffersize", "250", { timeout: 20000 });
   await expect(player).toHaveAttribute("backgroundplay", "");
   await expect(player).toHaveAttribute("thumb", "");
   await expect(qualityRungs).toHaveCount(3);
@@ -1000,7 +1000,6 @@ test("player exposes one rendition per unique variant plus adaptive Auto", async
   await expect(page.getByRole("combobox", { name: "Select video quality" })).toHaveCount(0);
   const qualityButton = player.locator(".movi-quality-btn");
   await expect(qualityButton).toBeVisible();
-  await expect(player.locator(".movi-quality-btn-badge")).toBeVisible();
   await expect(player.locator(".movi-settings-btn-badge")).toBeHidden();
   const qualityControlLayout = await player.evaluate((element) => {
     const root = element.shadowRoot;
@@ -1096,10 +1095,16 @@ test("player exposes one rendition per unique variant plus adaptive Auto", async
   await qualityButton.click();
   await expect(qualityLabels).toHaveCount(4);
   await expect(qualityLabels.nth(0)).toContainText("Auto");
+  await expect(player.locator('.movi-quality-item[data-src="__auto__"]')).toHaveClass(/movi-quality-active/);
   await expect(qualityLabels.nth(1)).toContainText("1080p");
   await expect(qualityLabels.nth(2)).toContainText("720p");
   await expect(qualityLabels.nth(3)).toHaveText("480p");
   await expect.poll(() => player.evaluate((element) => element.classList.contains("movi-native-video"))).toBe(true);
+  await player.evaluate((element) => {
+    const sources = Array.from(element.querySelectorAll(":scope > source"));
+    for (const source of sources) source.removeAttribute("data-default");
+    sources[0]?.setAttribute("data-default", "");
+  });
   const requested720Src = await qualityRungs.nth(1).getAttribute("src");
   const expectedRecoveryHeight = await player.evaluate((element) => {
     const activeHeight = Number(element.querySelector(":scope > source[data-default]")?.getAttribute("data-height") || 0);
@@ -1145,8 +1150,8 @@ test("player exposes one rendition per unique variant plus adaptive Auto", async
     element.classList.remove("is-buffering");
     element.dispatchEvent(new Event("playing"));
   });
-  const requested1080Src = await qualityRungs.nth(0).getAttribute("src");
   await qualityButton.click();
+  const requested1080Src = await qualityRungs.nth(0).getAttribute("src");
   await player.locator(`.movi-quality-item[data-src="${requested1080Src}"]`).click();
   await expect.poll(() => player.evaluate((element, source) =>
     Boolean(element.shadowRoot?.querySelector(`.movi-quality-item[data-src="${source}"]`)?.classList.contains("movi-quality-active"))

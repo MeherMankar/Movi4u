@@ -272,6 +272,16 @@ function estimatedSourceBandwidth(
   return 800_000;
 }
 
+function enableAdaptiveQualityByDefault(): void {
+  try {
+    if (window.localStorage.getItem("movi:quality-auto") === null) {
+      window.localStorage.setItem("movi:quality-auto", "1");
+    }
+  } catch (error) {
+    console.warn("Could not enable adaptive playback quality by default.", error);
+  }
+}
+
 async function authorizeRegisteredSource(
   resolvedMediaId: string,
   sources: RegisteredSourceOption[],
@@ -326,7 +336,6 @@ async function resolveRegisteredQualityRenditions(
   const variants = new Map<string, RegisteredSourceOption[]>();
   for (const source of sources.filter((item) =>
     item.supportsStreaming === true &&
-    item.provider === activeRendition.source.provider &&
     registeredSourceHeight(item) > 0
   )) {
     const key = registeredSourceVariantKey(source);
@@ -335,6 +344,7 @@ async function resolveRegisteredQualityRenditions(
     else variants.set(key, [source]);
   }
   if (variants.size < 2) return [activeRendition];
+  enableAdaptiveQualityByDefault();
 
   const activeKey = registeredSourceVariantKey(activeRendition.source);
   const pending = [...variants.entries()]
