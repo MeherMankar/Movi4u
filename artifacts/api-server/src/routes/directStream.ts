@@ -561,11 +561,11 @@ async function handle(req: AuthenticatedRequest, res: ExpressResponse, headOnly:
   }
 }
 
-router.get("/playback/:mediaId/stream/:sourceId", streamLimiter, optionalAuth, (req: AuthenticatedRequest, res) => {
-  void handle(req, res, false);
-});
 router.head("/playback/:mediaId/stream/:sourceId", optionalAuth, (req: AuthenticatedRequest, res) => {
   void handle(req, res, true);
+});
+router.get("/playback/:mediaId/stream/:sourceId", streamLimiter, optionalAuth, (req: AuthenticatedRequest, res) => {
+  void handle(req, res, false);
 });
 
 export default router;

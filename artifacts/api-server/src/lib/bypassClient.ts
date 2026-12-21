@@ -49,7 +49,10 @@ const BYPASS_API_BASE = (process.env.BYPASS_API_URL || "https://api.betafiles.qz
   .replace(/\/(?:api\/bypass|api\/bypass\/|bypass\/?)?$/, "")
   .replace(/\/$/, "");
 const BYPASS_API_KEY = process.env.BYPASS_API_KEY ?? "";
-const BYPASS_TIMEOUT_MS = Number(process.env.BYPASS_TIMEOUT_MS ?? 30_000);
+const BYPASS_TIMEOUT_MS = Math.min(
+  Math.max(Number(process.env.BYPASS_TIMEOUT_MS) || 20_000, 1_000),
+  22_000,
+);
 const BYPASS_CIRCUIT_FAILURES = Math.max(2, Number(process.env.BYPASS_CIRCUIT_FAILURES ?? 3));
 const BYPASS_CIRCUIT_COOLDOWN_MS = Math.max(1000, Number(process.env.BYPASS_CIRCUIT_COOLDOWN_MS ?? 30_000));
 let bypassCircuitFailures = 0;
