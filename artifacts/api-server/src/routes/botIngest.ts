@@ -44,6 +44,7 @@ import { createPlaybackToken, getPlaybackSessionTtlSeconds } from "../lib/playba
 import { createPlaybackSession } from "@workspace/db/mongo";
 import { createHash } from "node:crypto";
 import { logger } from "../lib/logger";
+import { persistRefreshedSourceReference } from "../lib/sourceReferenceUpdate";
 
 const router: IRouter = Router();
 
@@ -473,6 +474,10 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
         changes.supportsStreaming = streamCheck.supportsStreaming;
         changes.status = streamCheck.status;
         changes.supportsRange = streamCheck.supportsRange;
+        if (streamCheck.supportsStreaming) {
+          changes.isAvailable = true;
+          changes.expiresAt = null;
+        }
       }
       if (streamCheck.mimeType) changes.mimeType = streamCheck.mimeType;
       if (Object.keys(changes).length) await updateMediaSource(String(existing.id), changes);
@@ -502,6 +507,26 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
       isSeries: resolvedType === "tv",
     });
     if (equivalent) {
+      if (streamCheck.supportsStreaming === true) {
+        const referencePersisted = await persistRefreshedSourceReference(
+          String(equivalent.id),
+          link.url,
+          {
+            originUrl: equivalent.originUrl || url,
+            isAvailable: true,
+            supportsStreaming: true,
+            supportsRange: streamCheck.supportsRange,
+            mimeType: streamCheck.mimeType,
+            status: "available",
+            expiresAt: null,
+            lastCheckedAt: new Date(),
+          },
+          updateMediaSource,
+        );
+        if (!referencePersisted) {
+          logger.warn({ sourceId: equivalent.id }, "refreshed source URL is already assigned to another source");
+        }
+      }
       skippedSources.push({ url: link.url, reason: "matching media metadata already indexed" });
       savedSources.push({
         id: equivalent.id,

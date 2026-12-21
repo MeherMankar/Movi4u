@@ -100,7 +100,7 @@ export async function ingestChannelLink(
       "Content-Type": "application/json",
       "X-Bot-Key": botIngestKey,
     },
-    body: JSON.stringify({ url }),
+    body: JSON.stringify({ url, force: true }),
     signal: AbortSignal.timeout(90_000),
   });
 

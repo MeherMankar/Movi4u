@@ -22,6 +22,7 @@ import {
   parseReportedFileSize,
 } from './sourceMetadata.mjs';
 import { findTmdbApproval } from './tmdbApproval.mjs';
+import { persistRenewedSourceLink } from './sourceRefresh.mjs';
 import { makeSignedCallback, parseSignedCallback, verifyCallbackPayload } from './callbackSecurity.mjs';
 import {
   registerChannel,
@@ -1877,7 +1878,7 @@ async function generatePlaybackStreamUrl(mediaId, sourceId) {
  * Save bypass results directly to MongoDB (same process as the API server).
  * Does NOT require API_BASE_URL — calls DB functions directly.
  */
-async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, force = false } = {}) {
+async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, force = true } = {}) {
   // ── 1. Bypass ──────────────────────────────────────────────────────────────
   const bypass = await callBypassApi(inputUrl, force);
   if (!bypass.success) {
@@ -2044,6 +2045,15 @@ async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, 
       if (!existing.label && link.name) changes.label = link.name;
       if (streamable !== undefined && existing.streamable !== streamable) changes.streamable = streamable;
       if (Object.keys(changes).length) await updateMediaSource(String(existing.id), changes);
+      if (streamable === true) {
+        await persistRenewedSourceLink({
+          source: existing,
+          sourceReference: link.url,
+          originUrl: inputUrl,
+          updateSource: updateMediaSource,
+          isDuplicateKeyError,
+        });
+      }
       const playbackLink = await generatePlaybackStreamUrl(mediaId, String(existing.id));
       const streamUrl = playbackLink?.url || null;
       saved.push({ id: existing.id, url: link.url, streamUrl, quality: qualityLabel, resolution, container, originalFilename, fileSize, duplicate: true }); continue;
@@ -2062,6 +2072,18 @@ async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, 
     });
     if (equivalent) {
       skipped.push({ url: link.url, reason: 'matching media metadata already indexed' });
+      if (streamable === true) {
+        const persisted = await persistRenewedSourceLink({
+          source: equivalent,
+          sourceReference: link.url,
+          originUrl: inputUrl,
+          updateSource: updateMediaSource,
+          isDuplicateKeyError,
+        });
+        if (!persisted) {
+          console.warn(`[bypass refresh] Refreshed URL already belongs to another source: ${link.url}`);
+        }
+      }
       const playbackLink = await generatePlaybackStreamUrl(mediaId, String(equivalent.id));
       const streamUrl = playbackLink?.url || null;
       saved.push({
@@ -2193,6 +2215,13 @@ bot.command('save', async (ctx) => {
     }
 
     const keyboard = [];
+    for (const source of streamLinks) {
+      if (!source.id) continue;
+      keyboard.push([{
+        text: `🔄 New ${String(source.quality || 'stream').slice(0, 20)} link`,
+        callback_data: signed('st', String(source.id), ctx),
+      }]);
+    }
     if (media.tmdbId) {
       const watchUrl = MINI_APP_BASE
         ? `${MINI_APP_BASE}?type=${media.mediaType}&title=${encodeURIComponent(media.title)}${media.tmdbId ? `&tmdb=${media.tmdbId}` : ''}`
@@ -2524,6 +2553,13 @@ bot.on('message:text', async (ctx, next) => {
     if (skippedCount) msg += ` · ${skippedCount} skipped`;
 
     const keyboard = [];
+    const streamSources = sources.saved.filter((source) => source.streamUrl && source.id).slice(0, 5);
+    for (const source of streamSources) {
+      keyboard.push([{
+        text: `🔄 New ${String(source.quality || 'stream').slice(0, 20)} link`,
+        callback_data: signed('st', String(source.id), ctx),
+      }]);
+    }
     if (media.tmdbId && MINI_APP_BASE) {
       const watchUrl = `${MINI_APP_BASE}?type=${media.mediaType}&title=${encodeURIComponent(media.title)}&tmdb=${media.tmdbId}`;
       if (/^https:\/\//i.test(watchUrl)) {
@@ -2803,14 +2839,33 @@ bot.on('callback_query:data', async (ctx) => {
       await ctx.reply('Create stream links in a private chat with the bot.');
       return;
     }
-    if (process.env.ENABLE_TELEGRAM_STREAMING !== 'true') {
-      await ctx.reply('Telegram streaming is disabled. Enable ENABLE_TELEGRAM_STREAMING and configure the optional userbot first.');
-      return;
-    }
     try {
       const source = await getMediaSourceById(sourceId);
-      if (!source || source.provider !== 'telegram' || !source.mediaId) {
-        await ctx.reply('This Telegram source is no longer available.');
+      if (!source?.mediaId || source.isActive === false) {
+        await ctx.reply('This source is no longer available.');
+        return;
+      }
+      if (source.provider === 'direct') {
+        const playbackLink = await generatePlaybackStreamUrl(String(source.mediaId), sourceId);
+        if (!playbackLink?.url) {
+          await ctx.reply('Could not renew this stream. Re-add the original provider page with /save if its link has expired.');
+          return;
+        }
+        await ctx.reply(
+          `Fresh temporary stream link${playbackLink.expiresAt ? ` (expires ${h(playbackLink.expiresAt)})` : ''}:\n<code>${h(playbackLink.url)}</code>`,
+          {
+            parse_mode: 'HTML',
+            reply_markup: { inline_keyboard: [[{ text: '▶️ Open stream', url: playbackLink.url }]] },
+          },
+        );
+        return;
+      }
+      if (source.provider !== 'telegram') {
+        await ctx.reply('This source type cannot be streamed by the bot.');
+        return;
+      }
+      if (process.env.ENABLE_TELEGRAM_STREAMING !== 'true') {
+        await ctx.reply('Telegram streaming is disabled. Enable ENABLE_TELEGRAM_STREAMING and configure the optional userbot first.');
         return;
       }
       const reference = parseTelegramFileReference(source.sourceReference);
