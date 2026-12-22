@@ -67,14 +67,32 @@ export async function fzSearch(
 }
 
 /**
- * Search index sites AND resolve DDL/stream links in one call.
- * This is the primary function used by on-demand fetch.
+ * fzSearchAndBypass — try /bypass-title first (direct slug construction),
+ * fall back to /search-and-bypass (site search + bypass) if no results.
  */
 export async function fzSearchAndBypass(
   title: string,
   year?: string | number,
 ): Promise<FzBypassedResult[]> {
   assertConfigured();
+
+  // 1. Try direct title→slug bypass (faster)
+  try {
+    const res = await fetch(`${BASE_URL}/bypass-title`, {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify({ title, year: year ? String(year) : "" }),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (res.ok) {
+      const data = await res.json() as { ok: boolean; results?: FzBypassedResult[]; error?: string };
+      if (data.ok && data.results && data.results.length > 0) {
+        return data.results;
+      }
+    }
+  } catch { /* fall through to search */ }
+
+  // 2. Fall back to full site search + bypass
   const res = await fetch(`${BASE_URL}/search-and-bypass`, {
     method: "POST",
     headers: headers(),
