@@ -29,6 +29,27 @@ test("selects only TMDB results matching the expected title and year", async () 
   assert.equal(match.type, "movie");
 });
 
+test("matches filename titles where TMDB uses an apostrophe", async () => {
+  const match = await findTmdbApproval("Chiranjeevis Megaverse", {
+    year: 2026,
+    isSeries: true,
+    apiKey: "test",
+    fetchImpl: async (rawUrl) => {
+      const url = new URL(rawUrl);
+      return {
+        ok: true,
+        json: async () => ({
+          results: url.pathname.endsWith("/search/tv")
+            ? [{ id: 1, name: "Chiranjeevi's Megaverse", first_air_date: "2026-01-01" }]
+            : [],
+        }),
+      };
+    },
+  });
+  assert.equal(match?.hit.id, 1);
+  assert.equal(match?.type, "tv");
+});
+
 test("returns no approval for unmatched titles and propagates TMDB outages", async () => {
   const unmatched = await findTmdbApproval("12 1814 19 50", {
     apiKey: "test",

@@ -15,6 +15,7 @@ function normalizeTitle(value: string): string {
     .normalize("NFD")
     .replace(/([\p{Script=Latin}])\p{M}+/gu, "$1")
     .toLowerCase()
+    .replace(/([\p{L}\p{N}])['’]([\p{L}\p{N}])/gu, "$1$2")
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
 }

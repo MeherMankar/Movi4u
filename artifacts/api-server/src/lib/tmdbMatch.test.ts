@@ -4,6 +4,7 @@ import { scoreTmdbTitle, selectTmdbMatch } from "./tmdbMatch";
 
 test("requires a close TMDB title match", () => {
   assert.equal(scoreTmdbTitle("Malena", { id: 1, title: "Malèna" }), 1);
+  assert.equal(scoreTmdbTitle("Chiranjeevis Megaverse", { id: 6, name: "Chiranjeevi's Megaverse" }), 1);
   assert.equal(scoreTmdbTitle("நாயகன்", { id: 5, title: "நாயகன்" }), 1);
   assert.equal(scoreTmdbTitle("Secret of Kalinga", { id: 2, title: "The Secret of Kalinga" }), 0.9);
   assert.equal(scoreTmdbTitle("-12-1814-19-50", { id: 3, title: "The 50" }), 0);
