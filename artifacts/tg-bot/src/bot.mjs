@@ -2371,11 +2371,91 @@ bot.command('search', async (ctx) => {
     const result = await getIndexedMedia({ query, page: 1, limit: 10 });
     const keyboard = buildSignedIndexedKeyboard(result.results, ctx);
     if (!keyboard) {
+      // ── On-demand fetch: nothing in local catalog — try to fetch it ──────────
+      const fzUrl = process.env.BYPASS_API_URL ? process.env.FZBYPASS_API_URL : '';
+      const fzKey = process.env.FZBYPASS_API_KEY || '';
+      const apiBase = (process.env.API_BASE_URL || '').replace(/\/$/, '');
+
+      if (fzUrl && fzKey && apiBase && TMDB_KEY) {
+        const fetchMsg = await ctx.reply('⏳ Searching…');
+        try {
+          // TMDB search to get tmdbId
+          const tmdbUrl = `${TMDB_BASE}/search/multi?api_key=${TMDB_KEY}&query=${encodeURIComponent(query)}&language=en-US&page=1`;
+          const tmdbRes = await fetch(tmdbUrl, { signal: AbortSignal.timeout(10000) });
+          const tmdbData = tmdbRes.ok ? await tmdbRes.json() : null;
+          const hit = (tmdbData?.results || []).find(r => r.media_type === 'movie' || r.media_type === 'tv');
+
+          if (hit?.id) {
+            const type = hit.media_type;
+            const title = hit.title ?? hit.name ?? query;
+            const year = (hit.release_date ?? hit.first_air_date ?? '').slice(0, 4);
+
+            // Kick off on-demand job
+            const odRes = await fetch(
+              `${apiBase}/on-demand?tmdbId=${hit.id}&type=${type}&title=${encodeURIComponent(title)}&year=${year}`,
+              { signal: AbortSignal.timeout(10000) }
+            );
+            const odData = await odRes.json();
+
+            if (odData.status === 'found') {
+              // Already in catalog — refresh search
+              const refreshed = await getIndexedMedia({ query, page: 1, limit: 10 });
+              const refreshedKeyboard = buildSignedIndexedKeyboard(refreshed.results, ctx);
+              try { await bot.api.deleteMessage(ctx.chat.id, fetchMsg.message_id); } catch (_) {}
+              if (refreshedKeyboard) {
+                const nav = [];
+                if (refreshed.totalPages > 1) nav.push({ text: 'Next ▶', callback_data: signed('s', `${sessionId}:2`, ctx) });
+                if (nav.length) refreshedKeyboard.push(nav);
+                await ctx.reply(`🔎 <b>Search: ${h(query)}</b>\nPage 1/${refreshed.totalPages}`, {
+                  parse_mode: 'HTML', reply_markup: { inline_keyboard: refreshedKeyboard },
+                });
+                return;
+              }
+            } else if (odData.status === 'searching' && odData.jobId) {
+              // Poll the job for up to 60 seconds
+              const jobId = odData.jobId;
+              let found = false;
+              for (let i = 0; i < 20; i++) {
+                await new Promise(r => setTimeout(r, 3000));
+                try {
+                  const statusRes = await fetch(`${apiBase}/on-demand/status?jobId=${jobId}`, { signal: AbortSignal.timeout(8000) });
+                  const statusData = await statusRes.json();
+                  if (statusData.status === 'found') { found = true; break; }
+                  if (statusData.status !== 'searching') break;
+                } catch (_) { break; }
+              }
+              try { await bot.api.deleteMessage(ctx.chat.id, fetchMsg.message_id); } catch (_) {}
+              if (found) {
+                const refreshed = await getIndexedMedia({ query, page: 1, limit: 10 });
+                const refreshedKeyboard = buildSignedIndexedKeyboard(refreshed.results, ctx);
+                if (refreshedKeyboard) {
+                  const nav = [];
+                  if (refreshed.totalPages > 1) nav.push({ text: 'Next ▶', callback_data: signed('s', `${sessionId}:2`, ctx) });
+                  if (nav.length) refreshedKeyboard.push(nav);
+                  await ctx.reply(`🔎 <b>Search: ${h(query)}</b>\nPage 1/${refreshed.totalPages}`, {
+                    parse_mode: 'HTML', reply_markup: { inline_keyboard: refreshedKeyboard },
+                  });
+                  return;
+                }
+              }
+            } else {
+              try { await bot.api.deleteMessage(ctx.chat.id, fetchMsg.message_id); } catch (_) {}
+            }
+          } else {
+            try { await bot.api.deleteMessage(ctx.chat.id, fetchMsg.message_id); } catch (_) {}
+          }
+        } catch (err) {
+          console.warn('[/search on-demand]', err?.message);
+          try { await bot.api.deleteMessage(ctx.chat.id, fetchMsg.message_id); } catch (_) {}
+        }
+      }
+
+      // Nothing found even after on-demand attempt
       const suggestions = await suggestIndexedMedia(query, 5).catch(() => []);
       const suggestionText = suggestions.length
         ? `\nDid you mean: ${suggestions.map((item) => item.title).join(', ')}`
         : '';
-      await ctx.reply(`No indexed media found for "${h(query)}".${suggestionText}`, { parse_mode: 'HTML' });
+      await ctx.reply(`No results found for "<b>${h(query)}</b>".${suggestionText}`, { parse_mode: 'HTML' });
       return;
     }
     const navigation = [];

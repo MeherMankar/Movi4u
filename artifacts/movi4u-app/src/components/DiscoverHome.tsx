@@ -597,9 +597,9 @@ export default function DiscoverHome() {
             <strong>
               {query
                 ? onDemandStatus === "searching"
-                  ? `Searching external sites for "${query}"…`
+                  ? `Looking for "${query}"…`
                   : onDemandStatus === "not_found"
-                  ? `No sources found for "${query}"`
+                  ? `No results for "${query}"`
                   : `No results for "${query}"`
                 : hasActiveFilters
                 ? "No titles match these filters"
@@ -607,9 +607,9 @@ export default function DiscoverHome() {
             </strong>
             <p>
               {onDemandStatus === "searching"
-                ? "Looking for download sources on HDHub4u, VegaMovieZ, ExtraFlix and other sites…"
+                ? "Searching our catalog. This may take a moment…"
                 : onDemandStatus === "not_found"
-                ? "This title isn't available on any supported site right now. Try again later or search a different title."
+                ? "This title isn't available right now. Try again later or search a different title."
                 : query
                 ? "Try clearing your search or switching between Movies and Series."
                 : hasActiveFilters
@@ -617,7 +617,7 @@ export default function DiscoverHome() {
                 : "Check back soon as new titles are indexed into Movi4u."}
             </p>
             {onDemandStatus === "searching" && (
-              <div className="m4u-on-demand-spinner" aria-label="Searching external sites" />
+              <div className="m4u-on-demand-spinner" aria-label="Loading" />
             )}
             {query || hasActiveFilters ? (
               <button
@@ -647,17 +647,17 @@ export default function DiscoverHome() {
               </h2>
             </div>
 
-            {/* On-demand banner — shown when searching for a title not yet in catalog */}
+            {/* On-demand banner — shown when fetching a title not yet in catalog */}
             {onDemandStatus === "searching" && (
               <div className="m4u-on-demand-banner">
                 <div className="m4u-on-demand-spinner" aria-hidden="true" />
-                <span>Searching external sites for <b>"{onDemandTitle}"</b>…</span>
+                <span>Looking for <b>"{onDemandTitle}"</b>…</span>
               </div>
             )}
             {onDemandStatus === "found" && (
               <div className="m4u-on-demand-banner is-found">
                 <CheckCircle2 size={16} aria-hidden="true" />
-                <span>Found and added <b>"{onDemandTitle}"</b> from external sources.</span>
+                <span><b>"{onDemandTitle}"</b> has been added to the catalog.</span>
               </div>
             )}
 
