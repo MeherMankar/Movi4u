@@ -19,6 +19,21 @@ interface ResolveBypassLinksOptions {
   maxUrls?: number;
 }
 
+function createRequestLimiter(limit: number) {
+  let active = 0;
+  const waiting: Array<() => void> = [];
+  return async function run<T>(operation: () => Promise<T>): Promise<T> {
+    if (active >= limit) await new Promise<void>((resolve) => waiting.push(resolve));
+    active++;
+    try {
+      return await operation();
+    } finally {
+      active--;
+      waiting.shift()?.();
+    }
+  };
+}
+
 export async function resolveBypassLinks(
   initialLinks: BypassLink[],
   {
@@ -33,11 +48,12 @@ export async function resolveBypassLinks(
   const failed: Array<{ url: string; reason: string }> = [];
   const visited = new Set<string>();
   let visitedCount = 0;
+  const withRequestLimit = createRequestLimiter(4);
 
   async function visit(link: BypassLink, depth: number, inherited: BypassLink): Promise<void> {
     let publicUrl: URL;
     try {
-      publicUrl = await ensurePublic(link.url);
+      publicUrl = await withRequestLimit(() => ensurePublic(link.url));
     } catch (error) {
       failed.push({
         url: link.url,
@@ -67,7 +83,7 @@ export async function resolveBypassLinks(
 
     let validation: BypassLinkValidation | undefined;
     try {
-      validation = await resolveDirect(url, String(current.quality || ""));
+      validation = await withRequestLimit(() => resolveDirect(url, String(current.quality || "")));
     } catch {
       validation = undefined;
     }
@@ -87,7 +103,7 @@ export async function resolveBypassLinks(
 
     let next: BypassResponse;
     try {
-      next = await bypass(url);
+      next = await withRequestLimit(() => bypass(url));
     } catch (error) {
       failed.push({
         url,
@@ -104,14 +120,10 @@ export async function resolveBypassLinks(
       return;
     }
 
-    for (const child of next.links) {
-      await visit(child, depth + 1, current);
-    }
+    await Promise.all(next.links.map((child) => visit(child, depth + 1, current)));
   }
 
-  for (const link of initialLinks) {
-    await visit(link, 0, link);
-  }
+  await Promise.all(initialLinks.map((link) => visit(link, 0, link)));
 
   return { resolved, failed };
 }

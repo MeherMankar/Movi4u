@@ -4,6 +4,7 @@ import {
   extractMessageUrls,
   ingestChannelLink,
   ingestMessageLinks,
+  refreshProviderLinks,
   resolveBotIngestApiBaseUrl,
 } from "./channelLinks.mjs";
 
@@ -29,6 +30,24 @@ test("uses API_BASE_URL for local bot ingestion when not on Heroku", () => {
     PORT: "45678",
     API_BASE_URL: "http://localhost:9000/api/",
   }), "http://localhost:9000/api");
+});
+
+test("refreshes all links for a provider through the authenticated bot API", async () => {
+  let request;
+  const result = await refreshProviderLinks("vcloud", {
+    apiBaseUrl: "https://api.example/api/",
+    botIngestKey: "test-key",
+    fetchImpl: async (url, options) => {
+      request = { url, options };
+      return new Response(JSON.stringify({ matched: 4, updated: 4, failed: 0 }), { status: 200 });
+    },
+  });
+
+  assert.equal(request.url, "https://api.example/api/bot/download-links");
+  assert.equal(request.options.method, "POST");
+  assert.equal(request.options.headers["X-Bot-Key"], "test-key");
+  assert.deepEqual(JSON.parse(request.options.body), { provider: "vcloud" });
+  assert.deepEqual(result, { matched: 4, updated: 4, failed: 0 });
 });
 
 test("extracts and deduplicates URLs from text and Telegram URL entities", () => {

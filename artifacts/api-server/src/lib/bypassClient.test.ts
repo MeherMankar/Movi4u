@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 
 const previousBypassKey = process.env.BYPASS_API_KEY;
 process.env.BYPASS_API_KEY = "test-key";
-const { bypassUrl } = await import("./bypassClient");
+const { bypassUrl, isSupportedBypassHostLabel } = await import("./bypassClient");
 if (previousBypassKey === undefined) delete process.env.BYPASS_API_KEY;
 else process.env.BYPASS_API_KEY = previousBypassKey;
 
@@ -119,6 +119,12 @@ test("allows FileBee provider links to reach the configured bypass API", async (
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("validates bypass host labels for provider-wide refresh requests", () => {
+  assert.equal(isSupportedBypassHostLabel("vcloud"), true);
+  assert.equal(isSupportedBypassHostLabel("filebee"), true);
+  assert.equal(isSupportedBypassHostLabel("example"), false);
 });
 
 test("uses and honors a caller-provided abort signal", async () => {

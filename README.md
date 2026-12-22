@@ -157,6 +157,7 @@ Browser playback depends on the source's codecs and the browser's support; a fil
 | `/channels`, `/addchannel`, `/removechannel <id>` | Manage channels the Bot API bot indexes in real time |
 | `/scan`, `/sync` | Backfill or sync approved channel history with the optional userbot |
 | `/removeunknown` | Preview catalog items without a valid TMDB ID; confirm with `/removeunknown confirm` to permanently remove a batch and its linked sources |
+| `/dl <provider>` | Owner-only private-chat command to refresh all active source links for a supported provider (for example, `/dl vcloud`) to direct links while retaining each original provider URL for future refreshes |
 | `/delete <title|id|all>` | Owner-only private-chat command to preview deleting one catalog item or the whole media catalog; confirm with `/delete confirm` within 10 minutes, or `/cancel` |
 
 Deleting one item or clearing the media catalog also removes stored streaming/CDN links, alternate URLs, Telegram file references, multipart records, and playback references. It does not delete users, channels, or bot settings; external CDN-hosted files themselves are not deleted.

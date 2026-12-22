@@ -9,7 +9,12 @@ import { TelegramClient } from 'telegram';
 import { StringSession } from 'telegram/sessions/index.js';
 import { parsePrivateMessageLink, videoExtensionFor } from './importSupport.mjs';
 import { parseChannelInput } from './channelInput.mjs';
-import { extractMessageUrls, ingestMessageLinks, resolveBotIngestApiBaseUrl } from './channelLinks.mjs';
+import {
+  extractMessageUrls,
+  ingestMessageLinks,
+  refreshProviderLinks,
+  resolveBotIngestApiBaseUrl,
+} from './channelLinks.mjs';
 import { indexBotApiChannelPost } from './botApiChannelIndexer.mjs';
 import { copyPrivateTelegramUpload } from './privateUpload.mjs';
 import { forwardIndexedTelegramFile, parseTelegramFileReference } from './telegramDelivery.mjs';
@@ -1041,6 +1046,7 @@ bot.command('help', async (ctx) => {
     `${OWNER_ID ? '/account — Show the connected Telegram account (owner only)\n/login [qr|sms] — Connect your Telegram account (owner only)\n/logout — Disconnect the userbot account\n/save &lt;url&gt; [movie|tv] [quality] [lang] — Bypass a link &amp; add it to the library; forwarded posts with embedded links are also supported\n/addmovie &lt;private post link&gt; | &lt;title&gt; — Add an authorized video reference\n/import &lt;private post link&gt; | &lt;title&gt; — Legacy import alias\n/channels — List accessible chats and approval status (owner)\n/addchannel — Start approval; then forward a post or send a channel link, username, or ID\n/removechannel -1001234567890 — Remove a channel from automatic scanning (owner)\n\n' : ''}` +
     `${OWNER_ID ? '/removeunknown — Preview and confirm removal of catalog items without a valid TMDB ID (owner)\n\n' : ''}` +
     `${OWNER_ID ? '/removecam — Preview and confirm removal of CAM/theatrical-print sources (owner)\n\n' : ''}` +
+    `${OWNER_ID ? '/dl &lt;provider&gt; — Refresh all catalog links for a provider to direct links while retaining the original URLs (owner)\n\n' : ''}` +
     `${OWNER_ID ? '/delete &lt;title|id|all&gt; — Preview and confirm deletion of a catalog item or the whole media catalog (owner)\n\n' : ''}` +
     `<i>Telegram file delivery is limited to active approved channels and private chats.</i>`,
     { parse_mode: 'HTML' }
@@ -1551,6 +1557,41 @@ bot.command('delete', async (ctx) => {
   } catch (error) {
     console.error('[preview media item deletion]', error?.message || error);
     await ctx.reply(`Could not look up that catalog item: ${error?.message || 'Unknown error'}`);
+  }
+});
+
+bot.command('dl', async (ctx) => {
+  if (!OWNER_ID || String(ctx.from?.id) !== OWNER_ID || ctx.chat.type !== 'private') {
+    return ctx.reply('This command is only available to the configured bot owner in a private chat.');
+  }
+
+  const provider = (ctx.match || '').trim().toLowerCase();
+  if (!/^[a-z0-9-]{1,50}$/.test(provider)) {
+    return ctx.reply('Usage: /dl <provider>. Example: /dl vcloud');
+  }
+  if (!BOT_INGEST_KEY || !BOT_INGEST_API_BASE_URL) {
+    return ctx.reply('Provider link refresh is not configured. Check BOT_INGEST_KEY and the bot ingest API URL.');
+  }
+
+  try {
+    const result = await refreshProviderLinks(provider, {
+      apiBaseUrl: BOT_INGEST_API_BASE_URL,
+      botIngestKey: BOT_INGEST_KEY,
+    });
+
+    const failures = Array.isArray(result.failures) ? result.failures : [];
+    const details = failures.slice(0, 5).map((failure) =>
+      `- ${String(failure.reason || 'Could not refresh source').replace(/[\r\n]+/g, ' ').slice(0, 180)}`
+    ).join('\n');
+    await ctx.reply(
+      `/dl ${provider} completed: ${result.updated || 0} links refreshed out of ${result.matched || 0}; ` +
+      `${result.unchanged || 0} already current; ${result.failed || 0} failed.\n` +
+      'Original provider URLs were retained for future refreshes.' +
+      (details ? `\n\n${details}` : ''),
+    );
+  } catch (error) {
+    console.error('[provider link refresh]', error?.message || error);
+    await ctx.reply(`Could not refresh ${provider} links: ${error?.message || 'Unknown error'}`);
   }
 });
 

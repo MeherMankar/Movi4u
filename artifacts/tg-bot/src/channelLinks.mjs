@@ -131,3 +131,32 @@ export async function ingestChannelLink(
     bypassService: result.bypass?.service || "unknown",
   };
 }
+
+export async function refreshProviderLinks(
+  provider,
+  { apiBaseUrl, botIngestKey, fetchImpl = fetch } = {},
+) {
+  if (!botIngestKey) throw new Error("BOT_INGEST_KEY is required to refresh provider links.");
+  if (!apiBaseUrl) throw new Error("API_BASE_URL is required to refresh provider links.");
+
+  const response = await fetchImpl(`${apiBaseUrl.replace(/\/+$/, "")}/bot/download-links`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Bot-Key": botIngestKey,
+    },
+    body: JSON.stringify({ provider }),
+    signal: AbortSignal.timeout(600_000),
+  });
+
+  let result;
+  try {
+    result = await response.json();
+  } catch {
+    throw new Error(`Provider link refresh returned non-JSON response (HTTP ${response.status}).`);
+  }
+  if (!response.ok) {
+    throw new Error(result.error || `Provider link refresh failed (HTTP ${response.status}).`);
+  }
+  return result;
+}

@@ -26,6 +26,7 @@ export function deleteUnverifiedMediaItems(ids?: string[]): Promise<number>;
 export function createMediaSource(input: Record<string, unknown>): Promise<Record<string, unknown> | null>;
 export function getMediaSourceById(id: string): Promise<Record<string, unknown> | null>;
 export function getMediaSourcesByMediaId(mediaId: string): Promise<Record<string, unknown>[]>;
+export function getMediaSourcesByOriginHost(hostLabel: string): Promise<Record<string, unknown>[]>;
 export function getIndexedMedia(options?: { type?: string; query?: string; page?: number; limit?: number; quality?: string; language?: string; year?: string; season?: string; episode?: string; sourceType?: string; releaseType?: string; tag?: string }): Promise<{ results: Record<string, unknown>[]; page: number; totalPages: number; totalResults: number }>;
 export function advancedIndexedSearch(options?: { type?: string; query?: string; page?: number; limit?: number; quality?: string; language?: string; year?: string; season?: string; episode?: string; sourceType?: string; releaseType?: string; tag?: string }): Promise<{ results: Record<string, unknown>[]; page: number; totalPages: number; totalResults: number }>;
 export function suggestIndexedMedia(query: string, limit?: number): Promise<Array<{ title: string; releaseYear: number | null }>>;

@@ -22,8 +22,9 @@
 
 import { Router, type IRouter, type Request, type Response } from "express";
 import { z } from "zod";
-import { bypassUrl } from "../lib/bypassClient";
+import { bypassUrl, isSupportedBypassHostLabel } from "../lib/bypassClient";
 import { resolveBypassLinks } from "../lib/bypassResolution";
+import { refreshSourcesForProvider } from "../lib/bulkSourceRefresh";
 import {
   extractVideoContainer,
   extractVideoQuality,
@@ -36,6 +37,7 @@ import {
   findMediaSourceByReference,
   findDuplicateMediaSource,
   getMediaItemByTmdbId,
+  getMediaSourcesByOriginHost,
   isDuplicateKeyError,
 } from "@workspace/db/mongo";
 import { assertPublicDestination, DirectMediaAdapter } from "../lib/sourceAdapters";
@@ -67,6 +69,51 @@ function requireBotKey(req: Request, res: Response, next: () => void): void {
   }
   next();
 }
+
+router.post("/bot/download-links", requireBotKey, async (req, res) => {
+  const parsed = z.object({
+    provider: z.string().trim().min(1).max(50).regex(/^[a-z0-9-]+$/i),
+  }).safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Provide a supported provider host label." });
+    return;
+  }
+
+  const provider = parsed.data.provider.toLowerCase();
+  if (!isSupportedBypassHostLabel(provider)) {
+    res.status(400).json({ error: `Unsupported bypass provider "${provider}".` });
+    return;
+  }
+
+  try {
+    const sources = await getMediaSourcesByOriginHost(provider);
+    const adapter = new DirectMediaAdapter();
+    const result = await refreshSourcesForProvider(sources, provider, {
+      bypass: (url) => bypassUrl(url, { force: true }),
+      ensurePublic: (url) => assertPublicDestination(url),
+      resolveDirect: async (url, quality) => {
+        const source = await adapter.resolve(url, quality);
+        return adapter.validate(source);
+      },
+      updateSource: (id, changes) => updateMediaSource(id, changes),
+    });
+
+    res.json({
+      provider,
+      matched: result.matched,
+      updated: result.updated,
+      unchanged: result.unchanged,
+      failed: result.failed.length,
+      failures: result.failed.slice(0, 20),
+    });
+  } catch (error) {
+    logger.error(
+      { err: error instanceof Error ? error.message : String(error), provider },
+      "bulk provider link refresh failed",
+    );
+    res.status(500).json({ error: "Could not refresh the provider's source links." });
+  }
+});
 
 // ── TMDB helpers ──────────────────────────────────────────────────────────────
 const TMDB_BASE = "https://api.themoviedb.org/3";

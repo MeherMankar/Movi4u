@@ -85,6 +85,10 @@ const BYPASS_SERVICE_HOST_LABELS = new Set([
   "zdrive",
 ]);
 
+export function isSupportedBypassHostLabel(hostLabel: string): boolean {
+  return BYPASS_SERVICE_HOST_LABELS.has(hostLabel.trim().toLowerCase());
+}
+
 function isSupportedBypassUrl(rawUrl: string): boolean {
   try {
     const url = new URL(rawUrl);
@@ -95,7 +99,7 @@ function isSupportedBypassUrl(rawUrl: string): boolean {
     ) return false;
 
     const labels = url.hostname.toLowerCase().replace(/\.$/, "").split(".");
-    return labels.length >= 2 && BYPASS_SERVICE_HOST_LABELS.has(labels[labels.length - 2]);
+    return labels.length >= 2 && isSupportedBypassHostLabel(labels[labels.length - 2]);
   } catch {
     return false;
   }
