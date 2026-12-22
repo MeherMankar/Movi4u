@@ -278,52 +278,19 @@ export default function DiscoverHome() {
                   const year = hit.releaseDate?.slice(0, 4) ?? "";
                   const hitTitle = hit.title ?? hit.name ?? query;
 
+                  // on-demand is now synchronous — single request, no polling
                   const onDemandRes = await fetch(
                     `/api/on-demand?tmdbId=${hit.id}&type=${resolvedType}&title=${encodeURIComponent(hitTitle)}&year=${year}`,
                     { signal: controller.signal },
                   );
-                  const onDemandData = await onDemandRes.json() as { status: string; jobId?: string };
+                  const onDemandData = await onDemandRes.json() as { status: string };
 
                   if (onDemandData.status === "found") {
                     setOnDemandStatus("found");
-                    // Reload catalog to show the newly added title
                     if (!controller.signal.aborted) {
-                      const refreshRes = await fetch(`/api/indexed-media?${params.toString()}`, {
-                        signal: controller.signal,
-                      });
+                      const refreshRes = await fetch(`/api/indexed-media?${params.toString()}`, { signal: controller.signal });
                       if (refreshRes.ok) setCatalog(await refreshRes.json());
                     }
-                  } else if (onDemandData.status === "searching" && onDemandData.jobId) {
-                    // Poll for job completion
-                    const jobId = onDemandData.jobId;
-                    let attempts = 0;
-                    const maxAttempts = 20; // 20 × 3s = 60s max
-                    const poll = async (): Promise<void> => {
-                      if (controller.signal.aborted || attempts >= maxAttempts) {
-                        setOnDemandStatus("not_found");
-                        return;
-                      }
-                      attempts++;
-                      await new Promise(r => setTimeout(r, 3000));
-                      if (controller.signal.aborted) return;
-                      try {
-                        const statusRes = await fetch(`/api/on-demand/status?jobId=${jobId}`, { signal: controller.signal });
-                        if (!statusRes.ok) { setOnDemandStatus("not_found"); return; }
-                        const statusData = await statusRes.json() as { status: string };
-                        if (statusData.status === "found") {
-                          setOnDemandStatus("found");
-                          const refreshRes = await fetch(`/api/indexed-media?${params.toString()}`, { signal: controller.signal });
-                          if (refreshRes.ok) setCatalog(await refreshRes.json());
-                        } else if (statusData.status === "searching") {
-                          await poll();
-                        } else {
-                          setOnDemandStatus("not_found");
-                        }
-                      } catch {
-                        if (!controller.signal.aborted) setOnDemandStatus("not_found");
-                      }
-                    };
-                    void poll();
                   } else {
                     setOnDemandStatus("not_found");
                   }
