@@ -159,7 +159,7 @@ Browser playback depends on the source's codecs and the browser's support; a fil
 | `/removeunknown` | Preview catalog items without a valid TMDB ID; confirm with `/removeunknown confirm` to permanently remove a batch and its linked sources |
 | `/deletemovie <title|id|all>` | Owner-only private-chat command to preview deleting one catalog item or the whole media catalog; confirm with `/deletemovie confirm` within 10 minutes, or `/cancel` |
 
-Clearing the media catalog also removes its linked media sources and playback references; it does not delete users, channels, or bot settings.
+Deleting one item or clearing the media catalog also removes stored streaming/CDN links, alternate URLs, Telegram file references, multipart records, and playback references. It does not delete users, channels, or bot settings; external CDN-hosted files themselves are not deleted.
 
 ## MongoDB
 

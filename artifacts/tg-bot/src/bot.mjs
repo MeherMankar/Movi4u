@@ -1473,9 +1473,9 @@ bot.command('deletemovie', async (ctx) => {
       pendingMediaDeletion.delete(userId);
       await ctx.reply(
         pending.all
-          ? `Deleted ${deletedCount} catalog item${deletedCount === 1 ? '' : 's'} and cleared their media sources and playback references. Users, channels, and bot settings were kept.`
+          ? `Deleted ${deletedCount} catalog item${deletedCount === 1 ? '' : 's'} and cleared stored CDN links, Telegram file references, multipart records, and playback references. Users, channels, and bot settings were kept.`
           : deletedCount
-            ? 'Movie/show and its linked sources and playback references deleted.'
+            ? 'Movie/show and all stored streaming/CDN links, alternate URLs, Telegram file links, and playback references deleted.'
             : 'That catalog item was already deleted.',
       );
     } catch (error) {
@@ -1500,7 +1500,7 @@ bot.command('deletemovie', async (ctx) => {
         return `- ${title}${year} [${item.mediaType || 'unknown type'}]`;
       }).join('\n');
       return ctx.reply(
-        `This will permanently delete all ${total} catalog item${total === 1 ? '' : 's'} and linked media sources and playback references.\n` +
+        `This will permanently delete all ${total} catalog item${total === 1 ? '' : 's'}, stored CDN links, Telegram file references, multipart records, and playback references.\n` +
         `Users, approved channels, and bot settings will not be deleted.\n\n${preview}` +
         (total > media.length ? `\n- and ${total - media.length} more` : '') +
         '\n\nSend /deletemovie confirm within 10 minutes, or /cancel to stop.',
@@ -1521,7 +1521,7 @@ bot.command('deletemovie', async (ctx) => {
       });
       return ctx.reply(
         `Delete "${String(item.title || 'Untitled').replace(/[\r\n]+/g, ' ').slice(0, 120)}" [${item.mediaType || 'unknown type'}]? ` +
-        'This also removes its linked media sources and playback references.\n\n' +
+        'This also removes all stored streaming/CDN links, alternate URLs, Telegram file links, and playback references.\n\n' +
         'Send /deletemovie confirm within 10 minutes, or /cancel to stop.',
       );
     }
@@ -1548,7 +1548,7 @@ bot.command('deletemovie', async (ctx) => {
     });
     await ctx.reply(
       `Delete "${String(match.title || 'Untitled').replace(/[\r\n]+/g, ' ').slice(0, 120)}" [${match.mediaType || 'unknown type'}]? ` +
-      'This also removes its linked media sources and playback references.\n\n' +
+      'This also removes all stored streaming/CDN links, alternate URLs, Telegram file links, and playback references.\n\n' +
       'Send /deletemovie confirm within 10 minutes, or /cancel to stop.',
     );
   } catch (error) {
