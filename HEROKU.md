@@ -36,6 +36,8 @@ node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
 
 Most other settings are optional: `MONGO_DB_NAME` defaults to `movi4u`; `PLAYER_URL` uses `PUBLIC_APP_URL`; and `BYPASS_API_URL` and `BYPASS_TIMEOUT_MS` have built-in defaults. Bypass requests default to 20 seconds and are capped at 22 seconds so a slow provider returns before Heroku's 30-second request limit. Do not configure those four unless you need overrides. `BOT_INGEST_KEY` and `BYPASS_API_KEY` are only needed for external link ingestion; Telegram video indexing and playback do not use them.
 
+The combined Heroku dyno routes bot ingestion to its local API using Heroku's assigned `PORT`; `API_BASE_URL` does not override this internal route. If you intentionally run the bot separately from the API, set `BOT_INGEST_API_BASE_URL` to the reachable API base ending in `/api`.
+
 Set `TELEGRAM_API_ID` and `TELEGRAM_API_HASH` only for files above 20 MB or historical indexing. For history backfills, also set `ENABLE_TELEGRAM_INDEXER=true` and sign in with `/login`. `TELEGRAM_SESSION_ENCRYPTION_KEY` is optional for a new setup because it falls back to `AUTH_SESSION_SECRET`; **keep its current value if an existing userbot session was encrypted with it**, or sign in again after changing/removing it. `UPLOAD_CHANNEL_ID`, `TELEGRAM_BOT_API_BASE_URL`, and `WATCHMODE_API_KEY` are feature-specific optional settings.
 
 Heroku supplies `PORT` and `NODE_ENV` at runtime; **remove any manually configured `PORT` variable** so the app binds to the dyno's assigned port. Locally the API port defaults to `8080`. `DEPLOYMENT_ENV` defaults from `NODE_ENV`. Vite uses build-only defaults for `PORT` and `BASE_PATH`, so the build does not depend on runtime dyno settings.

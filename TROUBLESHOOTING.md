@@ -12,7 +12,7 @@ Without API ID/hash credentials the userbot indexer is skipped; the bot still in
 
 ## Bot does not answer
 
-Confirm the combined container logs `[supervisor] started api, bot` (and `indexer` only when userbot credentials are configured). Check for an invalid bot token or a Telegram `409` conflict; a `409` means an old or duplicate service is still polling with the same token. Plain URL and forwarded-link ingestion are owner-only and only run in a private chat when the sender ID matches `OWNER_ID`. If forwarded links fail, verify `BOT_INGEST_KEY` is configured and `API_BASE_URL` points to the API's `/api` base. If channel posts are not indexed, confirm the bot is an administrator and the channel is listed by `/channels`.
+Confirm the combined container logs `[supervisor] started api, bot` (and `indexer` only when userbot credentials are configured). Check for an invalid bot token or a Telegram `409` conflict; a `409` means an old or duplicate service is still polling with the same token. Plain URL and forwarded-link ingestion are owner-only and only run in a private chat when the sender ID matches `OWNER_ID`. If forwarded links fail, verify `BOT_INGEST_KEY` is configured and the API process is running. On Heroku, the bot uses the local API at `127.0.0.1:$PORT`; for a separately deployed bot, set `BOT_INGEST_API_BASE_URL` to the reachable API's `/api` base. If channel posts are not indexed, confirm the bot is an administrator and the channel is listed by `/channels`.
 
 For private video uploads, confirm the sender matches `OWNER_ID`, `UPLOAD_CHANNEL_ID` identifies a private channel, the bot is an administrator there, and `/channels` shows it as active. A TMDB-unmatched filename is not added to the catalog.
 

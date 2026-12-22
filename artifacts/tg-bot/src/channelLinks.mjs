@@ -1,6 +1,13 @@
 const URL_PATTERN = /\bhttps?:\/\/[^\s<>"']+/giu;
 const TELEGRAM_HOSTS = new Set(["t.me", "telegram.me", "telegram.dog"]);
 
+export function resolveBotIngestApiBaseUrl(env = process.env) {
+  const internalApiBaseUrl = `http://127.0.0.1:${env.PORT || 8080}/api`;
+  const baseUrl = env.BOT_INGEST_API_BASE_URL ||
+    (env.DYNO ? internalApiBaseUrl : env.API_BASE_URL || internalApiBaseUrl);
+  return baseUrl.replace(/\/+$/, "");
+}
+
 function trimUrlCandidate(value) {
   let url = String(value || "").trim();
   url = url.replace(/[.,!?;:]+$/, "");

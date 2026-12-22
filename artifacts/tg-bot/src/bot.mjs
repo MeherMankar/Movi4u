@@ -9,7 +9,7 @@ import { TelegramClient } from 'telegram';
 import { StringSession } from 'telegram/sessions/index.js';
 import { parsePrivateMessageLink, videoExtensionFor } from './importSupport.mjs';
 import { parseChannelInput } from './channelInput.mjs';
-import { extractMessageUrls, ingestMessageLinks } from './channelLinks.mjs';
+import { extractMessageUrls, ingestMessageLinks, resolveBotIngestApiBaseUrl } from './channelLinks.mjs';
 import { indexBotApiChannelPost } from './botApiChannelIndexer.mjs';
 import { copyPrivateTelegramUpload } from './privateUpload.mjs';
 import { forwardIndexedTelegramFile, parseTelegramFileReference } from './telegramDelivery.mjs';
@@ -102,10 +102,7 @@ const PUBLIC_BASE_URL = (() => {
 })();
 const API_BASE_URL = process.env.API_BASE_URL?.replace(/\/+$/, '') ||
   `${PUBLIC_BASE_URL || `http://127.0.0.1:${process.env.PORT || 8080}`}/api`;
-const BOT_INGEST_API_BASE_URL = (
-  process.env.API_BASE_URL ||
-  `http://127.0.0.1:${process.env.PORT || 8080}/api`
-).replace(/\/+$/, '');
+const BOT_INGEST_API_BASE_URL = resolveBotIngestApiBaseUrl();
 const BOT_INGEST_KEY = process.env.BOT_INGEST_KEY || '';
 const USERBOT_API_ID = Number(process.env.TELEGRAM_API_ID);
 const USERBOT_API_HASH = process.env.TELEGRAM_API_HASH || '';

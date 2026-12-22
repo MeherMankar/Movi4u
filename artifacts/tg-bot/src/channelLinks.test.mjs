@@ -4,7 +4,32 @@ import {
   extractMessageUrls,
   ingestChannelLink,
   ingestMessageLinks,
+  resolveBotIngestApiBaseUrl,
 } from "./channelLinks.mjs";
+
+test("uses Heroku's internal API port for bot ingestion by default", () => {
+  assert.equal(resolveBotIngestApiBaseUrl({
+    DYNO: "web.1",
+    PORT: "45678",
+    API_BASE_URL: "https://public.example/api",
+  }), "http://127.0.0.1:45678/api");
+});
+
+test("allows an explicit bot-ingest API URL override on Heroku", () => {
+  assert.equal(resolveBotIngestApiBaseUrl({
+    DYNO: "web.1",
+    PORT: "45678",
+    BOT_INGEST_API_BASE_URL: "https://api.internal.example/api/",
+    API_BASE_URL: "https://public.example/api",
+  }), "https://api.internal.example/api");
+});
+
+test("uses API_BASE_URL for local bot ingestion when not on Heroku", () => {
+  assert.equal(resolveBotIngestApiBaseUrl({
+    PORT: "45678",
+    API_BASE_URL: "http://localhost:9000/api/",
+  }), "http://localhost:9000/api");
+});
 
 test("extracts and deduplicates URLs from text and Telegram URL entities", () => {
   const text = "Download https://host.example/file?id=1, and https://host.example/file?id=1";
