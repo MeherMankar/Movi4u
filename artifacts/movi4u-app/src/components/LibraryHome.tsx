@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Bookmark, Clock, Compass, Heart, Play, Search, Trash2 } from "lucide-react";
+import { Bookmark, Clock, Compass, Heart, Play, Search, Trash2, X } from "lucide-react";
 import {
   getLibraryEntries,
   getPlayerUrl,
@@ -143,6 +143,19 @@ export default function LibraryHome() {
               placeholder="Filter your library…"
               aria-label="Search your library"
             />
+            {searchQuery ? (
+              <button
+                type="button"
+                className="library-search-clear"
+                onClick={() => {
+                  setSearchQuery("");
+                  setSelectedKeys(new Set());
+                }}
+                aria-label="Clear library search"
+              >
+                <X size={14} aria-hidden="true" />
+              </button>
+            ) : null}
           </div>
           <span className="m4u-count-label">
             {visibleEntries.length} {visibleEntries.length === 1 ? "title" : "titles"}
@@ -175,6 +188,15 @@ export default function LibraryHome() {
 
         {visibleEntries.length === 0 ? (
           <div className="m4u-status-card">
+            <div className="m4u-status-icon" aria-hidden="true">
+              {activeTab === "continue" ? (
+                <Clock size={22} />
+              ) : activeTab === "watchlist" ? (
+                <Bookmark size={22} />
+              ) : (
+                <Heart size={22} />
+              )}
+            </div>
             <strong>
               {searchQuery
                 ? "No titles match your search"
@@ -292,10 +314,18 @@ export default function LibraryHome() {
                         type="button"
                         className="library-remove"
                         onClick={() => removeFromTab(entry)}
+                        title={
+                          activeTab === "continue"
+                            ? "Remove"
+                            : `Remove from ${activeTab === "watchlist" ? "watchlist" : "liked"}`
+                        }
                       >
-                        {activeTab === "continue"
-                          ? "Remove"
-                          : `Remove from ${activeTab === "watchlist" ? "watchlist" : "liked"}`}
+                        <Trash2 size={12} aria-hidden="true" />
+                        <span>
+                          {activeTab === "continue"
+                            ? "Remove"
+                            : "Remove"}
+                        </span>
                       </button>
                     </div>
                   </div>

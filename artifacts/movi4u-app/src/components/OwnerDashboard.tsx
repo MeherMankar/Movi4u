@@ -1,4 +1,20 @@
 import { useEffect, useState } from "react";
+import {
+  Activity,
+  AlertTriangle,
+  ArrowLeft,
+  BarChart3,
+  Cpu,
+  Database,
+  Film,
+  History,
+  Play,
+  Radio,
+  Search,
+  ShieldCheck,
+  Users,
+} from "lucide-react";
+import ThemeToggle from "./ThemeToggle";
 
 type DashboardData = {
   overview?: Record<string, number>;
@@ -23,6 +39,20 @@ async function api(path: string, options: RequestInit = {}) {
   const headers = new Headers(options.headers);
   if (options.method && options.method !== "GET") headers.set("X-CSRF-Token", csrfToken());
   return fetch(`/api${path}`, { ...options, credentials: "include", headers });
+}
+
+function formatNumber(value: unknown): string {
+  const num = Number(value);
+  return Number.isFinite(num) ? num.toLocaleString() : "—";
+}
+
+function statusTone(status: unknown): string {
+  const normalized = String(status || "").toLowerCase();
+  if (["active", "available", "healthy", "completed", "success", "owner"].includes(normalized)) return "is-ok";
+  if (["running", "queued", "idle", "pending"].includes(normalized)) return "is-info";
+  if (["degraded", "paused", "warning"].includes(normalized)) return "is-warn";
+  if (["suspended", "failed", "error", "unavailable", "revoked"].includes(normalized)) return "is-danger";
+  return "";
 }
 
 export default function OwnerDashboard() {
@@ -109,155 +139,421 @@ export default function OwnerDashboard() {
     await loadUsers(page);
   }
 
-  if (authorized === false) return <main className="owner-dashboard owner-dashboard-state">Owner access required.</main>;
-  if (loading) return <main className="owner-dashboard owner-dashboard-state">Loading owner dashboard...</main>;
-  if (error) return <main className="owner-dashboard owner-dashboard-state">{error}</main>;
+  if (authorized === false) {
+    return (
+      <main className="owner-dashboard owner-dashboard-state">
+        <div className="m4u-status-card is-error">
+          <div className="m4u-status-icon" aria-hidden="true">
+            <ShieldCheck size={22} />
+          </div>
+          <strong>Owner access required</strong>
+          <p>Sign in with an owner account to access Movi4u administration.</p>
+          <a className="m4u-btn-primary" href={import.meta.env.BASE_URL}>
+            <ArrowLeft size={15} aria-hidden="true" />
+            <span>Back to app</span>
+          </a>
+        </div>
+      </main>
+    );
+  }
+
+  if (loading) {
+    return (
+      <main className="owner-dashboard owner-dashboard-state">
+        <div className="detail-loading" role="status">
+          <div className="cine-spinner" />
+          <span>Loading owner dashboard…</span>
+        </div>
+      </main>
+    );
+  }
+
+  if (error) {
+    return (
+      <main className="owner-dashboard owner-dashboard-state">
+        <div className="m4u-status-card is-error" role="alert">
+          <div className="m4u-status-icon" aria-hidden="true">
+            <AlertTriangle size={22} />
+          </div>
+          <strong>Could not load dashboard</strong>
+          <p>{error}</p>
+          <a className="m4u-btn-secondary" href={import.meta.env.BASE_URL}>
+            <ArrowLeft size={15} aria-hidden="true" />
+            <span>Back to app</span>
+          </a>
+        </div>
+      </main>
+    );
+  }
 
   const overview = data.overview || {};
   const cards = [
-    ["Registered users", overview.totalUsers],
-    ["Indexed media", overview.indexedMedia],
-    ["Telegram channels", overview.telegramChannels],
-    ["Active jobs", overview.activeIndexingJobs],
-    ["Available sources", overview.availableMediaSources],
-    ["Playback records", overview.playbackHistoryRecords],
+    { label: "Registered users", value: overview.totalUsers, icon: Users },
+    { label: "Indexed media", value: overview.indexedMedia, icon: Film },
+    { label: "Telegram channels", value: overview.telegramChannels, icon: Radio },
+    { label: "Active jobs", value: overview.activeIndexingJobs, icon: Cpu },
+    { label: "Available sources", value: overview.availableMediaSources, icon: Database },
+    { label: "Playback records", value: overview.playbackHistoryRecords, icon: History },
   ];
 
+  const registrationDays = (analytics as { registrations?: unknown[] }).registrations?.length ?? 0;
+  const failureDays = (analytics as { playbackFailures?: unknown[] }).playbackFailures?.length ?? 0;
+
   return (
-    <main className="owner-dashboard">
-      <header className="owner-dashboard-header">
-        <div>
-          <p className="owner-dashboard-kicker">Movi4u administration</p>
-          <h1>Owner dashboard</h1>
+    <div className="m4u-page-shell">
+      <header className="m4u-navbar">
+        <div className="m4u-navbar-inner">
+          <div className="m4u-navbar-left">
+            <a className="m4u-brand" href={import.meta.env.BASE_URL} aria-label="Movi4u home">
+              <span className="m4u-brand-mark" aria-hidden="true">
+                <Play size={13} fill="currentColor" strokeWidth={0} />
+              </span>
+              <span className="m4u-brand-word">MOVI4U</span>
+            </a>
+            <span className="owner-nav-badge">
+              <ShieldCheck size={13} aria-hidden="true" />
+              <span>Admin</span>
+            </span>
+          </div>
+          <div className="m4u-navbar-actions">
+            <ThemeToggle />
+            <button
+              type="button"
+              className="m4u-header-pill"
+              onClick={() => window.location.assign(import.meta.env.BASE_URL)}
+            >
+              <ArrowLeft size={14} aria-hidden="true" />
+              <span className="m4u-hide-mobile">Back to app</span>
+            </button>
+          </div>
         </div>
-        <button type="button" onClick={() => window.location.assign(import.meta.env.BASE_URL)}>Back to app</button>
       </header>
-      <nav className="owner-dashboard-nav" aria-label="Owner dashboard sections">
-        {["Overview", "Users", "Analytics", "Media", "Channels", "Jobs", "Sources", "Health"].map((section) => (
-          <a href={`#${section.toLowerCase()}`} key={section}>{section}</a>
-        ))}
-      </nav>
-      <section id="overview" className="owner-dashboard-section">
-        <h2>Overview</h2>
-        <div className="owner-stat-grid">
-          {cards.map(([label, value]) => (
-            <article className="owner-stat-card" key={String(label)}>
-              <span>{String(label)}</span>
-              <strong>{String(value ?? "—")}</strong>
-            </article>
-          ))}
-        </div>
-      </section>
-      <section id="users" className="owner-dashboard-section">
-        <h2>Users</h2>
-        <div className="owner-user-tools">
-          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search account email" />
-          <button type="button" onClick={() => { setPage(1); void loadUsers(1).catch((caught) => setError(caught.message)); }}>Search</button>
-        </div>
-        <div className="owner-table-wrap">
-          <table>
-            <thead><tr><th>Email</th><th>Role</th><th>Status</th><th>Actions</th></tr></thead>
-            <tbody>
-              {(users.users || []).map((user) => (
-                <tr key={String(user.id)}>
-                  <td>{String(user.email || "")}</td>
-                  <td>{String(user.role || "")}</td>
-                  <td>{String(user.status || "active")}</td>
-                  <td className="owner-user-actions">
-                    {user.role !== "owner" && (
-                      <>
-                        <button type="button" onClick={() => void userAction(String(user.id), user.status === "suspended" ? "reactivate" : "suspend").catch((caught) => setError(caught.message))}>
-                          {user.status === "suspended" ? "Reactivate" : "Suspend"}
-                        </button>
-                        <button type="button" onClick={() => void userAction(String(user.id), "sessions/revoke").catch((caught) => setError(caught.message))}>Revoke sessions</button>
-                      </>
-                    )}
-                  </td>
-                </tr>
+
+      <main className="owner-dashboard">
+        <div className="owner-dashboard-inner">
+          <div className="owner-dashboard-header">
+            <div>
+              <p className="m4u-eyebrow">Movi4u administration</p>
+              <h1>Owner dashboard</h1>
+              <p className="m4u-subtitle">
+                Monitor users, catalog indexing, streaming sources, and system health.
+              </p>
+            </div>
+          </div>
+
+          <nav className="owner-dashboard-nav" aria-label="Owner dashboard sections">
+            {["Overview", "Users", "Media", "Sources", "Analytics", "Jobs", "Failures", "Audit", "Health"].map((section) => (
+              <a href={`#${section.toLowerCase()}`} key={section}>{section}</a>
+            ))}
+          </nav>
+
+          <section id="overview" className="owner-dashboard-section">
+            <div className="owner-section-head">
+              <h2>Overview</h2>
+            </div>
+            <div className="owner-stat-grid">
+              {cards.map(({ label, value, icon: Icon }) => (
+                <article className="owner-stat-card" key={label}>
+                  <div className="owner-stat-card-top">
+                    <span>{label}</span>
+                    <span className="owner-stat-icon" aria-hidden="true">
+                      <Icon size={15} />
+                    </span>
+                  </div>
+                  <strong>{formatNumber(value)}</strong>
+                </article>
               ))}
-            </tbody>
-          </table>
+            </div>
+          </section>
+
+          <section id="users" className="owner-dashboard-section">
+            <div className="owner-section-head">
+              <h2>Users</h2>
+              <span className="m4u-count-label">{formatNumber(users.total)} total</span>
+            </div>
+            <div className="owner-user-tools">
+              <div className="owner-input-wrap">
+                <Search size={14} aria-hidden="true" />
+                <input
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      setPage(1);
+                      void loadUsers(1).catch((caught) => setError(caught.message));
+                    }
+                  }}
+                  placeholder="Search account email…"
+                />
+              </div>
+              <button
+                type="button"
+                className="m4u-btn-primary is-compact"
+                onClick={() => { setPage(1); void loadUsers(1).catch((caught) => setError(caught.message)); }}
+              >
+                Search
+              </button>
+            </div>
+            <div className="owner-table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Email</th>
+                    <th>Role</th>
+                    <th>Status</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(users.users || []).map((user) => (
+                    <tr key={String(user.id)}>
+                      <td className="owner-cell-strong">{String(user.email || "")}</td>
+                      <td>
+                        <span className={`owner-status-pill ${user.role === "owner" ? "is-accent" : ""}`}>
+                          {String(user.role || "user")}
+                        </span>
+                      </td>
+                      <td>
+                        <span className={`owner-status-pill ${statusTone(user.status || "active")}`}>
+                          {String(user.status || "active")}
+                        </span>
+                      </td>
+                      <td>
+                        <div className="owner-user-actions">
+                          {user.role !== "owner" ? (
+                            <>
+                              <button
+                                type="button"
+                                className={user.status === "suspended" ? "" : "is-danger"}
+                                onClick={() => void userAction(String(user.id), user.status === "suspended" ? "reactivate" : "suspend").catch((caught) => setError(caught.message))}
+                              >
+                                {user.status === "suspended" ? "Reactivate" : "Suspend"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void userAction(String(user.id), "sessions/revoke").catch((caught) => setError(caught.message))}
+                              >
+                                Revoke sessions
+                              </button>
+                            </>
+                          ) : (
+                            <span className="owner-muted-cell">—</span>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="owner-pagination">
+              <button type="button" disabled={page <= 1} onClick={() => { const next = page - 1; setPage(next); void loadUsers(next); }}>Previous</button>
+              <span className="m4u-page-indicator">{users.page} / {users.totalPages}</span>
+              <button type="button" disabled={page >= users.totalPages} onClick={() => { const next = page + 1; setPage(next); void loadUsers(next); }}>Next</button>
+            </div>
+          </section>
+
+          <div className="owner-two-col">
+            <section id="channels" className="owner-info-card">
+              <div className="owner-info-card-head">
+                <Radio size={16} aria-hidden="true" />
+                <h2>Telegram channels</h2>
+              </div>
+              <p className="owner-info-metric">{formatNumber((data.channels || []).length)}</p>
+              <p className="owner-info-sub">configured indexing channels</p>
+            </section>
+
+            <section id="analytics" className="owner-info-card">
+              <div className="owner-info-card-head">
+                <BarChart3 size={16} aria-hidden="true" />
+                <h2>Analytics</h2>
+              </div>
+              <div className="owner-kv-list">
+                <div><span>Registration dates recorded</span><strong>{formatNumber(registrationDays)}</strong></div>
+                <div><span>Failure dates recorded</span><strong>{formatNumber(failureDays)}</strong></div>
+              </div>
+            </section>
+
+            <section id="jobs" className="owner-info-card">
+              <div className="owner-info-card-head">
+                <Cpu size={16} aria-hidden="true" />
+                <h2>Indexing jobs &amp; workers</h2>
+              </div>
+              <p className="owner-info-sub">{formatNumber((data.jobs || []).length)} recent jobs</p>
+              <div className="owner-chip-list">
+                {workers.length > 0 ? workers.map((worker) => (
+                  <span key={String(worker.workerId)} className={`owner-status-pill ${statusTone(worker.status)}`}>
+                    {String(worker.workerId)} · {String(worker.status)}
+                  </span>
+                )) : (
+                  <span className="owner-muted-cell">No worker heartbeats reported</span>
+                )}
+              </div>
+            </section>
+
+            <section id="health" className="owner-info-card">
+              <div className="owner-info-card-head">
+                <Activity size={16} aria-hidden="true" />
+                <h2>System health</h2>
+              </div>
+              <p className="owner-info-sub">
+                MongoDB-backed dashboard metrics active. Live bot/indexer heartbeat status requires worker observability.
+              </p>
+            </section>
+          </div>
+
+          <section id="media" className="owner-dashboard-section">
+            <div className="owner-section-head">
+              <h2>Media catalogue</h2>
+              <span className="m4u-count-label">{formatNumber(media.total)} entries</span>
+            </div>
+            <div className="owner-table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Title</th>
+                    <th>Year</th>
+                    <th>Type</th>
+                    <th>Sources</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(media.media || []).map((item) => (
+                    <tr key={String(item.id)}>
+                      <td className="owner-cell-strong">{String(item.title || "")}</td>
+                      <td>{String(item.releaseYear ?? "—")}</td>
+                      <td><span className="owner-status-pill">{String(item.mediaType || "")}</span></td>
+                      <td className="owner-cell-mono">{String(item.availableSourceCount ?? 0)} / {String(item.sourceCount ?? 0)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section id="sources" className="owner-dashboard-section">
+            <div className="owner-section-head">
+              <h2>Media sources</h2>
+              <span className="m4u-count-label">{formatNumber(sources.total)} total</span>
+            </div>
+            <div className="owner-table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Media</th>
+                    <th>Type</th>
+                    <th>Status</th>
+                    <th>Last checked</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(sources.sources || []).map((source) => (
+                    <tr key={String(source.id)}>
+                      <td className="owner-cell-strong">{String(source.mediaTitle || source.mediaId || "")}</td>
+                      <td className="owner-cell-mono">{String(source.sourceType || source.provider || "")}</td>
+                      <td>
+                        <span className={`owner-status-pill ${statusTone(source.status)}`}>
+                          {String(source.status || "unknown")}
+                        </span>
+                      </td>
+                      <td>{source.lastCheckedAt ? new Date(String(source.lastCheckedAt)).toLocaleString() : "Unknown"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section id="failures" className="owner-dashboard-section">
+            <div className="owner-section-head">
+              <h2>Playback failures</h2>
+              <div className="owner-chip-list">
+                {failures.summary?.length ? failures.summary.map((item) => (
+                  <span key={String(item.category)} className="owner-status-pill is-warn">
+                    {String(item.category)}: {formatNumber(item.count)}
+                  </span>
+                )) : (
+                  <span className="owner-muted-cell">No recorded failures</span>
+                )}
+              </div>
+            </div>
+            <div className="owner-table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Category</th>
+                    <th>Media</th>
+                    <th>Time</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(failures.failures || []).map((failure) => (
+                    <tr key={String(failure.id)}>
+                      <td><span className="owner-status-pill is-danger">{String(failure.category || "")}</span></td>
+                      <td className="owner-cell-mono">{String(failure.mediaId || "")}</td>
+                      <td>{failure.createdAt ? new Date(String(failure.createdAt)).toLocaleString() : "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section id="audit" className="owner-dashboard-section">
+            <div className="owner-section-head">
+              <h2>Administrative audit</h2>
+              <span className="m4u-count-label">{formatNumber(audit.total)} logs</span>
+            </div>
+            <div className="owner-audit-tools">
+              <input value={auditFilters.action} onChange={(event) => setAuditFilters((current) => ({ ...current, action: event.target.value }))} placeholder="Action" />
+              <input value={auditFilters.actorId} onChange={(event) => setAuditFilters((current) => ({ ...current, actorId: event.target.value }))} placeholder="Actor ID" />
+              <input value={auditFilters.targetType} onChange={(event) => setAuditFilters((current) => ({ ...current, targetType: event.target.value }))} placeholder="Target type" />
+              <input type="date" value={auditFilters.from} onChange={(event) => setAuditFilters((current) => ({ ...current, from: event.target.value }))} aria-label="From date" />
+              <input type="date" value={auditFilters.to} onChange={(event) => setAuditFilters((current) => ({ ...current, to: event.target.value }))} aria-label="To date" />
+              <button
+                type="button"
+                className="m4u-btn-secondary is-compact"
+                onClick={() => { setAuditPage(1); void loadAudit(1).catch((caught) => setError(caught.message)); }}
+              >
+                Filter
+              </button>
+            </div>
+            <div className="owner-table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Time</th>
+                    <th>Actor</th>
+                    <th>Action</th>
+                    <th>Target</th>
+                    <th>Outcome</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(audit.logs || []).map((log) => (
+                    <tr key={String(log.id)}>
+                      <td>{log.createdAt ? new Date(String(log.createdAt)).toLocaleString() : "—"}</td>
+                      <td>{String(log.actorId || "")}</td>
+                      <td className="owner-cell-mono">{String(log.action || "")}</td>
+                      <td>{String(log.targetType || "")} {String(log.targetId || "")}</td>
+                      <td>
+                        <span className={`owner-status-pill ${statusTone(log.outcome)}`}>
+                          {String(log.outcome || "—")}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="owner-pagination">
+              <button type="button" disabled={audit.page <= 1} onClick={() => { const next = audit.page - 1; setAuditPage(next); void loadAudit(next); }}>Previous</button>
+              <span className="m4u-page-indicator">{audit.page} / {audit.totalPages}</span>
+              <button type="button" disabled={audit.page >= audit.totalPages} onClick={() => { const next = audit.page + 1; setAuditPage(next); void loadAudit(next); }}>Next</button>
+            </div>
+          </section>
         </div>
-        <div className="owner-pagination">
-          <button type="button" disabled={page <= 1} onClick={() => { const next = page - 1; setPage(next); void loadUsers(next); }}>Previous</button>
-          <span>{users.page} / {users.totalPages}</span>
-          <button type="button" disabled={page >= users.totalPages} onClick={() => { const next = page + 1; setPage(next); void loadUsers(next); }}>Next</button>
-        </div>
-      </section>
-      <section id="channels" className="owner-dashboard-section">
-        <h2>Telegram channels</h2>
-        <p>{(data.channels || []).length} configured channels</p>
-      </section>
-      <section id="media" className="owner-dashboard-section">
-        <h2>Media catalogue</h2>
-        <div className="owner-table-wrap">
-          <table>
-            <thead><tr><th>Title</th><th>Year</th><th>Type</th><th>Sources</th></tr></thead>
-            <tbody>{(media.media || []).map((item) => (
-              <tr key={String(item.id)}><td>{String(item.title || "")}</td><td>{String(item.releaseYear ?? "")}</td><td>{String(item.mediaType || "")}</td><td>{String(item.availableSourceCount ?? 0)} / {String(item.sourceCount ?? 0)}</td></tr>
-            ))}</tbody>
-          </table>
-        </div>
-      </section>
-      <section id="sources" className="owner-dashboard-section">
-        <h2>Media sources</h2>
-        <div className="owner-table-wrap">
-          <table>
-            <thead><tr><th>Media</th><th>Type</th><th>Status</th><th>Last checked</th></tr></thead>
-            <tbody>{(sources.sources || []).map((source) => (
-              <tr key={String(source.id)}><td>{String(source.mediaTitle || source.mediaId || "")}</td><td>{String(source.sourceType || source.provider || "")}</td><td>{String(source.status || "")}</td><td>{source.lastCheckedAt ? new Date(String(source.lastCheckedAt)).toLocaleString() : "Unknown"}</td></tr>
-            ))}</tbody>
-          </table>
-        </div>
-      </section>
-      <section id="analytics" className="owner-dashboard-section">
-        <h2>Analytics</h2>
-        <p>Registrations: {String((analytics as { registrations?: unknown[] }).registrations?.length ?? 0)} recorded dates · Playback failures: {String((analytics as { playbackFailures?: unknown[] }).playbackFailures?.length ?? 0)} recorded dates</p>
-      </section>
-      <section id="jobs" className="owner-dashboard-section">
-        <h2>Indexing jobs</h2>
-        <p>{(data.jobs || []).length} recent jobs · Workers: {workers.map((worker) => `${String(worker.workerId)} (${String(worker.status)})`).join(", ") || "Unknown"}</p>
-      </section>
-      <section className="owner-dashboard-section">
-        <h2>Playback failures</h2>
-        <p>{failures.summary?.map((item) => `${String(item.category)}: ${String(item.count)}`).join(" · ") || "No recorded failures"}</p>
-        <div className="owner-table-wrap">
-          <table>
-            <thead><tr><th>Category</th><th>Media</th><th>Time</th></tr></thead>
-            <tbody>{(failures.failures || []).map((failure) => (
-              <tr key={String(failure.id)}><td>{String(failure.category || "")}</td><td>{String(failure.mediaId || "")}</td><td>{failure.createdAt ? new Date(String(failure.createdAt)).toLocaleString() : ""}</td></tr>
-            ))}</tbody>
-          </table>
-        </div>
-      </section>
-      <section className="owner-dashboard-section">
-        <h2>Administrative audit</h2>
-        <div className="owner-audit-tools">
-          <input value={auditFilters.action} onChange={(event) => setAuditFilters((current) => ({ ...current, action: event.target.value }))} placeholder="Action" />
-          <input value={auditFilters.actorId} onChange={(event) => setAuditFilters((current) => ({ ...current, actorId: event.target.value }))} placeholder="Actor ID" />
-          <input value={auditFilters.targetType} onChange={(event) => setAuditFilters((current) => ({ ...current, targetType: event.target.value }))} placeholder="Target type" />
-          <input type="date" value={auditFilters.from} onChange={(event) => setAuditFilters((current) => ({ ...current, from: event.target.value }))} />
-          <input type="date" value={auditFilters.to} onChange={(event) => setAuditFilters((current) => ({ ...current, to: event.target.value }))} />
-          <button type="button" onClick={() => { setAuditPage(1); void loadAudit(1).catch((caught) => setError(caught.message)); }}>Filter</button>
-        </div>
-        <div className="owner-table-wrap">
-          <table>
-            <thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Target</th><th>Outcome</th></tr></thead>
-            <tbody>{(audit.logs || []).map((log) => (
-              <tr key={String(log.id)}><td>{log.createdAt ? new Date(String(log.createdAt)).toLocaleString() : ""}</td><td>{String(log.actorId || "")}</td><td>{String(log.action || "")}</td><td>{String(log.targetType || "")} {String(log.targetId || "")}</td><td>{String(log.outcome || "")}</td></tr>
-            ))}</tbody>
-          </table>
-        </div>
-        <div className="owner-pagination">
-          <button type="button" disabled={audit.page <= 1} onClick={() => { const next = audit.page - 1; setAuditPage(next); void loadAudit(next); }}>Previous</button>
-          <span>{audit.page} / {audit.totalPages}</span>
-          <button type="button" disabled={audit.page >= audit.totalPages} onClick={() => { const next = audit.page + 1; setAuditPage(next); void loadAudit(next); }}>Next</button>
-        </div>
-      </section>
-      <section id="health" className="owner-dashboard-section">
-        <h2>System health</h2>
-        <p>MongoDB-backed dashboard metrics; live bot/indexer heartbeat status requires worker observability.</p>
-      </section>
-    </main>
+      </main>
+    </div>
   );
 }

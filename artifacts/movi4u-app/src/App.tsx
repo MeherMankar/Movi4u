@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState, useCallback } from 'react'
 import { createPortal } from 'react-dom';
 import type { MoviElement } from 'movi-player/react/slim';
 import moviWasmUrl from 'movi-player/movi.wasm?url';
-import { ArrowLeft, Check, Lock, Maximize2, Play, Share2, Unlock } from 'lucide-react';
+import { ArrowLeft, Check, Lock, Maximize2, Play, Share2, Unlock, Zap } from 'lucide-react';
 import LibraryHome from './components/LibraryHome';
 import DiscoverHome from './components/DiscoverHome';
 import Navbar from './components/Navbar';
@@ -1758,9 +1758,10 @@ function CinePlayer(props: PlayerProps) {
               type="button"
               onClick={onP2P}
               title="P2P boost"
+              aria-label="Toggle P2P boost"
               className={`watch-player-icon-btn${p2pActive ? ' is-p2p' : ''}`}
             >
-              ⚡
+              <Zap size={15} />
             </button>
           )}
 

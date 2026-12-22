@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import {
   Bookmark,
   Download,
+  ExternalLink,
   Heart,
   Library,
   ListVideo,
@@ -362,8 +363,9 @@ export default function WatchDetailsSection({
               ) : null}
               <span><strong>Source:</strong>{" "}{sourceDescription(downloadSource)}</span>
               {downloadSource.telegramUrl ? (
-                <a href={downloadSource.telegramUrl} target="_blank" rel="noopener noreferrer">
-                  Open in Telegram
+                <a className="watch-source-link" href={downloadSource.telegramUrl} target="_blank" rel="noopener noreferrer">
+                  <span>Open in Telegram</span>
+                  <ExternalLink size={12} aria-hidden="true" />
                 </a>
               ) : null}
             </div>

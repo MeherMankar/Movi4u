@@ -203,9 +203,6 @@ export default function MovieDetail() {
                     )}
                     <span>{watchlisted ? "Remove from My List" : "Add to My List"}</span>
                   </button>
-                  <a className="m4u-btn-ghost" href={import.meta.env.BASE_URL}>
-                    Back
-                  </a>
                 </div>
 
                 <div className="detail-footer-meta">

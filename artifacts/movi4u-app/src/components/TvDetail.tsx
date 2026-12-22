@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "wouter";
-import { ArrowLeft, Bookmark, Check, Layers, Star } from "lucide-react";
+import { ArrowLeft, Bookmark, Check, Layers, Play, Star } from "lucide-react";
 import Navbar from "./Navbar";
 import { PosterArt } from "./PosterArt";
 
@@ -161,7 +161,8 @@ export default function TvDetail() {
                       href={`/tv/${detail.id}/season/${detail.seasons[0].seasonNumber}`}
                       className="m4u-btn-primary"
                     >
-                      Browse Season {detail.seasons[0].seasonNumber}
+                      <Play size={15} fill="currentColor" aria-hidden="true" />
+                      <span>Browse Season {detail.seasons[0].seasonNumber}</span>
                     </Link>
                   )}
                   <button

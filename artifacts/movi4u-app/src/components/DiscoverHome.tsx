@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "wouter";
-import { ChevronLeft, ChevronRight, Clapperboard, Film, Info, Play, Sparkles, Star, Tv } from "lucide-react";
+import { CheckCircle2, ChevronLeft, ChevronRight, Clapperboard, Film, Info, Play, SlidersHorizontal, Sparkles, Star, Tv } from "lucide-react";
 import Navbar from "./Navbar";
 import { PosterArt, useTmdbPreviewMeta } from "./PosterArt";
 
@@ -163,6 +163,17 @@ function CatalogCard({ item }: { item: IndexedMedia }) {
         <span className="m4u-card-source-pill">
           {item.sourceCount} {item.sourceCount === 1 ? "source" : "sources"}
         </span>
+
+        {detailPath && (
+          <Link
+            className="m4u-card-info-btn"
+            href={detailPath}
+            aria-label={`Details for ${item.title}`}
+            title="View details"
+          >
+            <Info size={14} aria-hidden="true" />
+          </Link>
+        )}
       </div>
 
       <div className="m4u-card-body">
@@ -463,89 +474,102 @@ export default function DiscoverHome() {
         </section>
 
         <form className="m4u-catalog-filters" aria-label="Additional catalog filters" onSubmit={applyFilters}>
-          <label>
-            <span>Quality</span>
-            <select
-              aria-label="Quality"
-              value={draftFilters.quality}
-              onChange={(event) => setDraftFilters((current) => ({ ...current, quality: event.target.value }))}
-            >
-              <option value="">Any quality</option>
-              <option value="2160p">2160p / 4K</option>
-              <option value="1080p">1080p</option>
-              <option value="720p">720p</option>
-              <option value="480p">480p</option>
-              <option value="360p">360p</option>
-              <option value="unknown">Unknown quality</option>
-            </select>
-          </label>
-          <label>
-            <span>Language</span>
-            <input
-              aria-label="Language"
-              type="text"
-              maxLength={32}
-              placeholder="e.g. hindi"
-              value={draftFilters.language}
-              onChange={(event) => setDraftFilters((current) => ({ ...current, language: event.target.value }))}
-            />
-          </label>
-          <label>
-            <span>Year</span>
-            <input
-              aria-label="Year"
-              type="number"
-              min={1880}
-              max={new Date().getFullYear() + 5}
-              step={1}
-              placeholder="e.g. 2026"
-              value={draftFilters.year}
-              onChange={(event) => setDraftFilters((current) => ({ ...current, year: event.target.value }))}
-            />
-          </label>
-          <label>
-            <span>Season</span>
-            <input
-              aria-label="Season"
-              type="number"
-              min={1}
-              max={99}
-              step={1}
-              placeholder="e.g. 2"
-              value={draftFilters.season}
-              onChange={(event) => setDraftFilters((current) => ({ ...current, season: event.target.value }))}
-            />
-          </label>
-          <label>
-            <span>Episode</span>
-            <input
-              aria-label="Episode"
-              type="number"
-              min={1}
-              max={999}
-              step={1}
-              placeholder="e.g. 4"
-              value={draftFilters.episode}
-              onChange={(event) => setDraftFilters((current) => ({ ...current, episode: event.target.value }))}
-            />
-          </label>
-          <label>
-            <span>Tag / codec</span>
-            <input
-              aria-label="Tag or codec"
-              type="text"
-              maxLength={64}
-              placeholder="e.g. x265 or web-dl"
-              value={draftFilters.tag}
-              onChange={(event) => setDraftFilters((current) => ({ ...current, tag: event.target.value }))}
-            />
-          </label>
-          <button type="submit" className="m4u-btn-secondary is-compact">Apply filters</button>
-          {(hasDraftFilters || hasActiveFilters) && (
-            <button type="button" className="m4u-btn-ghost is-compact" onClick={clearFilters}>
-              Clear filters
-            </button>
-          )}
+          <div className="m4u-catalog-filters-head">
+            <SlidersHorizontal size={13} aria-hidden="true" />
+            <span>Filters</span>
+            {hasActiveFilters && (
+              <span className="m4u-filter-active-badge">
+                {Object.values(filters).filter(Boolean).length} active
+              </span>
+            )}
+          </div>
+          <div className="m4u-catalog-filters-fields">
+            <label>
+              <span>Quality</span>
+              <select
+                aria-label="Quality"
+                value={draftFilters.quality}
+                onChange={(event) => setDraftFilters((current) => ({ ...current, quality: event.target.value }))}
+              >
+                <option value="">Any quality</option>
+                <option value="2160p">2160p / 4K</option>
+                <option value="1080p">1080p</option>
+                <option value="720p">720p</option>
+                <option value="480p">480p</option>
+                <option value="360p">360p</option>
+                <option value="unknown">Unknown quality</option>
+              </select>
+            </label>
+            <label>
+              <span>Language</span>
+              <input
+                aria-label="Language"
+                type="text"
+                maxLength={32}
+                placeholder="e.g. hindi"
+                value={draftFilters.language}
+                onChange={(event) => setDraftFilters((current) => ({ ...current, language: event.target.value }))}
+              />
+            </label>
+            <label>
+              <span>Year</span>
+              <input
+                aria-label="Year"
+                type="number"
+                min={1880}
+                max={new Date().getFullYear() + 5}
+                step={1}
+                placeholder="e.g. 2026"
+                value={draftFilters.year}
+                onChange={(event) => setDraftFilters((current) => ({ ...current, year: event.target.value }))}
+              />
+            </label>
+            <label>
+              <span>Season</span>
+              <input
+                aria-label="Season"
+                type="number"
+                min={1}
+                max={99}
+                step={1}
+                placeholder="e.g. 2"
+                value={draftFilters.season}
+                onChange={(event) => setDraftFilters((current) => ({ ...current, season: event.target.value }))}
+              />
+            </label>
+            <label>
+              <span>Episode</span>
+              <input
+                aria-label="Episode"
+                type="number"
+                min={1}
+                max={999}
+                step={1}
+                placeholder="e.g. 4"
+                value={draftFilters.episode}
+                onChange={(event) => setDraftFilters((current) => ({ ...current, episode: event.target.value }))}
+              />
+            </label>
+            <label>
+              <span>Tag / codec</span>
+              <input
+                aria-label="Tag or codec"
+                type="text"
+                maxLength={64}
+                placeholder="e.g. x265 or web-dl"
+                value={draftFilters.tag}
+                onChange={(event) => setDraftFilters((current) => ({ ...current, tag: event.target.value }))}
+              />
+            </label>
+            <div className="m4u-catalog-filters-actions">
+              <button type="submit" className="m4u-btn-secondary is-compact">Apply filters</button>
+              {(hasDraftFilters || hasActiveFilters) && (
+                <button type="button" className="m4u-btn-ghost is-compact" onClick={clearFilters}>
+                  Clear filters
+                </button>
+              )}
+            </div>
+          </div>
           {filterError && <span className="m4u-filter-error" role="alert">{filterError}</span>}
         </form>
 
@@ -632,7 +656,8 @@ export default function DiscoverHome() {
             )}
             {onDemandStatus === "found" && (
               <div className="m4u-on-demand-banner is-found">
-                <span>✅ Found and added <b>"{onDemandTitle}"</b> from external sources.</span>
+                <CheckCircle2 size={16} aria-hidden="true" />
+                <span>Found and added <b>"{onDemandTitle}"</b> from external sources.</span>
               </div>
             )}
 
@@ -672,8 +697,19 @@ export default function DiscoverHome() {
       </main>
 
       <footer className="m4u-footer">
-        <span>Movi4u · Private Cinema &amp; Local Playback</span>
-        <span>Metadata powered by TMDB</span>
+        <div className="m4u-footer-brand">
+          <span className="m4u-brand">
+            <span className="m4u-brand-mark" aria-hidden="true">
+              <Play size={11} fill="currentColor" strokeWidth={0} />
+            </span>
+            <span className="m4u-brand-word">MOVI4U</span>
+          </span>
+          <span className="m4u-footer-copy">Private cinema &amp; local playback · Metadata powered by TMDB</span>
+        </div>
+        <div className="m4u-footer-links">
+          <a href={import.meta.env.BASE_URL}>Discover</a>
+          <a href={`${import.meta.env.BASE_URL}?library=1`}>Library</a>
+        </div>
       </footer>
     </div>
   );
