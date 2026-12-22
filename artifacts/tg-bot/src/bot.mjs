@@ -2093,30 +2093,68 @@ async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, 
   function needsDeepResolve(url) {
     try {
       const parsed = new URL(url);
-      const host = parsed.hostname.toLowerCase();
-      if (host.includes('pixeldrain') && parsed.pathname.startsWith('/u/')) return true;
-      if (host.includes('gofile.io') && parsed.pathname.startsWith('/d/')) return true;
-      if (host.includes('buzzheavier.com') || host.includes('vikingfile.com') || host.includes('nexdrive.fit')) return true;
+      const labels = parsed.hostname.toLowerCase().replace(/^www\./, '').split('.');
+      const bypassHosts = new Set([
+        'akirabox', 'buzzheavier', 'devuploads', 'dotflix', 'drivehub', 'drivenext',
+        'driveseed', 'filebee', 'filepress', 'fuckingfast', 'gdflix', 'gdshare', 'gofile',
+        'hubcloud', 'hubdrive', 'nexdrive', 'oladrive', 'pixeldrain', 'terabox',
+        'tmbcloud', 'toxcloud', 'transfer', 'vcloud', 'vikingfile', 'wildshare', 'zdrive',
+      ]);
+      const hasMediaExtension = /\.(mkv|mp4|avi|mov|wmv|flv|webm|ts)(?:$|[?#])/i.test(url);
+      if (!hasMediaExtension && labels.some(label => bypassHosts.has(label))) return true;
     } catch { /* ignore */ }
     return false;
   }
 
-  /**
-   * Second bypass pass to resolve an indirect page URL to a direct CDN URL.
-   * Returns the first browser-streamable link found, or null.
-   */
-  async function deepResolve(url) {
-    try {
-      const secondPass = await callBypassApi(url, false);
-      if (!secondPass.success || !secondPass.links.length) return null;
-      const direct = secondPass.links.find(l => isDirectlyStreamable(l.url));
-      return direct ? { ...direct, deepResolved: true } : null;
-    } catch {
-      return null;
+  const visitedBypassUrls = new Set();
+  let bypassUrlCount = 0;
+  async function deepResolve(url, depth = 0) {
+    if (depth >= 5 || visitedBypassUrls.has(url) || bypassUrlCount >= 60) return [];
+    visitedBypassUrls.add(url);
+    bypassUrlCount++;
+    const result = await callBypassApi(url, false);
+    if (!result.success || !result.links.length) return [];
+
+    const directLinks = [];
+    for (const candidate of result.links) {
+      if (bypassUrlCount >= 60 || visitedBypassUrls.has(candidate.url)) continue;
+      if (needsDeepResolve(candidate.url)) {
+        directLinks.push(...await deepResolve(candidate.url, depth + 1));
+      } else if (isDirectlyStreamable(candidate.url)) {
+        visitedBypassUrls.add(candidate.url);
+        bypassUrlCount++;
+        directLinks.push({ ...candidate, deepResolved: true });
+      }
+    }
+    return directLinks;
+  }
+
+  const linksToSave = [];
+  for (const link of bypass.links) {
+    if (needsDeepResolve(link.url)) {
+      try {
+        const finalLinks = await deepResolve(link.url);
+        if (!finalLinks.length) {
+          skipped.push({ url: link.url, reason: 'No direct download link was found within the bounded bypass chain.' });
+        } else {
+          for (const finalLink of finalLinks) {
+            linksToSave.push({
+              ...link,
+              ...finalLink,
+              quality: finalLink.quality || link.quality,
+              fileName: finalLink.fileName || link.fileName || bypass.fileName,
+            });
+          }
+        }
+      } catch (error) {
+        skipped.push({ url: link.url, reason: error?.message || 'Further bypass failed.' });
+      }
+    } else {
+      linksToSave.push(link);
     }
   }
 
-  for (const link of bypass.links) {
+  for (const link of linksToSave) {
     // Basic URL validation — must be http(s)
     let parsed;
     try { parsed = new URL(link.url); } catch { skipped.push({ url: link.url, reason: 'invalid URL' }); continue; }
@@ -2124,17 +2162,6 @@ async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, 
       skipped.push({ url: link.url, reason: 'not HTTP(S)' }); continue;
     }
     const existing = await findMediaSourceByReference('direct', link.url);
-
-    // For indirect hoster pages, attempt to also save a direct CDN source for streaming.
-    // We ALWAYS save the original link too (useful as a download link).
-    if (!existing && needsDeepResolve(link.url)) {
-      const deep = await deepResolve(link.url);
-      if (deep) {
-        // Queue the resolved CDN URL as an additional link to save (for streaming)
-        bypass.links.push({ ...link, ...deep, url: deep.url, name: (link.name || '') + ' [stream]', _deepResolved: true });
-      }
-      // Fall through — save the original page URL as well (for download)
-    }
 
     const streamable = isDirectlyStreamable(link.url);
     const resolution = extractVideoQuality(link.quality, link.fileName, link.name, bypass.fileName);

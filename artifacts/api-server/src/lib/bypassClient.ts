@@ -64,6 +64,7 @@ const BYPASS_SERVICE_HOST_LABELS = new Set([
   "dotflix",
   "drivenext",
   "driveseed",
+  "filebee",
   "filepress",
   "fuckingfast",
   "gdflix",
@@ -79,6 +80,7 @@ const BYPASS_SERVICE_HOST_LABELS = new Set([
   "toxcloud",
   "transfer",
   "vikingfile",
+  "vcloud",
   "wildshare",
   "zdrive",
 ]);

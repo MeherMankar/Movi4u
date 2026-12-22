@@ -79,6 +79,48 @@ test("allows recognized provider hosts to reach the configured bypass API", asyn
   }
 });
 
+test("allows VCloud provider links to reach the configured bypass API", async () => {
+  const originalFetch = globalThis.fetch;
+  let requestUrl = "";
+  globalThis.fetch = (async (input) => {
+    requestUrl = String(input);
+    return new Response(JSON.stringify({
+      success: true,
+      service: "vcloud",
+      data: { links: ["https://downloads.example/file.mp4"] },
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+  }) as typeof fetch;
+
+  try {
+    const result = await bypassUrl("https://vcloud.example/drive/test");
+    assert.equal(result.success, true);
+    assert.equal(requestUrl, "https://api.betafiles.qzz.io/bypass");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("allows FileBee provider links to reach the configured bypass API", async () => {
+  const originalFetch = globalThis.fetch;
+  let requestUrl = "";
+  globalThis.fetch = (async (input) => {
+    requestUrl = String(input);
+    return new Response(JSON.stringify({
+      success: true,
+      service: "filebee",
+      data: { links: ["https://downloads.example/file.mp4"] },
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+  }) as typeof fetch;
+
+  try {
+    const result = await bypassUrl("https://filebee.example/drive/test");
+    assert.equal(result.success, true);
+    assert.equal(requestUrl, "https://api.betafiles.qzz.io/bypass");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("uses and honors a caller-provided abort signal", async () => {
   const originalFetch = globalThis.fetch;
   const controller = new AbortController();

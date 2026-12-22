@@ -57,8 +57,12 @@ const providerPageResolutions = new Map<string, Promise<string>>();
 export function requiresProviderPageResolution(reference: string): boolean {
   try {
     const hostname = new URL(reference).hostname.toLowerCase();
-    return ["buzzheavier.com", "vikingfile.com", "nexdrive.fit"]
-      .some((domain) => hostname === domain || hostname.endsWith(`.${domain}`));
+    const labels = hostname.replace(/\.$/, "").split(".");
+    return (
+      (labels.length >= 2 && labels[labels.length - 2] === "filebee") ||
+      ["buzzheavier.com", "vikingfile.com", "nexdrive.fit"]
+        .some((domain) => hostname === domain || hostname.endsWith(`.${domain}`))
+    );
   } catch {
     return false;
   }

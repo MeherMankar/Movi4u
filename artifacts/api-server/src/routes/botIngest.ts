@@ -23,6 +23,7 @@
 import { Router, type IRouter, type Request, type Response } from "express";
 import { z } from "zod";
 import { bypassUrl } from "../lib/bypassClient";
+import { resolveBypassLinks } from "../lib/bypassResolution";
 import {
   extractVideoContainer,
   extractVideoQuality,
@@ -280,6 +281,31 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
     return;
   }
 
+  const adapter = new DirectMediaAdapter();
+  const bypassResolution = await resolveBypassLinks(bypassResult.links, {
+    bypass: (candidateUrl) => bypassUrl(candidateUrl, { force: true }),
+    ensurePublic: (candidateUrl) => assertPublicDestination(candidateUrl),
+    resolveDirect: async (candidateUrl, candidateQuality) => {
+      const source = await adapter.resolve(candidateUrl, candidateQuality);
+      return adapter.validate(source);
+    },
+  });
+  if (!bypassResolution.resolved.length) {
+    res.status(422).json({
+      error: "Bypass did not resolve any links to direct downloadable media.",
+      service: bypassResult.service,
+      failed: bypassResolution.failed.slice(0, 10),
+    });
+    return;
+  }
+  bypassResult = {
+    ...bypassResult,
+    links: bypassResolution.resolved.map(({ link }) => link),
+  };
+  const resolvedSourcesByUrl = new Map(
+    bypassResolution.resolved.map(({ link, validation }) => [link.url, validation.source]),
+  );
+
   const releaseMetadata = [
     bypassResult.fileName,
     bypassResult.title,
@@ -295,7 +321,14 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
     }
 
     if (!tmdb) {
-      const rawTitle = bypassResult.fileName ?? bypassResult.title;
+      const rawTitleCandidates = [
+        bypassResult.fileName,
+        bypassResult.title,
+        ...bypassResult.links.flatMap((link) => [link.fileName, link.name]),
+      ];
+      const rawTitle = rawTitleCandidates.find((candidate) => extractSearchTitle(candidate)) ??
+        bypassResult.fileName ??
+        bypassResult.title;
       const searchTitle = extractSearchTitle(rawTitle);
       if (searchTitle) {
         const looksLikeSeries = /\b(?:s\d{1,2}|season\s*\d|e\d{1,2}|\d+x\d+)\b/i.test(rawTitle || "");
@@ -360,7 +393,7 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
 
   const releaseYear =
     Number((tmdb.release_date ?? tmdb.first_air_date ?? "").slice(0, 4)) ||
-    extractYear(bypassResult.fileName ?? bypassResult.title);
+    extractYear(bypassResult.fileName ?? bypassResult.title ?? bypassResult.links[0]?.fileName);
 
   const posterPath = tmdb?.poster_path ? `${TMDB_IMG}${tmdb.poster_path}` : null;
 
@@ -397,7 +430,6 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
   }
 
   const mediaId = String(mediaItem.id);
-  const adapter = new DirectMediaAdapter();
 
   async function createSourceStreamUrl(sourceId: string) {
     const ttlSeconds = getPlaybackSessionTtlSeconds();
@@ -418,7 +450,7 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
 
   // ── 5. Save each resolved link as a mediaSource ───────────────────────────
   const savedSources: Record<string, unknown>[] = [];
-  const skippedSources: { url: string; reason: string }[] = [];
+  const skippedSources: { url: string; reason: string }[] = bypassResolution.failed;
 
   for (const link of bypassResult.links) {
     // Validate the URL is a real public HTTP(S) link
@@ -438,27 +470,17 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
       (bypassResult.fileName && extractVideoContainer(bypassResult.fileName) ? bypassResult.fileName : undefined) ||
       null;
     const container = extractVideoContainer(originalFilename ?? undefined, link.name);
-    let streamCheck = {
-      status: "unknown",
-      supportsStreaming: null as boolean | null,
-      mimeType: null as string | null,
-      supportsRange: false,
-    };
-    try {
-      const resolved = await adapter.resolve(link.url, String(qualityLabel || ""));
-      const checked = await adapter.validate(resolved);
-      streamCheck = {
-        status: checked.status,
-        supportsStreaming: checked.status === "available",
-        mimeType: checked.source.mimeType ?? null,
-        supportsRange: checked.source.supportsRange,
-      };
-    } catch (error) {
-      logger.warn(
-        { err: error instanceof Error ? error.message : String(error) },
-        "could not verify whether bypassed link supports streaming",
-      );
+    const checkedSource = resolvedSourcesByUrl.get(link.url);
+    if (!checkedSource) {
+      skippedSources.push({ url: link.url, reason: "Direct media validation result is missing." });
+      continue;
     }
+    const streamCheck = {
+      status: "available",
+      supportsStreaming: true,
+      mimeType: checkedSource.mimeType ?? null,
+      supportsRange: checkedSource.supportsRange,
+    };
 
     // Avoid duplicate sources
     if (existing) {
