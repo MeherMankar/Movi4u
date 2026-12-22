@@ -1044,7 +1044,7 @@ bot.command('help', async (ctx) => {
     `${OWNER_ID ? '/account — Show the connected Telegram account (owner only)\n/login [qr|sms] — Connect your Telegram account (owner only)\n/logout — Disconnect the userbot account\n/save &lt;url&gt; [movie|tv] [quality] [lang] — Bypass a link &amp; add it to the library; forwarded posts with embedded links are also supported\n/addmovie &lt;private post link&gt; | &lt;title&gt; — Add an authorized video reference\n/import &lt;private post link&gt; | &lt;title&gt; — Legacy import alias\n/channels — List accessible chats and approval status (owner)\n/addchannel — Start approval; then forward a post or send a channel link, username, or ID\n/removechannel -1001234567890 — Remove a channel from automatic scanning (owner)\n\n' : ''}` +
     `${OWNER_ID ? '/removeunknown — Preview and confirm removal of catalog items without a valid TMDB ID (owner)\n\n' : ''}` +
     `${OWNER_ID ? '/removecam — Preview and confirm removal of CAM/theatrical-print sources (owner)\n\n' : ''}` +
-    `${OWNER_ID ? '/deletemovie &lt;title|id|all&gt; — Preview and confirm deletion of a catalog item or the whole media catalog (owner)\n\n' : ''}` +
+    `${OWNER_ID ? '/delete &lt;title|id|all&gt; — Preview and confirm deletion of a catalog item or the whole media catalog (owner)\n\n' : ''}` +
     `<i>Telegram file delivery is limited to active approved channels and private chats.</i>`,
     { parse_mode: 'HTML' }
   );
@@ -1448,7 +1448,7 @@ bot.command('removeunknown', async (ctx) => {
   }
 });
 
-bot.command('deletemovie', async (ctx) => {
+bot.command('delete', async (ctx) => {
   if (!OWNER_ID || String(ctx.from?.id) !== OWNER_ID || ctx.chat.type !== 'private') {
     return ctx.reply('This command is only available to the configured bot owner in a private chat.');
   }
@@ -1457,13 +1457,13 @@ bot.command('deletemovie', async (ctx) => {
   const argument = (ctx.match || '').trim();
   if (!argument) {
     pendingMediaDeletion.delete(userId);
-    return ctx.reply('Usage: /deletemovie <title|id|all>. Review the preview and send /deletemovie confirm to continue.');
+    return ctx.reply('Usage: /delete <title|id|all>. Review the preview and send /delete confirm to continue.');
   }
   if (argument.toLowerCase() === 'confirm') {
     const pending = pendingMediaDeletion.get(userId);
     if (!pending || pending.expiresAt <= Date.now()) {
       pendingMediaDeletion.delete(userId);
-      return ctx.reply('The preview is missing or expired. Run /deletemovie again to review the current catalog.');
+      return ctx.reply('The preview is missing or expired. Run /delete again to review the current catalog.');
     }
 
     try {
@@ -1503,7 +1503,7 @@ bot.command('deletemovie', async (ctx) => {
         `This will permanently delete all ${total} catalog item${total === 1 ? '' : 's'}, stored CDN links, Telegram file references, multipart records, and playback references.\n` +
         `Users, approved channels, and bot settings will not be deleted.\n\n${preview}` +
         (total > media.length ? `\n- and ${total - media.length} more` : '') +
-        '\n\nSend /deletemovie confirm within 10 minutes, or /cancel to stop.',
+        '\n\nSend /delete confirm within 10 minutes, or /cancel to stop.',
       );
     } catch (error) {
       console.error('[preview media catalog deletion]', error?.message || error);
@@ -1522,7 +1522,7 @@ bot.command('deletemovie', async (ctx) => {
       return ctx.reply(
         `Delete "${String(item.title || 'Untitled').replace(/[\r\n]+/g, ' ').slice(0, 120)}" [${item.mediaType || 'unknown type'}]? ` +
         'This also removes all stored streaming/CDN links, alternate URLs, Telegram file links, and playback references.\n\n' +
-        'Send /deletemovie confirm within 10 minutes, or /cancel to stop.',
+        'Send /delete confirm within 10 minutes, or /cancel to stop.',
       );
     }
 
@@ -1549,7 +1549,7 @@ bot.command('deletemovie', async (ctx) => {
     await ctx.reply(
       `Delete "${String(match.title || 'Untitled').replace(/[\r\n]+/g, ' ').slice(0, 120)}" [${match.mediaType || 'unknown type'}]? ` +
       'This also removes all stored streaming/CDN links, alternate URLs, Telegram file links, and playback references.\n\n' +
-      'Send /deletemovie confirm within 10 minutes, or /cancel to stop.',
+      'Send /delete confirm within 10 minutes, or /cancel to stop.',
     );
   } catch (error) {
     console.error('[preview media item deletion]', error?.message || error);
@@ -3112,7 +3112,7 @@ const allBotCommands = [
   { command: 'addchannel',     description: '➕ Approve a channel (owner)' },
   { command: 'removechannel',  description: '➖ Remove an approved channel (owner)' },
   { command: 'removeunknown',  description: '🗑️ Remove unverified catalog items (owner)' },
-  { command: 'deletemovie',    description: '🗑️ Delete a catalog item or clear the catalog (owner)' },
+  { command: 'delete',         description: '🗑️ Delete a catalog item or clear the catalog (owner)' },
   { command: 'removecam',      description: '🎬 Remove CAM/theatrical-print sources (owner)' },
   { command: 'removecamrip',   description: '🎬 Remove CAM/theatrical-print sources alias (owner)' },
   { command: 'scan',           description: '🔄 Start indexing scan (owner)' },
