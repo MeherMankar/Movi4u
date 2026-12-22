@@ -75,11 +75,11 @@ export function useTmdbPreviewMeta(
 }
 
 const POSTER_PALETTES = [
-  "linear-gradient(155deg, #241418 0%, #141218 55%, #0d0d11 100%)",
-  "linear-gradient(155deg, #161c28 0%, #11131b 55%, #0c0d12 100%)",
-  "linear-gradient(155deg, #1d1a14 0%, #151311 55%, #0c0c0e 100%)",
-  "linear-gradient(155deg, #17211d 0%, #111615 55%, #0b0d0e 100%)",
-  "linear-gradient(155deg, #221625 0%, #151219 55%, #0c0c10 100%)",
+  "#1e1c1c",
+  "#1c1d20",
+  "#1d1c1a",
+  "#1b1e1d",
+  "#1e1c1f",
 ];
 
 function hashTitle(title: string): number {
@@ -142,10 +142,9 @@ export function PosterArt({
       role="img"
       aria-label={title}
     >
-      <div className="m4u-poster-fallback-glow" aria-hidden="true" />
       <div className="m4u-poster-fallback-top">
         <span className="m4u-poster-type-chip">
-          <Icon size={11} aria-hidden="true" />
+          <Icon size={12} strokeWidth={1.5} aria-hidden="true" />
           {mediaType === "tv" ? "Series" : "Movie"}
         </span>
         {releaseYear ? <span className="m4u-poster-year-chip">{releaseYear}</span> : null}

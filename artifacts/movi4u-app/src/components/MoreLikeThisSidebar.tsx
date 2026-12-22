@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { Star } from "lucide-react";
 import type { WatchRecommendation } from "./WatchDetailsSection";
 import { fetchTmdbPreviewMeta } from "./PosterArt";
 
@@ -28,6 +29,7 @@ interface SidebarEntry {
   mediaType: "movie" | "tv";
   year: string;
   badge: string;
+  rating: number | null;
   tags: string[];
   posterPath: string | null;
   backdropPath: string | null;
@@ -138,7 +140,8 @@ export default function MoreLikeThisSidebar({
         mediaType: item.mediaType,
         year: item.releaseYear ? String(item.releaseYear) : "",
         badge: item.mediaType === "tv" ? "TV" : "HD",
-        tags: [`${item.sourceCount} ${item.sourceCount === 1 ? "SRC" : "SRCS"}`],
+        rating: null,
+        tags: [`${item.sourceCount} ${item.sourceCount === 1 ? "source" : "sources"}`],
         posterPath: item.posterPath || null,
         backdropPath: item.backdropPath || null,
         href: buildWatchHref({
@@ -163,7 +166,8 @@ export default function MoreLikeThisSidebar({
           ...list[existingIdx],
           posterPath: rec.posterPath || list[existingIdx].posterPath,
           backdropPath: rec.backdropPath || list[existingIdx].backdropPath,
-          badge: rec.rating ? `★ ${rec.rating.toFixed(1)}` : list[existingIdx].badge,
+          badge: rec.rating ? rec.rating.toFixed(1) : list[existingIdx].badge,
+          rating: rec.rating || null,
           tags: [
             ...(rec.language ? [rec.language.toUpperCase()] : []),
             ...list[existingIdx].tags,
@@ -185,7 +189,8 @@ export default function MoreLikeThisSidebar({
         title: rec.title,
         mediaType: rec.mediaType,
         year,
-        badge: rec.rating ? `★ ${rec.rating.toFixed(1)}` : rec.mediaType === "tv" ? "TV" : "HD",
+        badge: rec.rating ? rec.rating.toFixed(1) : rec.mediaType === "tv" ? "TV" : "HD",
+        rating: rec.rating || null,
         tags: rec.language ? [rec.language.toUpperCase()] : [],
         posterPath: rec.posterPath || null,
         backdropPath: rec.backdropPath || null,
@@ -251,7 +256,10 @@ export default function MoreLikeThisSidebar({
                   <span>{entry.title.slice(0, 18)}</span>
                 </div>
               )}
-              <span className="watch-related-badge">{entry.badge}</span>
+              <span className="watch-related-badge">
+                {entry.rating ? <Star size={10} strokeWidth={1.5} fill="currentColor" aria-hidden="true" /> : null}
+                <span>{entry.badge}</span>
+              </span>
               {entry.metaRight ? (
                 <span className="watch-related-time">{entry.metaRight}</span>
               ) : null}

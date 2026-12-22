@@ -76,8 +76,8 @@ export default function TvDetail() {
           <div className="detail-error" role="alert">
             <p>{error}</p>
             <a className="m4u-btn-secondary" href={import.meta.env.BASE_URL}>
-              <ArrowLeft size={15} aria-hidden="true" />
-              <span>Back to Discover</span>
+              <ArrowLeft size={16} strokeWidth={1.5} aria-hidden="true" />
+              <span>Back to catalog</span>
             </a>
           </div>
         </main>

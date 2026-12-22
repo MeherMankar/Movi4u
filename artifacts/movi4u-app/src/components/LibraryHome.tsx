@@ -93,10 +93,10 @@ export default function LibraryHome() {
 
       <main className="m4u-main">
         <section className="m4u-hero-intro">
-          <p className="m4u-eyebrow">Your collection · Saved on this device</p>
+          <p className="m4u-eyebrow">Saved on this device</p>
           <h1>Your library</h1>
           <p className="m4u-subtitle">
-            Titles you like, saved to watch later, or recently opened.
+            Titles you liked, saved for later, or recently played
           </p>
         </section>
 
@@ -121,7 +121,7 @@ export default function LibraryHome() {
                 }}
                 aria-pressed={activeTab === tab.id}
               >
-                <Icon size={14} aria-hidden="true" />
+                <Icon size={16} strokeWidth={1.5} aria-hidden="true" />
                 <span>{tab.label}</span>
                 <span className="m4u-pill-count">{count}</span>
               </button>
@@ -140,7 +140,7 @@ export default function LibraryHome() {
                 setSearchQuery(event.target.value);
                 setSelectedKeys(new Set());
               }}
-              placeholder="Filter your library…"
+              placeholder="Filter library"
               aria-label="Search your library"
             />
             {searchQuery ? (
@@ -206,10 +206,10 @@ export default function LibraryHome() {
             </strong>
             <p>
               {searchQuery
-                ? "Try another title, year, or keyword."
+                ? "Try another title, year, or keyword"
                 : activeTab === "continue"
-                ? "Open a title from Movi4u and your playback progress will appear here."
-                : "Use the watchlist or like buttons on any title to save it here."}
+                ? "Play a title and your progress appears here"
+                : "Save or like any title to keep it here"}
             </p>
             <a className="m4u-btn-primary" href={import.meta.env.BASE_URL}>
               <Compass size={15} aria-hidden="true" />

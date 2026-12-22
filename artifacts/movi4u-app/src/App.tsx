@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState, useCallback } from 'react'
 import { createPortal } from 'react-dom';
 import type { MoviElement } from 'movi-player/react/slim';
 import moviWasmUrl from 'movi-player/movi.wasm?url';
-import { ArrowLeft, Check, Lock, Maximize2, Play, Share2, Unlock, Zap } from 'lucide-react';
+import { AlertCircle, ArrowLeft, Check, ChevronLeft, ChevronRight, Lock, Maximize2, Play, Share2, Unlock, X, Zap } from 'lucide-react';
 import LibraryHome from './components/LibraryHome';
 import DiscoverHome from './components/DiscoverHome';
 import Navbar from './components/Navbar';
@@ -530,11 +530,7 @@ function StageError({ backdrop, title, onRetry }: { backdrop: string; title: str
       <div className="watch-stage-scrim" />
       <div className="watch-stage-state-body">
         <div className="cine-error-icon">
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--mov-accent)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <circle cx="12" cy="12" r="10"/>
-            <line x1="12" y1="8" x2="12" y2="12"/>
-            <line x1="12" y1="16" x2="12.01" y2="16"/>
-          </svg>
+          <AlertCircle size={22} strokeWidth={1.5} color="var(--mov-accent-ink)" aria-hidden="true" />
         </div>
         <div className="watch-stage-state-title">No playable source</div>
         {title ? <div className="watch-stage-state-sub">{title}</div> : null}
@@ -714,14 +710,18 @@ function EpisodePanel({ tmdbId, currentSeason, currentEpisode, onSelect, onClose
       >
         <div className="cine-ep-header">
           {viewSeason !== null && (
-            <button onClick={() => setViewSeason(null)} className="cine-ep-header-btn cine-top-btn">‹</button>
+            <button onClick={() => setViewSeason(null)} className="cine-ep-header-btn cine-top-btn" aria-label="Back to seasons">
+              <ChevronLeft size={16} strokeWidth={1.5} aria-hidden="true" />
+            </button>
           )}
           <span className="cine-ep-header-title">
             {viewSeason !== null
               ? (seasons.find(s => s.season_number === viewSeason)?.name ?? `Season ${viewSeason}`)
               : 'Seasons'}
           </span>
-          <button onClick={onClose} className="cine-ep-header-btn cine-top-btn" style={{ color: 'rgba(255,255,255,0.6)' }}>×</button>
+          <button onClick={onClose} className="cine-ep-header-btn cine-top-btn" aria-label="Close episodes" style={{ color: 'rgba(255,255,255,0.68)' }}>
+            <X size={16} strokeWidth={1.5} aria-hidden="true" />
+          </button>
         </div>
 
         <div style={{ flex: 1, overflowY: 'auto', padding: '6px 0' }}>
@@ -780,9 +780,7 @@ function EpisodePanel({ tmdbId, currentSeason, currentEpisode, onSelect, onClose
                       color: 'var(--mov-accent)', flexShrink: 0,
                     }}>Now</div>
                   )}
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.25)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
-                    <polyline points="9 18 15 12 9 6"/>
-                  </svg>
+                  <ChevronRight size={16} strokeWidth={1.5} color="rgba(255,255,255,0.32)" style={{ flexShrink: 0 }} aria-hidden="true" />
                 </button>
               ))
             )
@@ -2448,19 +2446,16 @@ export default function App() {
         <div className="m4u-footer-brand">
           <span className="m4u-brand">
             <span className="m4u-brand-mark" aria-hidden="true">
-              <Play size={12} fill="currentColor" strokeWidth={0} />
+              <Play size={10} fill="currentColor" strokeWidth={0} />
             </span>
-            <span className="m4u-brand-word">MOVI4U</span>
+            <span className="m4u-brand-word">Movi4u</span>
           </span>
-          <span className="m4u-footer-copy">Private cinema &amp; local playback.</span>
+          <span className="m4u-footer-copy">Private cinema &amp; local playback</span>
         </div>
         <div className="m4u-footer-links">
           <a href={import.meta.env.BASE_URL}>Discover</a>
           <a href={`${import.meta.env.BASE_URL}?library=1`}>Library</a>
         </div>
-        <a className="m4u-btn-secondary is-compact" href={`${import.meta.env.BASE_URL}?library=1`}>
-          My library
-        </a>
       </footer>
     </div>
   );

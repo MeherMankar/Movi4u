@@ -84,9 +84,9 @@ export default function Navbar({
         <div className="m4u-navbar-left">
           <a className="m4u-brand" href={baseUrl} aria-label="Movi4u home">
             <span className="m4u-brand-mark" aria-hidden="true">
-              <Play size={13} fill="currentColor" strokeWidth={0} />
+              <Play size={12} fill="currentColor" strokeWidth={0} />
             </span>
-            <span className="m4u-brand-word">MOVI4U</span>
+            <span className="m4u-brand-word">Movi4u</span>
           </a>
 
           <nav className="m4u-nav-links" id="m4u-primary-navigation" aria-label="Primary">
@@ -95,7 +95,7 @@ export default function Navbar({
               className={`m4u-nav-link${activePage === "discover" ? " is-active" : ""}`}
               onClick={() => setMobileMenuOpen(false)}
             >
-              <Compass size={15} aria-hidden="true" />
+              <Compass size={16} strokeWidth={1.5} aria-hidden="true" />
               <span>Discover</span>
             </a>
             <a
@@ -103,7 +103,7 @@ export default function Navbar({
               className={`m4u-nav-link${activePage === "library" ? " is-active" : ""}`}
               onClick={() => setMobileMenuOpen(false)}
             >
-              <Bookmark size={15} aria-hidden="true" />
+              <Bookmark size={16} strokeWidth={1.5} aria-hidden="true" />
               <span>Library</span>
             </a>
           </nav>
@@ -113,7 +113,7 @@ export default function Navbar({
           <label className="visually-hidden" htmlFor="catalog-search">
             Search movies and series
           </label>
-          <Search className="m4u-search-icon" size={16} aria-hidden="true" />
+          <Search className="m4u-search-icon" size={16} strokeWidth={1.5} aria-hidden="true" />
           <input
             ref={inputRef}
             id="catalog-search"
@@ -123,7 +123,7 @@ export default function Navbar({
               if (controlled && onSearchTermChange) onSearchTermChange(event.target.value);
               else setLocalTerm(event.target.value);
             }}
-            placeholder="Title, year, IMDb, TMDB, genre, lang..."
+            placeholder="Search"
           />
           {currentTerm ? (
             <button

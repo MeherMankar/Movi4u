@@ -33,7 +33,7 @@ export default function ThemeToggle() {
       aria-pressed={theme === "light"}
       title={`Switch to ${nextTheme} theme`}
     >
-      <Icon size={15} aria-hidden="true" />
+      <Icon size={16} strokeWidth={1.5} aria-hidden="true" />
       <span className="m4u-hide-mobile">{nextTheme === "light" ? "Light" : "Dark"}</span>
     </button>
   );

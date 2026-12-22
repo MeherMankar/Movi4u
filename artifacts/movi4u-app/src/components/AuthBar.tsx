@@ -160,7 +160,7 @@ export default function AuthBar({
               aria-expanded={panelOpen}
               onClick={() => setPanelOpen((value) => !value)}
             >
-              <ShieldCheck size={15} aria-hidden="true" />
+              <ShieldCheck size={16} strokeWidth={1.5} aria-hidden="true" />
               <span className="m4u-hide-mobile">Owner</span>
             </button>
           )}
@@ -171,7 +171,7 @@ export default function AuthBar({
             aria-label="Log out"
             onClick={logout}
           >
-            <LogOut size={15} aria-hidden="true" />
+            <LogOut size={16} strokeWidth={1.5} aria-hidden="true" />
             <span className="m4u-hide-mobile">Sign out</span>
           </button>
         </div>
@@ -184,7 +184,7 @@ export default function AuthBar({
           aria-expanded={open}
           onClick={() => setOpen((value) => !value)}
         >
-          <UserRound size={15} aria-hidden="true" />
+          <UserRound size={16} strokeWidth={1.5} aria-hidden="true" />
           <span className="m4u-hide-mobile">Sign in</span>
         </button>
       )}
@@ -266,7 +266,7 @@ export default function AuthBar({
           <div>
             <div className="owner-panel-label">Channels ({channels.length})</div>
             {channels.length === 0 ? (
-              <p className="owner-empty-note">No channels registered yet.</p>
+              <p className="owner-empty-note">No channels registered yet</p>
             ) : (
               channels.map((channel) => {
                 const id = String(channel.id);
@@ -292,7 +292,7 @@ export default function AuthBar({
           <div>
             <div className="owner-panel-label">Indexing Jobs ({jobs.length})</div>
             {jobs.length === 0 ? (
-              <p className="owner-empty-note">No active or recent jobs.</p>
+              <p className="owner-empty-note">No active or recent jobs</p>
             ) : (
               jobs.map((job) => {
                 const id = String(job.id);

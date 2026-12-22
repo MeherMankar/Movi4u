@@ -85,7 +85,7 @@ export default function LocalVideoPlayer() {
         title="Play a local video file from your device"
         onClick={() => inputRef.current?.click()}
       >
-        <FolderOpen size={15} aria-hidden="true" />
+        <FolderOpen size={16} strokeWidth={1.5} aria-hidden="true" />
         <span className="m4u-hide-mobile">Local file</span>
       </button>
       <dialog
@@ -125,7 +125,7 @@ export default function LocalVideoPlayer() {
           </Suspense>
         )}
         {playbackError && <p className="local-player-error" role="alert">{playbackError}</p>}
-        <p className="local-player-note">Played directly on your device. Nothing is uploaded.</p>
+        <p className="local-player-note">Played directly on your device</p>
       </dialog>
     </>
   );

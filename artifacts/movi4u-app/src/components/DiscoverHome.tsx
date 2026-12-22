@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "wouter";
-import { CheckCircle2, ChevronLeft, ChevronRight, Clapperboard, Film, Info, Play, SlidersHorizontal, Sparkles, Star, Tv } from "lucide-react";
+import { CheckCircle2, ChevronLeft, ChevronRight, Clapperboard, Film, Info, Play, SlidersHorizontal, Star, Tv, X } from "lucide-react";
 import Navbar from "./Navbar";
 import { PosterArt, useTmdbPreviewMeta } from "./PosterArt";
 
@@ -92,21 +92,18 @@ function SpotlightBanner({ item }: { item: IndexedMedia }) {
 
         <div className="m4u-spotlight-copy">
           <div className="m4u-spotlight-badges">
-            <span className="m4u-badge is-accent">
-              <Sparkles size={12} aria-hidden="true" />
-              Featured
-            </span>
+            <span className="m4u-badge is-accent">Featured</span>
             <span className="m4u-badge">
               {item.mediaType === "tv" ? "Series" : "Movie"}
             </span>
-            {item.releaseYear ? <span className="m4u-badge">{item.releaseYear}</span> : null}
+            {item.releaseYear ? <span className="m4u-badge is-mono">{item.releaseYear}</span> : null}
             {meta?.rating ? (
-              <span className="m4u-badge is-rating">
-                <Star size={11} fill="currentColor" aria-hidden="true" />
+              <span className="m4u-badge is-rating is-mono">
+                <Star size={12} strokeWidth={1.5} fill="currentColor" aria-hidden="true" />
                 {meta.rating.toFixed(1)}
               </span>
             ) : null}
-            <span className="m4u-badge">
+            <span className="m4u-badge is-mono">
               {item.sourceCount} {item.sourceCount === 1 ? "source" : "sources"}
             </span>
           </div>
@@ -114,11 +111,7 @@ function SpotlightBanner({ item }: { item: IndexedMedia }) {
           <h2 className="m4u-spotlight-title">{item.title}</h2>
           {item.overview ? (
             <p className="m4u-spotlight-overview">{item.overview}</p>
-          ) : (
-            <p className="m4u-spotlight-overview">
-              Ready to stream from your indexed Movi4u catalog.
-            </p>
-          )}
+          ) : null}
 
           <div className="m4u-spotlight-actions">
             <a className="m4u-btn-primary" href={playerUrl(item)}>
@@ -386,10 +379,10 @@ export default function DiscoverHome() {
           <SpotlightBanner item={featuredItem} />
         ) : (
           <section className="m4u-hero-intro" aria-labelledby="discover-title">
-            <p className="m4u-eyebrow">Movi4u screening room</p>
+            <p className="m4u-eyebrow">Screening room</p>
             <h1 id="discover-title">Movies and series</h1>
             <p className="m4u-subtitle">
-              Stream directly from your indexed collection or open a local file on your device.
+              Stream from your indexed catalog or open a local video file
             </p>
           </section>
         )}
@@ -402,7 +395,7 @@ export default function DiscoverHome() {
               onClick={() => { setType(""); setPage(1); }}
               aria-pressed={type === ""}
             >
-              <Clapperboard size={14} aria-hidden="true" />
+              <Clapperboard size={16} strokeWidth={1.5} aria-hidden="true" />
               <span>All titles</span>
             </button>
             <button
@@ -411,7 +404,7 @@ export default function DiscoverHome() {
               onClick={() => { setType("movie"); setPage(1); }}
               aria-pressed={type === "movie"}
             >
-              <Film size={14} aria-hidden="true" />
+              <Film size={16} strokeWidth={1.5} aria-hidden="true" />
               <span>Movies</span>
             </button>
             <button
@@ -420,7 +413,7 @@ export default function DiscoverHome() {
               onClick={() => { setType("tv"); setPage(1); }}
               aria-pressed={type === "tv"}
             >
-              <Tv size={14} aria-hidden="true" />
+              <Tv size={16} strokeWidth={1.5} aria-hidden="true" />
               <span>Series</span>
             </button>
           </div>
@@ -428,8 +421,8 @@ export default function DiscoverHome() {
           <div className="m4u-toolbar-meta">
             {query ? (
               <button type="button" className="m4u-active-filter-chip" onClick={clearSearch}>
-                <span>Search: “{query}”</span>
-                <span aria-hidden="true">×</span>
+                <span>“{query}”</span>
+                <X size={12} strokeWidth={1.5} aria-hidden="true" />
               </button>
             ) : null}
             {!loading && !error && catalog ? (
@@ -442,7 +435,7 @@ export default function DiscoverHome() {
 
         <form className="m4u-catalog-filters" aria-label="Additional catalog filters" onSubmit={applyFilters}>
           <div className="m4u-catalog-filters-head">
-            <SlidersHorizontal size={13} aria-hidden="true" />
+            <SlidersHorizontal size={14} strokeWidth={1.5} aria-hidden="true" />
             <span>Filters</span>
             {hasActiveFilters && (
               <span className="m4u-filter-active-badge">
@@ -580,8 +573,8 @@ export default function DiscoverHome() {
                 : query
                 ? "Try clearing your search or switching between Movies and Series."
                 : hasActiveFilters
-                ? "Try changing or clearing the selected filters."
-                : "Check back soon as new titles are indexed into Movi4u."}
+                ? "Try changing or clearing the selected filters"
+                : "New titles appear here once indexed"}
             </p>
             {onDemandStatus === "searching" && (
               <div className="m4u-on-demand-spinner" aria-label="Loading" />
@@ -667,11 +660,11 @@ export default function DiscoverHome() {
         <div className="m4u-footer-brand">
           <span className="m4u-brand">
             <span className="m4u-brand-mark" aria-hidden="true">
-              <Play size={11} fill="currentColor" strokeWidth={0} />
+              <Play size={10} fill="currentColor" strokeWidth={0} />
             </span>
-            <span className="m4u-brand-word">MOVI4U</span>
+            <span className="m4u-brand-word">Movi4u</span>
           </span>
-          <span className="m4u-footer-copy">Private cinema &amp; local playback · Metadata powered by TMDB</span>
+          <span className="m4u-footer-copy">Private cinema &amp; local playback</span>
         </div>
         <div className="m4u-footer-links">
           <a href={import.meta.env.BASE_URL}>Discover</a>

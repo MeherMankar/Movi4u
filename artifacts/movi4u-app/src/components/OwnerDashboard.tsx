@@ -5,14 +5,10 @@ import {
   ArrowLeft,
   BarChart3,
   Cpu,
-  Database,
-  Film,
-  History,
   Play,
   Radio,
   Search,
   ShieldCheck,
-  Users,
 } from "lucide-react";
 import ThemeToggle from "./ThemeToggle";
 
@@ -188,12 +184,12 @@ export default function OwnerDashboard() {
 
   const overview = data.overview || {};
   const cards = [
-    { label: "Registered users", value: overview.totalUsers, icon: Users },
-    { label: "Indexed media", value: overview.indexedMedia, icon: Film },
-    { label: "Telegram channels", value: overview.telegramChannels, icon: Radio },
-    { label: "Active jobs", value: overview.activeIndexingJobs, icon: Cpu },
-    { label: "Available sources", value: overview.availableMediaSources, icon: Database },
-    { label: "Playback records", value: overview.playbackHistoryRecords, icon: History },
+    { label: "Registered users", value: overview.totalUsers },
+    { label: "Indexed media", value: overview.indexedMedia },
+    { label: "Telegram channels", value: overview.telegramChannels },
+    { label: "Active jobs", value: overview.activeIndexingJobs },
+    { label: "Available sources", value: overview.availableMediaSources },
+    { label: "Playback records", value: overview.playbackHistoryRecords },
   ];
 
   const registrationDays = (analytics as { registrations?: unknown[] }).registrations?.length ?? 0;
@@ -206,9 +202,9 @@ export default function OwnerDashboard() {
           <div className="m4u-navbar-left">
             <a className="m4u-brand" href={import.meta.env.BASE_URL} aria-label="Movi4u home">
               <span className="m4u-brand-mark" aria-hidden="true">
-                <Play size={13} fill="currentColor" strokeWidth={0} />
+                <Play size={12} fill="currentColor" strokeWidth={0} />
               </span>
-              <span className="m4u-brand-word">MOVI4U</span>
+              <span className="m4u-brand-word">Movi4u</span>
             </a>
             <span className="owner-nav-badge">
               <ShieldCheck size={13} aria-hidden="true" />
@@ -222,8 +218,8 @@ export default function OwnerDashboard() {
               className="m4u-header-pill"
               onClick={() => window.location.assign(import.meta.env.BASE_URL)}
             >
-              <ArrowLeft size={14} aria-hidden="true" />
-              <span className="m4u-hide-mobile">Back to app</span>
+              <ArrowLeft size={16} strokeWidth={1.5} aria-hidden="true" />
+              <span className="m4u-hide-mobile">Back to catalog</span>
             </button>
           </div>
         </div>
@@ -233,10 +229,10 @@ export default function OwnerDashboard() {
         <div className="owner-dashboard-inner">
           <div className="owner-dashboard-header">
             <div>
-              <p className="m4u-eyebrow">Movi4u administration</p>
+              <p className="m4u-eyebrow">Administration</p>
               <h1>Owner dashboard</h1>
               <p className="m4u-subtitle">
-                Monitor users, catalog indexing, streaming sources, and system health.
+                Monitor users, catalog indexing, streaming sources, and system health
               </p>
             </div>
           </div>
@@ -252,14 +248,9 @@ export default function OwnerDashboard() {
               <h2>Overview</h2>
             </div>
             <div className="owner-stat-grid">
-              {cards.map(({ label, value, icon: Icon }) => (
+              {cards.map(({ label, value }) => (
                 <article className="owner-stat-card" key={label}>
-                  <div className="owner-stat-card-top">
-                    <span>{label}</span>
-                    <span className="owner-stat-icon" aria-hidden="true">
-                      <Icon size={15} />
-                    </span>
-                  </div>
+                  <span className="owner-stat-label">{label}</span>
                   <strong>{formatNumber(value)}</strong>
                 </article>
               ))}
@@ -283,7 +274,7 @@ export default function OwnerDashboard() {
                       void loadUsers(1).catch((caught) => setError(caught.message));
                     }
                   }}
-                  placeholder="Search account email…"
+                  placeholder="Search email"
                 />
               </div>
               <button
