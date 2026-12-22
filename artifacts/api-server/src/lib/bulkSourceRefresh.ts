@@ -35,11 +35,22 @@ function sourceRootUrl(source: MediaSourceRecord, hostLabel: string): string | u
   return undefined;
 }
 
+function isTransientBypassFailure(reason: string): boolean {
+  return /circuit is open temporarily|HTTP (?:408|425|429|5\d\d)|\b(?:fetch failed|timed? out|network error)\b/i.test(reason);
+}
+
 export async function refreshSourcesForProvider(
   sources: MediaSourceRecord[],
   hostLabel: string,
   { bypass, ensurePublic, resolveDirect, updateSource }: BulkSourceRefreshOptions,
-): Promise<{ matched: number; updated: number; unchanged: number; failed: SourceRefreshFailure[] }> {
+): Promise<{
+  matched: number;
+  updated: number;
+  unchanged: number;
+  deferred: number;
+  stoppedReason?: string;
+  failed: SourceRefreshFailure[];
+}> {
   const groups = new Map<string, MediaSourceRecord[]>();
   const failed: SourceRefreshFailure[] = [];
 
@@ -61,8 +72,13 @@ export async function refreshSourcesForProvider(
 
   let updated = 0;
   let unchanged = 0;
+  let deferred = 0;
+  let stoppedReason: string | undefined;
+  const entries = [...groups.entries()];
 
-  for (const [rawUrl, group] of groups) {
+  for (let groupIndex = 0; groupIndex < entries.length; groupIndex++) {
+    const [rawUrl, group] = entries[groupIndex];
+    let stopAfterGroup = false;
     let rootUrl: string;
     try {
       rootUrl = (await ensurePublic(rawUrl)).toString();
@@ -86,6 +102,11 @@ export async function refreshSourcesForProvider(
         url: rootUrl,
         reason,
       })));
+      if (isTransientBypassFailure(reason)) {
+        stoppedReason = reason;
+        deferred = entries.slice(groupIndex + 1).reduce((count, [, sourcesForUrl]) => count + sourcesForUrl.length, 0);
+        break;
+      }
       continue;
     }
     if (!initial.success) {
@@ -94,6 +115,11 @@ export async function refreshSourcesForProvider(
         url: rootUrl,
         reason: initial.error,
       })));
+      if (isTransientBypassFailure(initial.error)) {
+        stoppedReason = initial.error;
+        deferred = entries.slice(groupIndex + 1).reduce((count, [, sourcesForUrl]) => count + sourcesForUrl.length, 0);
+        break;
+      }
       continue;
     }
 
@@ -110,9 +136,14 @@ export async function refreshSourcesForProvider(
         url: rootUrl,
         reason,
       })));
-      continue;
+      stopAfterGroup = resolution.failed.some((item) => isTransientBypassFailure(item.reason));
+      if (!stopAfterGroup) continue;
+      stoppedReason = resolution.failed.find((item) => isTransientBypassFailure(item.reason))?.reason || reason;
+      deferred = entries.slice(groupIndex + 1).reduce((count, [, sourcesForUrl]) => count + sourcesForUrl.length, 0);
+      break;
     }
 
+    stopAfterGroup = resolution.failed.some((item) => isTransientBypassFailure(item.reason));
     const usedUrls = new Set<string>();
     for (const source of group) {
       const quality = extractVideoQuality(
@@ -176,7 +207,12 @@ export async function refreshSourcesForProvider(
         });
       }
     }
+    if (stopAfterGroup) {
+      stoppedReason = resolution.failed.find((item) => isTransientBypassFailure(item.reason))?.reason;
+      deferred = entries.slice(groupIndex + 1).reduce((count, [, sourcesForUrl]) => count + sourcesForUrl.length, 0);
+      break;
+    }
   }
 
-  return { matched: sources.length, updated, unchanged, failed };
+  return { matched: sources.length, updated, unchanged, deferred, stoppedReason, failed };
 }

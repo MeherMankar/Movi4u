@@ -225,11 +225,19 @@ async function bypassUrlUncached(url: string, opts: BypassOptions = {}): Promise
     bypassCircuitFailures = 0;
   }
 
+  const responseText = await response.text();
   let raw: Record<string, unknown>;
   try {
-    raw = await response.json() as Record<string, unknown>;
+    raw = JSON.parse(responseText) as Record<string, unknown>;
   } catch {
-    throw new Error(`Bypass API returned non-JSON response (HTTP ${response.status}).`);
+    const detail = responseText
+      .replace(/<[^>]*>/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 240);
+    throw new Error(
+      `Bypass API returned non-JSON response (HTTP ${response.status})${detail ? `: ${detail}` : ""}.`,
+    );
   }
 
   if (!response.ok || raw.success === false) {

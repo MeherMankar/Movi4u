@@ -1585,7 +1585,8 @@ bot.command('dl', async (ctx) => {
     ).join('\n');
     await ctx.reply(
       `/dl ${provider} completed: ${result.updated || 0} links refreshed out of ${result.matched || 0}; ` +
-      `${result.unchanged || 0} already current; ${result.failed || 0} failed.\n` +
+      `${result.unchanged || 0} already current; ${result.failed || 0} failed; ` +
+      `${result.deferred || 0} not attempted.\n` +
       'Original provider URLs were retained for future refreshes.' +
       (details ? `\n\n${details}` : ''),
     );

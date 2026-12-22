@@ -155,6 +155,23 @@ test("validates bypass host labels for provider-wide refresh requests", () => {
   assert.equal(isSupportedBypassHostLabel("example"), false);
 });
 
+test("includes a bounded upstream response detail for non-JSON failures", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response("<html>upstream unavailable</html>", {
+    status: 502,
+    headers: { "Content-Type": "text/html" },
+  })) as typeof fetch;
+
+  try {
+    await assert.rejects(
+      bypassUrl("https://vcloud.example/drive/test", { force: true }),
+      /HTTP 502.*upstream unavailable/,
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("uses and honors a caller-provided abort signal", async () => {
   const originalFetch = globalThis.fetch;
   const controller = new AbortController();

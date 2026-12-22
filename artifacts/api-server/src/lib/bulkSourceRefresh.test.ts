@@ -100,3 +100,26 @@ test("does not overwrite a source when the refreshed DDL conflicts", async () =>
   assert.equal(result.failed.length, 1);
   assert.match(result.failed[0].reason, /already assigned/);
 });
+
+test("stops provider-wide refresh after an upstream 502 and counts unattempted sources", async () => {
+  const bypassCalls: string[] = [];
+  const result = await refreshSourcesForProvider([
+    { id: "source-1", sourceReference: "https://vcloud.example/one" },
+    { id: "source-2", sourceReference: "https://vcloud.example/two" },
+    { id: "source-3", sourceReference: "https://vcloud.example/three" },
+  ], "vcloud", {
+    ensurePublic: async (url) => new URL(url),
+    bypass: async (url) => {
+      bypassCalls.push(url);
+      throw new Error("Bypass API returned non-JSON response (HTTP 502).");
+    },
+    resolveDirect: async (url) => available(url),
+    updateSource: async () => { throw new Error("No source should be updated."); },
+  });
+
+  assert.equal(result.matched, 3);
+  assert.equal(result.failed.length, 1);
+  assert.equal(result.deferred, 2);
+  assert.match(result.stoppedReason || "", /HTTP 502/);
+  assert.equal(bypassCalls.length, 1);
+});

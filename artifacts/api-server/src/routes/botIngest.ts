@@ -104,6 +104,8 @@ router.post("/bot/download-links", requireBotKey, async (req, res) => {
       updated: result.updated,
       unchanged: result.unchanged,
       failed: result.failed.length,
+      deferred: result.deferred,
+      stoppedReason: result.stoppedReason,
       failures: result.failed.slice(0, 20),
     });
   } catch (error) {
