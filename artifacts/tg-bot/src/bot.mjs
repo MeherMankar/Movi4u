@@ -38,6 +38,9 @@ import {
   findDuplicateMediaSource,
   getMediaItemByTmdbId,
   getMediaItemById,
+  deleteMediaItem,
+  deleteAllMediaItems,
+  getOwnerMediaCatalogue,
   getMediaSourceById,
   getMediaSourcesByMediaId,
   searchIndexedMedia,
@@ -124,6 +127,7 @@ const activeUserbotLogins = new Set();
 const pendingChannelApprovals = new Map();
 const pendingUnknownMediaCleanup = new Map();
 const pendingCamMediaCleanup = new Map();
+const pendingMediaDeletion = new Map();
 const UNKNOWN_MEDIA_CLEANUP_LIMIT = 500;
 const CAM_MEDIA_CLEANUP_LIMIT = 100;
 
@@ -1040,6 +1044,7 @@ bot.command('help', async (ctx) => {
     `${OWNER_ID ? '/account — Show the connected Telegram account (owner only)\n/login [qr|sms] — Connect your Telegram account (owner only)\n/logout — Disconnect the userbot account\n/save &lt;url&gt; [movie|tv] [quality] [lang] — Bypass a link &amp; add it to the library; forwarded posts with embedded links are also supported\n/addmovie &lt;private post link&gt; | &lt;title&gt; — Add an authorized video reference\n/import &lt;private post link&gt; | &lt;title&gt; — Legacy import alias\n/channels — List accessible chats and approval status (owner)\n/addchannel — Start approval; then forward a post or send a channel link, username, or ID\n/removechannel -1001234567890 — Remove a channel from automatic scanning (owner)\n\n' : ''}` +
     `${OWNER_ID ? '/removeunknown — Preview and confirm removal of catalog items without a valid TMDB ID (owner)\n\n' : ''}` +
     `${OWNER_ID ? '/removecam — Preview and confirm removal of CAM/theatrical-print sources (owner)\n\n' : ''}` +
+    `${OWNER_ID ? '/deletemovie &lt;title|id|all&gt; — Preview and confirm deletion of a catalog item or the whole media catalog (owner)\n\n' : ''}` +
     `<i>Telegram file delivery is limited to active approved channels and private chats.</i>`,
     { parse_mode: 'HTML' }
   );
@@ -1116,8 +1121,9 @@ bot.command('cancel', async (ctx) => {
   const canceledChannelApproval = pendingChannelApprovals.delete(String(ctx.from.id));
   const canceledUnknownMediaCleanup = pendingUnknownMediaCleanup.delete(String(ctx.from.id));
   const canceledCamMediaCleanup = pendingCamMediaCleanup.delete(String(ctx.from.id));
+  const canceledMediaDeletion = pendingMediaDeletion.delete(String(ctx.from.id));
   userbotQrLoginCancellers.get(String(ctx.from.id))?.();
-  if (canceledChannelApproval || canceledUnknownMediaCleanup || canceledCamMediaCleanup) await ctx.reply('Pending operation canceled.');
+  if (canceledChannelApproval || canceledUnknownMediaCleanup || canceledCamMediaCleanup || canceledMediaDeletion) await ctx.reply('Pending operation canceled.');
 });
 
 bot.command('logout', async (ctx) => {
@@ -1439,6 +1445,115 @@ bot.command('removeunknown', async (ctx) => {
   } catch (error) {
     console.error('[preview unknown media]', error?.message || error);
     await ctx.reply(`Could not preview unverified media: ${error?.message || 'Unknown error'}`);
+  }
+});
+
+bot.command('deletemovie', async (ctx) => {
+  if (!OWNER_ID || String(ctx.from?.id) !== OWNER_ID || ctx.chat.type !== 'private') {
+    return ctx.reply('This command is only available to the configured bot owner in a private chat.');
+  }
+
+  const userId = String(ctx.from.id);
+  const argument = (ctx.match || '').trim();
+  if (!argument) {
+    pendingMediaDeletion.delete(userId);
+    return ctx.reply('Usage: /deletemovie <title|id|all>. Review the preview and send /deletemovie confirm to continue.');
+  }
+  if (argument.toLowerCase() === 'confirm') {
+    const pending = pendingMediaDeletion.get(userId);
+    if (!pending || pending.expiresAt <= Date.now()) {
+      pendingMediaDeletion.delete(userId);
+      return ctx.reply('The preview is missing or expired. Run /deletemovie again to review the current catalog.');
+    }
+
+    try {
+      const deletedCount = pending.all
+        ? await deleteAllMediaItems()
+        : Number(await deleteMediaItem(pending.ids[0]));
+      pendingMediaDeletion.delete(userId);
+      await ctx.reply(
+        pending.all
+          ? `Deleted ${deletedCount} catalog item${deletedCount === 1 ? '' : 's'} and cleared their media sources and playback references. Users, channels, and bot settings were kept.`
+          : deletedCount
+            ? 'Movie/show and its linked sources and playback references deleted.'
+            : 'That catalog item was already deleted.',
+      );
+    } catch (error) {
+      console.error('[delete media catalog]', error?.message || error);
+      await ctx.reply(`Could not delete the catalog item${pending.all ? 's' : ''}: ${error?.message || 'Unknown error'}. The preview is still available to retry.`);
+    }
+    return;
+  }
+
+  pendingMediaDeletion.delete(userId);
+  if (argument.toLowerCase() === 'all') {
+    try {
+      const { media, total } = await getOwnerMediaCatalogue({ page: 1, limit: 10 });
+      if (!total) {
+        pendingMediaDeletion.delete(userId);
+        return ctx.reply('The media catalog is already empty.');
+      }
+      pendingMediaDeletion.set(userId, { all: true, expiresAt: Date.now() + 10 * 60 * 1000 });
+      const preview = media.map((item) => {
+        const title = String(item.title || 'Untitled').replace(/[\r\n]+/g, ' ').slice(0, 100);
+        const year = item.releaseYear ? ` (${item.releaseYear})` : '';
+        return `- ${title}${year} [${item.mediaType || 'unknown type'}]`;
+      }).join('\n');
+      return ctx.reply(
+        `This will permanently delete all ${total} catalog item${total === 1 ? '' : 's'} and linked media sources and playback references.\n` +
+        `Users, approved channels, and bot settings will not be deleted.\n\n${preview}` +
+        (total > media.length ? `\n- and ${total - media.length} more` : '') +
+        '\n\nSend /deletemovie confirm within 10 minutes, or /cancel to stop.',
+      );
+    } catch (error) {
+      console.error('[preview media catalog deletion]', error?.message || error);
+      return ctx.reply(`Could not preview the media catalog: ${error?.message || 'Unknown error'}`);
+    }
+  }
+
+  try {
+    const item = await getMediaItemById(argument);
+    if (item) {
+      pendingMediaDeletion.set(userId, {
+        all: false,
+        ids: [item.id],
+        expiresAt: Date.now() + 10 * 60 * 1000,
+      });
+      return ctx.reply(
+        `Delete "${String(item.title || 'Untitled').replace(/[\r\n]+/g, ' ').slice(0, 120)}" [${item.mediaType || 'unknown type'}]? ` +
+        'This also removes its linked media sources and playback references.\n\n' +
+        'Send /deletemovie confirm within 10 minutes, or /cancel to stop.',
+      );
+    }
+
+    const { media, total } = await getOwnerMediaCatalogue({ page: 1, limit: 10, query: argument });
+    if (!total) return ctx.reply(`No catalog item matched "${argument.slice(0, 100)}".`);
+    if (total > 1) {
+      const matches = media.map((item) => {
+        const title = String(item.title || 'Untitled').replace(/[\r\n]+/g, ' ').slice(0, 80);
+        return `- ${h(title)} [${h(item.mediaType || 'unknown type')}] — <code>${h(item.id)}</code>`;
+      }).join('\n');
+      return ctx.reply(
+        `Found ${total} matching items. Use the ID of the exact item:\n\n${matches}` +
+        (total > media.length ? `\n- and ${total - media.length} more` : ''),
+        { parse_mode: 'HTML' },
+      );
+    }
+
+    const [match] = media;
+    pendingMediaDeletion.set(userId, {
+      all: false,
+      ids: [match.id],
+      expiresAt: Date.now() + 10 * 60 * 1000,
+    });
+    await ctx.reply(
+      `Delete "${String(match.title || 'Untitled').replace(/[\r\n]+/g, ' ').slice(0, 120)}" [${match.mediaType || 'unknown type'}]? ` +
+      'This also removes its linked media sources and playback references.\n\n' +
+      'Send /deletemovie confirm within 10 minutes, or /cancel to stop.',
+    );
+  } catch (error) {
+    console.error('[preview media item deletion]', error?.message || error);
+    await ctx.reply(`Could not look up that catalog item: ${error?.message || 'Unknown error'}`);
   }
 });
 
@@ -2997,6 +3112,7 @@ const allBotCommands = [
   { command: 'addchannel',     description: '➕ Approve a channel (owner)' },
   { command: 'removechannel',  description: '➖ Remove an approved channel (owner)' },
   { command: 'removeunknown',  description: '🗑️ Remove unverified catalog items (owner)' },
+  { command: 'deletemovie',    description: '🗑️ Delete a catalog item or clear the catalog (owner)' },
   { command: 'removecam',      description: '🎬 Remove CAM/theatrical-print sources (owner)' },
   { command: 'removecamrip',   description: '🎬 Remove CAM/theatrical-print sources alias (owner)' },
   { command: 'scan',           description: '🔄 Start indexing scan (owner)' },

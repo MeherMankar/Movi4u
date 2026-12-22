@@ -157,6 +157,9 @@ Browser playback depends on the source's codecs and the browser's support; a fil
 | `/channels`, `/addchannel`, `/removechannel <id>` | Manage channels the Bot API bot indexes in real time |
 | `/scan`, `/sync` | Backfill or sync approved channel history with the optional userbot |
 | `/removeunknown` | Preview catalog items without a valid TMDB ID; confirm with `/removeunknown confirm` to permanently remove a batch and its linked sources |
+| `/deletemovie <title|id|all>` | Owner-only private-chat command to preview deleting one catalog item or the whole media catalog; confirm with `/deletemovie confirm` within 10 minutes, or `/cancel` |
+
+Clearing the media catalog also removes its linked media sources and playback references; it does not delete users, channels, or bot settings.
 
 ## MongoDB
 
