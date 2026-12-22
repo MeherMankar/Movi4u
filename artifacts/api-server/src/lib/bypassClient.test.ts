@@ -121,9 +121,37 @@ test("allows FileBee provider links to reach the configured bypass API", async (
   }
 });
 
+test("allows FileSDL and DriveHub links to reach the configured bypass API", async () => {
+  const originalFetch = globalThis.fetch;
+  const requestedUrls: string[] = [];
+  globalThis.fetch = (async (input) => {
+    requestedUrls.push(String(input));
+    return new Response(JSON.stringify({
+      success: true,
+      service: "test",
+      data: { links: ["https://downloads.example/file.mp4"] },
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+  }) as typeof fetch;
+
+  try {
+    const fileSdl = await bypassUrl("https://filesdl.example/download/test");
+    const driveHub = await bypassUrl("https://drivehub.example/file/test");
+    assert.equal(fileSdl.success, true);
+    assert.equal(driveHub.success, true);
+    assert.deepEqual(requestedUrls, [
+      "https://api.betafiles.qzz.io/bypass",
+      "https://api.betafiles.qzz.io/bypass",
+    ]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("validates bypass host labels for provider-wide refresh requests", () => {
   assert.equal(isSupportedBypassHostLabel("vcloud"), true);
   assert.equal(isSupportedBypassHostLabel("filebee"), true);
+  assert.equal(isSupportedBypassHostLabel("filesdl"), true);
+  assert.equal(isSupportedBypassHostLabel("drivehub"), true);
   assert.equal(isSupportedBypassHostLabel("example"), false);
 });
 

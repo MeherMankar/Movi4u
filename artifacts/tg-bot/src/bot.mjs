@@ -2137,7 +2137,7 @@ async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, 
       const labels = parsed.hostname.toLowerCase().replace(/^www\./, '').split('.');
       const bypassHosts = new Set([
         'akirabox', 'buzzheavier', 'devuploads', 'dotflix', 'drivehub', 'drivenext',
-        'driveseed', 'filebee', 'filepress', 'fuckingfast', 'gdflix', 'gdshare', 'gofile',
+        'driveseed', 'filebee', 'filepress', 'filesdl', 'fuckingfast', 'gdflix', 'gdshare', 'gofile',
         'hubcloud', 'hubdrive', 'nexdrive', 'oladrive', 'pixeldrain', 'terabox',
         'tmbcloud', 'toxcloud', 'transfer', 'vcloud', 'vikingfile', 'wildshare', 'zdrive',
       ]);
