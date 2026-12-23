@@ -1,3 +1,5 @@
+import type { BypassLink, BypassResponse } from "./bypassClient";
+
 /**
  * Client for FZBypassBot's local HTTP API.
  *
@@ -43,6 +45,49 @@ function headers() {
 function assertConfigured() {
   if (!BASE_URL) throw new Error("FZBYPASS_API_URL is not configured.");
   if (!API_KEY) throw new Error("FZBYPASS_API_KEY is not configured.");
+}
+
+function extractBypassLinks(value: unknown): BypassLink[] {
+  const text = typeof value === "string" ? value.replace(/&amp;/gi, "&") : "";
+  const urls = text.match(/https?:\/\/[^\s"'<>]+/gi) ?? [];
+  return [...new Set(urls.map((url) => url.replace(/[),.;\]}]+$/g, "")))]
+    .map((url) => ({ url }));
+}
+
+export async function fzBypassUrl(url: string, signal?: AbortSignal): Promise<BypassResponse> {
+  assertConfigured();
+  const res = await fetch(`${BASE_URL}/bypass`, {
+    method: "POST",
+    headers: headers(),
+    body: JSON.stringify({ url }),
+    signal: signal ?? AbortSignal.timeout(TIMEOUT_MS),
+  });
+  const responseText = await res.text();
+  let data: { ok?: boolean; result?: unknown; error?: string };
+  try {
+    data = JSON.parse(responseText) as typeof data;
+  } catch {
+    const detail = responseText.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 240);
+    throw new Error(
+      `FZBypass API returned non-JSON response (HTTP ${res.status})${detail ? `: ${detail}` : ""}.`,
+    );
+  }
+
+  if (!res.ok || data.ok !== true) {
+    return {
+      success: false,
+      error: data.error || `FZBypass API returned HTTP ${res.status}.`,
+      errorCode: `fzbypass_http_${res.status}`,
+      service: "fzbypass",
+    };
+  }
+
+  return {
+    success: true,
+    service: "fzbypass",
+    links: extractBypassLinks(data.result),
+    executionTime: "",
+  };
 }
 
 /**
