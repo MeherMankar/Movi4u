@@ -46,6 +46,24 @@ function isStreamable(url: string): boolean {
   } catch { return false; }
 }
 
+/**
+ * Returns true only for URLs that are actual direct media/CDN links,
+ * rejecting known intermediate DDL hub domains that require a second
+ * redirect step before a playable file is reached.
+ */
+const INTERMEDIATE_HUB_PATTERNS = [
+  "nexdrive", "hubcloud", "drivehub", "gdflix", "filepress",
+  "appdrive", "hubdrive", "katdrive", "drivefire", "vegamoviez",
+  "hdhub4u", "extraflix", "filmyfly", "hdwebmovies", "bollyflix", "4khdhub",
+];
+
+function isDirectMediaUrl(url: string): boolean {
+  try {
+    const h = new URL(url).hostname.toLowerCase();
+    return !INTERMEDIATE_HUB_PATTERNS.some(pat => h.includes(pat));
+  } catch { return false; }
+}
+
 const IMG_BASE = "https://image.tmdb.org/t/p/w500";
 
 async function fetchTmdbMeta(tmdbId: number, type: "movie" | "tv"): Promise<Record<string, unknown>> {
@@ -130,7 +148,7 @@ router.get("/on-demand", async (req, res) => {
     }
     logger.info({ site: result.site, linkCount: result.links.length }, "[on-demand] site bypass ok");
     for (const link of result.links) {
-      if (adapter.canResolve(link) && !allLinks.some(l => l.url === link)) {
+      if (adapter.canResolve(link) && isDirectMediaUrl(link) && !allLinks.some(l => l.url === link)) {
         allLinks.push({ url: link, site: result.site, pageUrl: result.page_url });
       }
     }
