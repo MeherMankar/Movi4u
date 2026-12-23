@@ -559,7 +559,7 @@ export default function DiscoverHome() {
                 ? onDemandStatus === "searching"
                   ? `Looking for "${query}"…`
                   : onDemandStatus === "not_found"
-                  ? `No results for "${query}"`
+                  ? `"${query}" isn't available`
                   : `No results for "${query}"`
                 : hasActiveFilters
                 ? "No titles match these filters"
@@ -567,9 +567,9 @@ export default function DiscoverHome() {
             </strong>
             <p>
               {onDemandStatus === "searching"
-                ? "Searching our catalog. This may take a moment…"
+                ? "Searching live sources. This may take a moment…"
                 : onDemandStatus === "not_found"
-                ? "This title isn't available right now. Try again later or search a different title."
+                ? "We searched our live sources but couldn't find this title. It may not be available yet."
                 : query
                 ? "Try clearing your search or switching between Movies and Series."
                 : hasActiveFilters

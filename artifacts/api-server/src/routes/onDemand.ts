@@ -101,12 +101,20 @@ router.get("/on-demand", async (req, res) => {
   }
 
   // 3. Call FZBypassBot — synchronous, single response
+  // Try with year first; if that yields nothing, retry without year (broader match).
   logger.info({ tmdbId, type, title, year }, "[on-demand] starting FZBypass search");
 
   let fzResults: Awaited<ReturnType<typeof fzSearchAndBypass>> = [];
   try {
     fzResults = await fzSearchAndBypass(title, year);
     logger.info({ tmdbId, resultCount: fzResults.length }, "[on-demand] FZBypass search complete");
+
+    // No results with year — retry without it to broaden the match
+    if (fzResults.length === 0 && year) {
+      logger.info({ tmdbId, title }, "[on-demand] no results with year, retrying without");
+      fzResults = await fzSearchAndBypass(title);
+      logger.info({ tmdbId, resultCount: fzResults.length }, "[on-demand] FZBypass retry (no year) complete");
+    }
   } catch (err) {
     logger.warn({ err: (err as Error).message, tmdbId }, "[on-demand] FZBypass search failed");
   }
