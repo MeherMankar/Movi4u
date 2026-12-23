@@ -169,26 +169,87 @@ function normaliseLinks(data: Record<string, unknown> | null | undefined, root: 
   return [];
 }
 
+// ── FZBypassBot fallback ──────────────────────────────────────────────────────
+// When the primary bypass API (betafiles) is down, fall back to FZBypassBot's
+// /bypass endpoint. Same response shape normalisation applies.
+
+const FZ_API_BASE = (process.env.FZBYPASS_API_URL ?? "").replace(/\/$/, "");
+const FZ_API_KEY = process.env.FZBYPASS_API_KEY ?? "";
+const FZ_TIMEOUT_MS = Math.min(
+  Math.max(Number(process.env.FZBYPASS_TIMEOUT_MS) || 45_000, 5_000),
+  120_000,
+);
+
+export function fzBypassConfigured(): boolean {
+  return Boolean(FZ_API_BASE && FZ_API_KEY);
+}
+
+async function bypassUrlViaFZBot(url: string, opts: BypassOptions = {}): Promise<BypassResponse> {
+  if (!FZ_API_BASE || !FZ_API_KEY) {
+    return { success: false, error: "FZBypassBot API not configured.", errorCode: "not_configured" };
+  }
+
+  const body = JSON.stringify({ url });
+  let response: Response;
+  try {
+    response = await fetch(`${FZ_API_BASE}/bypass`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-API-Key": FZ_API_KEY,
+      },
+      body,
+      signal: opts.signal ?? AbortSignal.timeout(FZ_TIMEOUT_MS),
+    });
+  } catch (error) {
+    throw new Error(`FZBypassBot unreachable: ${(error as Error).message}`);
+  }
+
+  const responseText = await response.text();
+  let raw: Record<string, unknown>;
+  try {
+    raw = JSON.parse(responseText) as Record<string, unknown>;
+  } catch {
+    throw new Error(`FZBypassBot returned non-JSON (HTTP ${response.status})`);
+  }
+
+  if (!response.ok || raw.ok === false) {
+    return {
+      success: false,
+      error: typeof raw.error === "string" ? raw.error : `HTTP ${response.status}`,
+      errorCode: "fzbot_error",
+    };
+  }
+
+  // FZBypassBot returns { ok: true, result: "url1\nurl2" } — parse into links
+  const resultRaw = typeof raw.result === "string" ? raw.result : "";
+  const links: BypassLink[] = resultRaw
+    .split("\n")
+    .map(u => u.trim())
+    .filter(u => u.startsWith("http"))
+    .map(u => ({ url: u }));
+
+  return {
+    success: true,
+    service: "fzbypassbot",
+    title: undefined,
+    fileName: undefined,
+    fileSize: undefined,
+    links,
+    executionTime: "",
+  };
+}
+
 /**
  * Sends a URL to the bypass API and returns structured results.
- * Throws on network errors; returns a BypassError on API-level failures.
+ * Falls back to FZBypassBot if the primary API is unavailable.
  */
 interface BypassOptions {
   force?: boolean;
   signal?: AbortSignal;
 }
 
-async function bypassUrlUncached(url: string, opts: BypassOptions = {}): Promise<BypassResponse> {
-  if (!isSupportedBypassUrl(url)) {
-    return {
-      success: false,
-      error: "This host is not supported by the configured bypass service.",
-      errorCode: "unsupported_host",
-    };
-  }
-  if (!BYPASS_API_KEY) {
-    throw new Error("BYPASS_API_KEY is not configured.");
-  }
+async function _primaryBypass(url: string, opts: BypassOptions = {}): Promise<BypassResponse> {
   if (bypassCircuitOpenUntil > Date.now()) {
     throw new Error("Bypass API circuit is open temporarily.");
   }
@@ -216,12 +277,15 @@ async function bypassUrlUncached(url: string, opts: BypassOptions = {}): Promise
     }
     throw error;
   }
+
   if (!response.ok && [429, 502, 503, 504].includes(response.status)) {
     bypassCircuitFailures += 1;
     if (bypassCircuitFailures >= BYPASS_CIRCUIT_FAILURES) {
       bypassCircuitOpenUntil = Date.now() + BYPASS_CIRCUIT_COOLDOWN_MS;
     }
-  } else {
+    const detail = (await response.text()).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
+    throw new Error(`Bypass API returned HTTP ${response.status}${detail ? `: ${detail}` : ""}`);
+  } else if (response.ok) {
     bypassCircuitFailures = 0;
   }
 
@@ -230,14 +294,8 @@ async function bypassUrlUncached(url: string, opts: BypassOptions = {}): Promise
   try {
     raw = JSON.parse(responseText) as Record<string, unknown>;
   } catch {
-    const detail = responseText
-      .replace(/<[^>]*>/g, " ")
-      .replace(/\s+/g, " ")
-      .trim()
-      .slice(0, 240);
-    throw new Error(
-      `Bypass API returned non-JSON response (HTTP ${response.status})${detail ? `: ${detail}` : ""}.`,
-    );
+    const detail = responseText.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 240);
+    throw new Error(`Bypass API returned non-JSON response (HTTP ${response.status})${detail ? `: ${detail}` : ""}.`);
   }
 
   if (!response.ok || raw.success === false) {
@@ -274,6 +332,35 @@ async function bypassUrlUncached(url: string, opts: BypassOptions = {}): Promise
     links: normaliseLinks(data, raw),
     executionTime: typeof raw.execution_time === "string" ? raw.execution_time : "",
   };
+}
+
+async function bypassUrlUncached(url: string, opts: BypassOptions = {}): Promise<BypassResponse> {
+  if (!isSupportedBypassUrl(url)) {
+    return {
+      success: false,
+      error: "This host is not supported by the configured bypass service.",
+      errorCode: "unsupported_host",
+    };
+  }
+
+  // ── Primary: betafiles API ────────────────────────────────────────────────
+  const primaryAvailable = Boolean(BYPASS_API_KEY) && bypassCircuitOpenUntil <= Date.now();
+
+  if (primaryAvailable) {
+    try {
+      const result = await _primaryBypass(url, opts);
+      return result;
+    } catch (primaryErr) {
+      // Primary threw (network error, non-JSON 502 etc.) — fall through to FZBot
+      if (!fzBypassConfigured()) throw primaryErr;
+      console.warn(`[bypassClient] primary failed, trying FZBypassBot: ${(primaryErr as Error).message}`);
+    }
+  } else if (!fzBypassConfigured()) {
+    throw new Error("BYPASS_API_KEY is not configured.");
+  }
+
+  // ── Fallback: FZBypassBot API ─────────────────────────────────────────────
+  return bypassUrlViaFZBot(url, opts);
 }
 
 const BYPASS_CACHE_MS = Number(process.env.BYPASS_CACHE_MS ?? 5 * 60 * 1000);
