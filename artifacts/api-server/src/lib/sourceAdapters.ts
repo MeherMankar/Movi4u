@@ -59,8 +59,12 @@ export function requiresProviderPageResolution(reference: string): boolean {
     const hostname = new URL(reference).hostname.toLowerCase();
     const labels = hostname.replace(/\.$/, "").split(".");
     return (
-      (labels.length >= 2 && ["drivehub", "filebee", "filesdl"].includes(labels[labels.length - 2])) ||
-      ["buzzheavier.com", "vikingfile.com", "nexdrive.fit"]
+      (labels.length >= 2 && [
+        "drivehub", "filebee", "filesdl",
+        "nexdrive", "hubcloud", "gdflix", "filepress",
+        "hubdrive", "katdrive", "drivefire", "appdrive",
+      ].includes(labels[labels.length - 2])) ||
+      ["buzzheavier.com", "vikingfile.com", "nexdrive.fit", "nexdrive.beer"]
         .some((domain) => hostname === domain || hostname.endsWith(`.${domain}`))
     );
   } catch {
