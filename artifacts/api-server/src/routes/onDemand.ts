@@ -31,6 +31,7 @@ import {
   isDuplicateKeyError,
 } from "@workspace/db/mongo";
 import { DirectMediaAdapter } from "../lib/sourceAdapters";
+import { extractVideoQuality } from "../lib/sourceMetadata";
 import { logger } from "../lib/logger";
 
 const router: IRouter = Router();
@@ -120,7 +121,7 @@ router.get("/on-demand", async (req, res) => {
 
   // 4. Collect valid direct links
   const adapter = new DirectMediaAdapter();
-  const allLinks: Array<{ url: string; site: string; pageUrl: string; label?: string }> = [];
+  const allLinks: Array<{ url: string; site: string; pageUrl: string; label?: string; quality?: string; language?: string }> = [];
 
   for (const result of fzResults) {
     if (!result.ok) {
@@ -128,9 +129,21 @@ router.get("/on-demand", async (req, res) => {
       continue;
     }
     logger.info({ site: result.site, linkCount: result.links.length }, "[on-demand] site bypass ok");
+
+    // Build url→label map from the structured link_labels field
+    const labelMap = new Map<string, string>();
+    if (result.link_labels) {
+      for (const ll of result.link_labels) labelMap.set(ll.url, ll.label ?? "");
+    }
+
     for (const link of result.links) {
       if (adapter.canResolve(link) && !allLinks.some(l => l.url === link)) {
-        allLinks.push({ url: link, site: result.site, pageUrl: result.page_url });
+        const rawLabel = labelMap.get(link) ?? "";
+        // Parse quality (e.g. "1080p") and language from the per-link label
+        const quality = extractVideoQuality(rawLabel, result.title) ?? undefined;
+        const langMatch = rawLabel.match(/\[([^\]]+)\]/) ?? result.title.match(/\[([^\]]+)\]/);
+        const language = langMatch ? langMatch[1].trim() : undefined;
+        allLinks.push({ url: link, site: result.site, pageUrl: result.page_url, label: rawLabel || undefined, quality, language });
       }
     }
   }
@@ -185,11 +198,13 @@ router.get("/on-demand", async (req, res) => {
     try {
       await createMediaSource({
         mediaId, provider: "direct", sourceType: "direct_https", sourceReference: link.url,
-        originUrl: link.pageUrl, label: link.label ?? link.site ?? null, quality: null,
-        language: null, container: null, mimeType: null, fileSize: null, duration: null,
+        originUrl: link.pageUrl, label: link.label ?? link.site ?? null,
+        quality: link.quality ?? null, language: link.language ?? null,
+        container: null, mimeType: null, fileSize: null, duration: null,
         isActive: true, isAvailable: true, status: "available", supportsRange: false,
         streamable: isStreamable(link.url), expiresAt: null,
-        audioLanguages: [], subtitleLanguages: [], format: null, resolution: null,
+        audioLanguages: link.language ? [link.language] : [],
+        subtitleLanguages: [], format: null, resolution: link.quality ?? null,
       });
       savedCount++;
     } catch (err) {

@@ -31,6 +31,7 @@ export interface FzBypassedResult {
   year: string;
   ok: boolean;
   links: string[];
+  link_labels?: Array<{ url: string; label: string }>;
   error?: string;
   raw?: string;
 }
