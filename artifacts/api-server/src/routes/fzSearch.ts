@@ -23,6 +23,7 @@ import {
   findMediaSourceByReference,
   getMediaSourcesByMediaId,
   getMediaItemByTmdbId,
+  deleteMediaItem,
   isDuplicateKeyError,
 } from "@workspace/db/mongo";
 import { DirectMediaAdapter } from "../lib/sourceAdapters";
@@ -214,6 +215,22 @@ async function runSearchJob(query: string, year: string, type: "movie" | "tv", j
     for (const { group, tmdb } of allEntries) {
       let mediaItem: Record<string, unknown> | null = null;
       if (tmdb) mediaItem = await getMediaItemByTmdbId(tmdb.tmdbId, type);
+
+      // Delete any stale item that was saved with the raw site title (before clean_title fix)
+      if (!mediaItem && group.siteTitle !== group.cleanTitle) {
+        try {
+          const db = await (await import("@workspace/db/mongo")).getMongoDb();
+          const stale = await (db as unknown as { collection: (n: string) => { findOne: (q: unknown) => Promise<Record<string, unknown> | null> } })
+            .collection("mediaItems").findOne({ title: group.siteTitle, mediaType: type, tmdbId: null });
+          if (stale) {
+            const staleId = String((stale as Record<string, unknown>)._id ?? (stale as Record<string, unknown>).id ?? "");
+            if (staleId) {
+              await deleteMediaItem(staleId);
+              logger.info({ staleTitle: group.siteTitle }, "[fzsearch] deleted stale site-title item");
+            }
+          }
+        } catch { /* best-effort */ }
+      }
 
       if (!mediaItem) {
         try {

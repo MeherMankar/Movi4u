@@ -401,7 +401,33 @@ async function _primaryBypass(url: string, opts: BypassOptions = {}): Promise<By
   };
 }
 
+// Hosts that betafiles doesn't support but VexoraBypassBot does natively.
+// These bypass VexoraBypassBot's `/bypass` endpoint directly, skipping betafiles.
+const FZ_PRIMARY_HOST_LABELS = new Set([
+  "drivehub", "extraflix", "hubdrive", "extralink",
+  "linkshub", "katlinks", "hblinks", "sharespark",
+  "skymovieshd", "toonworld4all", "vegamoviez", "hdhub4u",
+  "hdwebmovies", "bollyflix", "filmyfly", "4khdhub",
+  "nexdrive", "gdflix", "hubcloud",
+]);
+
+function isFzPrimaryUrl(rawUrl: string): boolean {
+  try {
+    const labels = new URL(rawUrl).hostname.toLowerCase().replace(/\.$/, "").split(".");
+    return labels.length >= 2 && FZ_PRIMARY_HOST_LABELS.has(labels[labels.length - 2]);
+  } catch { return false; }
+}
+
 async function bypassUrlUncached(url: string, opts: BypassOptions = {}): Promise<BypassResponse> {
+  // ── VexoraBypassBot primary for DDL sites betafiles doesn't handle ────────
+  if (isFzPrimaryUrl(url) && fzBypassConfigured()) {
+    try {
+      const result = await bypassUrlViaFZBot(url, opts);
+      if (result.success) return result;
+      // FZBot failed — fall through to betafiles if available
+    } catch { /* fall through */ }
+  }
+
   if (!isSupportedBypassUrl(url)) {
     return {
       success: false,
