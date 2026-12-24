@@ -31,7 +31,7 @@ import {
   isDuplicateKeyError,
 } from "@workspace/db/mongo";
 import { DirectMediaAdapter } from "../lib/sourceAdapters";
-import { extractVideoQuality } from "../lib/sourceMetadata";
+import { extractVideoQuality, extractLanguage } from "../lib/sourceMetadata";
 import { logger } from "../lib/logger";
 
 const router: IRouter = Router();
@@ -139,11 +139,11 @@ router.get("/on-demand", async (req, res) => {
     for (const link of result.links) {
       if (adapter.canResolve(link) && !allLinks.some(l => l.url === link)) {
         const rawLabel = labelMap.get(link) ?? "";
-        // Parse quality (e.g. "1080p") and language from the per-link label
-        const quality = extractVideoQuality(rawLabel, result.title) ?? undefined;
-        const langMatch = rawLabel.match(/\[([^\]]+)\]/) ?? result.title.match(/\[([^\]]+)\]/);
-        const language = langMatch ? langMatch[1].trim() : undefined;
-        allLinks.push({ url: link, site: result.site, pageUrl: result.page_url, label: rawLabel || undefined, quality, language });
+        // Quality: per-link label first (exact for this file), then page title
+        const quality = extractVideoQuality(rawLabel) ?? extractVideoQuality(result.title) ?? undefined;
+        // Language: per-link label tokens first (e.g. "Movie.1080p.Hindi.WEB-DL"), then page title bracket
+        const language = extractLanguage(rawLabel, result.title) ?? undefined;
+        allLinks.push({ url: link, site: result.site, pageUrl: result.page_url, label: rawLabel || result.title || undefined, quality, language });
       }
     }
   }

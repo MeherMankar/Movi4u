@@ -27,7 +27,7 @@ import {
   isDuplicateKeyError,
 } from "@workspace/db/mongo";
 import { DirectMediaAdapter } from "../lib/sourceAdapters";
-import { extractVideoQuality } from "../lib/sourceMetadata";
+import { extractVideoQuality, extractLanguage } from "../lib/sourceMetadata";
 import { logger } from "../lib/logger";
 
 const router: IRouter = Router();
@@ -167,9 +167,11 @@ router.get("/fzsearch", async (req, res) => {
     for (const link of result.links) {
       if (!adapter.canResolve(link) || group.links.some(l => l.url === link)) continue;
       const rawLabel = labelMap.get(link) ?? "";
-      const quality = extractVideoQuality(rawLabel, result.title) ?? undefined;
-      const langMatch = rawLabel.match(/\[([^\]]+)\]/) ?? result.title.match(/\[([^\]]+)\]/);
-      group.links.push({ url: link, label: rawLabel, quality, language: langMatch?.[1]?.trim() });
+      // Quality: prefer per-link label (exact for this file), fall back to page title
+      const quality = extractVideoQuality(rawLabel) ?? extractVideoQuality(result.title) ?? undefined;
+      // Language: prefer per-link label tokens, fall back to page title bracket tag
+      const language = extractLanguage(rawLabel, result.title) ?? undefined;
+      group.links.push({ url: link, label: rawLabel || result.title, quality, language });
     }
   }
 

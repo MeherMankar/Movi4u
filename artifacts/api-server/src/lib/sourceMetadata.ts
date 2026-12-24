@@ -45,6 +45,63 @@ export function extractVideoQuality(...values: Array<string | undefined>): strin
   return null;
 }
 
+// Known language tokens that appear in site filenames and page titles.
+// Order matters — longer/more-specific first to avoid partial matches.
+// Separators in filenames can be dots, hyphens, or spaces.
+const SEP = "[.\\- ]";
+const LANGUAGE_TOKENS: Array<[RegExp, string]> = [
+  [new RegExp(`\\bhindi${SEP}english\\b`, "i"),              "Hindi-English"],
+  [new RegExp(`\\bhindi${SEP}tamil${SEP}telugu\\b`, "i"),    "Hindi-Tamil-Telugu"],
+  [new RegExp(`\\bhindi${SEP}tamil\\b`, "i"),                "Hindi-Tamil"],
+  [new RegExp(`\\bhindi${SEP}telugu\\b`, "i"),               "Hindi-Telugu"],
+  [new RegExp(`\\bhindi${SEP}korean\\b`, "i"),               "Hindi-Korean"],
+  [new RegExp(`\\bhindi${SEP}dubbed\\b`, "i"),               "Hindi Dubbed"],
+  [/\bmulti[.\- ]?audio\b/i,                                 "Multi-Audio"],
+  [/\bdual[.\- ]?audio\b/i,                                  "Dual Audio"],
+  [/\bhindi\b/i,                                             "Hindi"],
+  [/\benglish\b/i,                                           "English"],
+  [/\btamil\b/i,                                             "Tamil"],
+  [/\btelugu\b/i,                                            "Telugu"],
+  [/\bmalayalam\b/i,                                         "Malayalam"],
+  [/\bkannada\b/i,                                           "Kannada"],
+  [/\bbengali\b/i,                                           "Bengali"],
+  [/\bmarathi\b/i,                                           "Marathi"],
+  [/\bpunjabi\b/i,                                           "Punjabi"],
+  [/\bkorean\b/i,                                            "Korean"],
+  [/\bjapanese\b/i,                                          "Japanese"],
+  [/\bchinese\b/i,                                           "Chinese"],
+];
+
+/**
+ * Extract the primary audio language from a site filename or page title.
+ *
+ * Checks bracketed tags first ("[Hindi-English]"), then dot/space-separated
+ * tokens (e.g. "Movie.Title.1080p.Hindi.WEB-DL").
+ *
+ * Pass multiple strings in priority order — first match wins.
+ */
+export function extractLanguage(...values: Array<string | undefined>): string | null {
+  for (const value of values) {
+    if (!value) continue;
+
+    // 1. Bracketed tag: [Hindi-English], [Hindi], [Multi-Audio]
+    const bracketMatch = value.match(/\[([^\]]+)\]/);
+    if (bracketMatch) {
+      const inner = bracketMatch[1].trim();
+      // Verify it looks like a language tag, not a year or resolution
+      if (!/^\d+$/.test(inner) && !/^(hd|fhd|uhd|4k|2160p|1080p|720p|480p)$/i.test(inner)) {
+        return inner;
+      }
+    }
+
+    // 2. Token scan on the full value
+    for (const [pattern, label] of LANGUAGE_TOKENS) {
+      if (pattern.test(value)) return label;
+    }
+  }
+  return null;
+}
+
 export function sameVideoQuality(
   left: { resolution?: unknown; quality?: unknown; originalFilename?: unknown },
   right: { resolution?: unknown; quality?: unknown; originalFilename?: unknown },
