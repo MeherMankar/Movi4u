@@ -126,9 +126,10 @@ router.get("/on-demand", async (req, res) => {
   for (const result of fzResults) {
     if (!result.ok) {
       logger.warn({ site: result.site, error: result.error }, "[on-demand] site bypass failed");
-      continue;
+      // Still store the page URL — VexoraBypassBot /bypass will resolve it at playback time
+    } else {
+      logger.info({ site: result.site, linkCount: result.links.length }, "[on-demand] site bypass ok");
     }
-    logger.info({ site: result.site, linkCount: result.links.length }, "[on-demand] site bypass ok");
 
     // Build url→label map from the structured link_labels field
     const labelMap = new Map<string, string>();
@@ -136,15 +137,26 @@ router.get("/on-demand", async (req, res) => {
       for (const ll of result.link_labels) labelMap.set(ll.url, ll.label ?? "");
     }
 
+    // Collect intermediate hub links from successful bypasses
     for (const link of result.links) {
       if (adapter.canResolve(link) && !allLinks.some(l => l.url === link)) {
         const rawLabel = labelMap.get(link) ?? "";
-        // Quality: per-link label first (exact for this file), then page title
         const quality = extractVideoQuality(rawLabel) ?? extractVideoQuality(result.title) ?? undefined;
-        // Language: per-link label tokens first (e.g. "Movie.1080p.Hindi.WEB-DL"), then page title bracket
         const language = extractLanguage(rawLabel, result.title) ?? undefined;
         allLinks.push({ url: link, site: result.site, pageUrl: result.page_url, label: rawLabel || result.title || undefined, quality, language });
       }
+    }
+
+    // Always store the page URL itself as a provider-page source (resolved at playback)
+    if (result.page_url && adapter.canResolve(result.page_url) && !allLinks.some(l => l.url === result.page_url)) {
+      allLinks.push({
+        url: result.page_url,
+        site: result.site,
+        pageUrl: result.page_url,
+        label: result.site,
+        quality: extractVideoQuality(result.title) ?? undefined,
+        language: extractLanguage(result.title) ?? undefined,
+      });
     }
   }
 

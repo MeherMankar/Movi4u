@@ -141,11 +141,11 @@ export async function fzSearchAndBypass(
     }
   } catch { /* fall through to search */ }
 
-  // 2. Fall back to full site search + bypass — request all sites (max_hits=10)
+  // 2. Fall back to full site search + bypass — request all sites (max_hits=20)
   const res = await fetch(`${BASE_URL}/search-and-bypass`, {
     method: "POST",
     headers: headers(),
-    body: JSON.stringify({ title, year: year ? String(year) : "", max_hits: 10 }),
+    body: JSON.stringify({ title, year: year ? String(year) : "", max_hits: 20 }),
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
   if (res.status === 404) return [];

@@ -131,10 +131,12 @@ async function runSearchJob(query: string, year: string, type: "movie" | "tv", j
     if (!fzResults.length) return;
 
     // 2. Group by clean_title+year — each distinct movie = one group
+    // Include ALL results (even failed ones) — store page URLs for playback-time resolution
     const groups = new Map<string, Group>();
 
     for (const result of fzResults) {
-      if (!result.ok || !result.links.length) continue;
+      // Skip results with no title
+      if (!result.title?.trim()) continue;
 
       const cleanTitle = (result.clean_title?.trim()) || result.title.trim();
       const siteYear = result.year || year;
@@ -145,15 +147,29 @@ async function runSearchJob(query: string, year: string, type: "movie" | "tv", j
       }
       const group = groups.get(key)!;
 
-      const labelMap = new Map<string, string>();
-      for (const ll of result.link_labels ?? []) labelMap.set(ll.url, ll.label ?? "");
+      // If bypass succeeded, collect the intermediate hub links
+      if (result.ok && result.links.length) {
+        const labelMap = new Map<string, string>();
+        for (const ll of result.link_labels ?? []) labelMap.set(ll.url, ll.label ?? "");
 
-      for (const link of result.links) {
-        if (!adapter.canResolve(link) || group.links.some(l => l.url === link)) continue;
-        const rawLabel = labelMap.get(link) ?? "";
-        const quality = extractVideoQuality(rawLabel) ?? extractVideoQuality(result.title) ?? undefined;
-        const language = extractLanguage(rawLabel, result.title) ?? undefined;
-        group.links.push({ url: link, label: rawLabel || result.title, quality, language });
+        for (const link of result.links) {
+          if (!adapter.canResolve(link) || group.links.some(l => l.url === link)) continue;
+          const rawLabel = labelMap.get(link) ?? "";
+          const quality = extractVideoQuality(rawLabel) ?? extractVideoQuality(result.title) ?? undefined;
+          const language = extractLanguage(rawLabel, result.title) ?? undefined;
+          group.links.push({ url: link, label: rawLabel || result.title, quality, language });
+        }
+      }
+
+      // Always store the page URL itself as a fallback source (resolved at playback via VexoraBypassBot /bypass)
+      // This covers cases where the bypass failed but the page URL is valid
+      if (result.page_url && adapter.canResolve(result.page_url) && !group.links.some(l => l.url === result.page_url)) {
+        group.links.push({
+          url: result.page_url,
+          label: result.site,
+          quality: extractVideoQuality(result.title) ?? undefined,
+          language: extractLanguage(result.title) ?? undefined,
+        });
       }
     }
 
