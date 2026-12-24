@@ -20,6 +20,7 @@ const TIMEOUT_MS = Number(process.env.FZBYPASS_TIMEOUT_MS ?? 45_000);
 export interface FzSearchHit {
   url: string;
   title: string;
+  clean_title: string;
   site: string;
   year: string;
 }
@@ -28,6 +29,7 @@ export interface FzBypassedResult {
   site: string;
   page_url: string;
   title: string;
+  clean_title: string;
   year: string;
   ok: boolean;
   links: string[];

@@ -3,23 +3,20 @@
  *
  * GET /api/fzsearch?query=<title>&year=<year>&type=movie|tv
  *
- * When the local indexed-media catalog has no match for a query, this endpoint
- * calls VexoraBypassBot's /search-and-bypass directly with the raw user query
- * (not a TMDB-resolved title), finds download sources, saves them to MongoDB,
- * and returns the ingested media items.
- *
- * This bypasses the TMDB lookup requirement — useful when TMDB doesn't know
- * about a title or when the user query differs from the TMDB title.
+ * When the local indexed-media catalog has no match, this endpoint calls
+ * VexoraBypassBot /search-and-bypass with the raw user query, then TMDB-matches
+ * every unique clean title returned (not just the first), saves all of them to
+ * MongoDB with quality/language labels, and returns the ingested items.
  *
  * Responses:
- *   200 { status: "found",        results: IndexedMedia[], sourceCount }
+ *   200 { status: "found",        results: SavedItem[], sourceCount }
  *   200 { status: "not_found",    message }
  *   200 { status: "not_configured" }
  */
 
 import { Router, type IRouter } from "express";
 import { z } from "zod";
-import { fzSearch, fzSearchAndBypass, fzConfigured } from "../lib/fzbypassClient";
+import { fzSearchAndBypass, fzConfigured } from "../lib/fzbypassClient";
 import { bypassUrl } from "../lib/bypassClient";
 import {
   upsertMediaItem,
@@ -34,7 +31,6 @@ import { extractVideoQuality } from "../lib/sourceMetadata";
 import { logger } from "../lib/logger";
 
 const router: IRouter = Router();
-
 const IMG_BASE = "https://image.tmdb.org/t/p/w500";
 
 function isStreamable(url: string): boolean {
@@ -47,18 +43,23 @@ function isStreamable(url: string): boolean {
   } catch { return false; }
 }
 
-async function fetchTmdbMatch(
-  title: string,
-  year: string,
-  mediaType: "movie" | "tv",
-): Promise<{ tmdbId: number; resolvedTitle: string; releaseYear?: number; posterPath: string | null; overview: string } | null> {
+// ── TMDB helpers ──────────────────────────────────────────────────────────────
+
+interface TmdbMeta {
+  tmdbId: number;
+  resolvedTitle: string;
+  releaseYear?: number;
+  posterPath: string | null;
+  overview: string;
+}
+
+async function fetchTmdbMatch(title: string, year: string, mediaType: "movie" | "tv"): Promise<TmdbMeta | null> {
   const key = process.env.TMDB_API_KEY ?? "";
   if (!key) return null;
   try {
     const params = new URLSearchParams({ api_key: key, query: title, language: "en-US", page: "1", include_adult: "false" });
     if (year) params.set("year", year);
-    const url = `https://api.themoviedb.org/3/search/${mediaType}?${params}`;
-    const res = await fetch(url, { signal: AbortSignal.timeout(8_000) });
+    const res = await fetch(`https://api.themoviedb.org/3/search/${mediaType}?${params}`, { signal: AbortSignal.timeout(8_000) });
     if (!res.ok) return null;
     const data = await res.json() as { results?: Array<Record<string, unknown>> };
     const hit = data.results?.[0];
@@ -73,6 +74,26 @@ async function fetchTmdbMatch(
     };
   } catch { return null; }
 }
+
+// ── Source helpers ────────────────────────────────────────────────────────────
+
+interface LinkEntry {
+  url: string;
+  label: string;
+  quality?: string;
+  language?: string;
+}
+
+interface Group {
+  cleanTitle: string;
+  siteTitle: string;
+  siteYear: string;
+  site: string;
+  pageUrl: string;
+  links: LinkEntry[];
+}
+
+// ── Route ─────────────────────────────────────────────────────────────────────
 
 const querySchema = z.object({
   query: z.string().min(1).max(200),
@@ -101,12 +122,11 @@ router.get("/fzsearch", async (req, res) => {
   try {
     fzResults = await fzSearchAndBypass(query, year);
     if (fzResults.length === 0 && year) {
-      // Retry without year for broader match
       fzResults = await fzSearchAndBypass(query);
     }
-    logger.info({ query, resultCount: fzResults.length }, "[fzsearch] VexoraBypassBot search complete");
+    logger.info({ query, resultCount: fzResults.length }, "[fzsearch] VexoraBypassBot complete");
   } catch (err) {
-    logger.warn({ err: (err as Error).message }, "[fzsearch] VexoraBypassBot search failed");
+    logger.warn({ err: (err as Error).message }, "[fzsearch] VexoraBypassBot failed");
     res.json({ status: "not_found", message: "Search failed." });
     return;
   }
@@ -116,53 +136,40 @@ router.get("/fzsearch", async (req, res) => {
     return;
   }
 
-  // 2. Group hits by their title (each unique site title = one media item)
-  //    Site titles look like: "Avengers Doomsday (2026) [Hindi-English] 1080p 720p 480p"
-  //    Strip quality/language suffixes to get the clean title + year for TMDB matching.
-  const QUALITY_STRIP_RE = /[\[(].*?[\])]|\b(2160p|4k|1080p|720p|480p|360p)\b.*$/gi;
-  const YEAR_RE = /\b((?:19|20)\d{2})\b/;
-
-  interface GroupedResult {
-    cleanTitle: string;
-    siteTitle: string;
-    siteYear: string;
-    site: string;
-    pageUrl: string;
-    links: Array<{ url: string; label: string; quality?: string; language?: string }>;
-  }
-
-  const groups = new Map<string, GroupedResult>();
+  // 2. Group results by clean_title + year — each unique title = one media item
   const adapter = new DirectMediaAdapter();
+  const groups = new Map<string, Group>();
 
   for (const result of fzResults) {
     if (!result.ok || !result.links.length) continue;
 
-    // Derive a clean title from the site title
-    const siteTitle = result.title || query;
-    const siteYear = result.year || year || (YEAR_RE.exec(siteTitle)?.[1] ?? "");
-    const cleanTitle = siteTitle.replace(QUALITY_STRIP_RE, "").replace(/[()]/g, "").trim() || query;
-
+    // Use the clean_title VexoraBypassBot now provides, fall back to local strip
+    const cleanTitle = (result.clean_title?.trim()) || result.title.trim();
+    const siteYear = result.year || year;
     const groupKey = `${cleanTitle.toLowerCase()}|${siteYear}`;
+
     if (!groups.has(groupKey)) {
-      groups.set(groupKey, { cleanTitle, siteTitle, siteYear, site: result.site, pageUrl: result.page_url, links: [] });
+      groups.set(groupKey, {
+        cleanTitle,
+        siteTitle: result.title,
+        siteYear,
+        site: result.site,
+        pageUrl: result.page_url,
+        links: [],
+      });
     }
     const group = groups.get(groupKey)!;
 
-    // Build label map
+    // Build label map from link_labels
     const labelMap = new Map<string, string>();
-    if (result.link_labels) {
-      for (const ll of result.link_labels) labelMap.set(ll.url, ll.label ?? "");
-    }
+    for (const ll of result.link_labels ?? []) labelMap.set(ll.url, ll.label ?? "");
 
     for (const link of result.links) {
-      if (!adapter.canResolve(link)) continue;
+      if (!adapter.canResolve(link) || group.links.some(l => l.url === link)) continue;
       const rawLabel = labelMap.get(link) ?? "";
-      const quality = extractVideoQuality(rawLabel, siteTitle) ?? undefined;
-      const langMatch = rawLabel.match(/\[([^\]]+)\]/) ?? siteTitle.match(/\[([^\]]+)\]/);
-      const language = langMatch ? langMatch[1].trim() : undefined;
-      if (!group.links.some(l => l.url === link)) {
-        group.links.push({ url: link, label: rawLabel, quality, language });
-      }
+      const quality = extractVideoQuality(rawLabel, result.title) ?? undefined;
+      const langMatch = rawLabel.match(/\[([^\]]+)\]/) ?? result.title.match(/\[([^\]]+)\]/);
+      group.links.push({ url: link, label: rawLabel, quality, language: langMatch?.[1]?.trim() });
     }
   }
 
@@ -188,43 +195,86 @@ router.get("/fzsearch", async (req, res) => {
     } catch { /* ignore */ }
   }));
 
-  // 4. For each group, try to match to a TMDB item, then upsert + save sources
-  const savedItems: Array<{ id: string; tmdbId: number | null; mediaType: string; title: string; releaseYear: number | null; overview: string; sourceCount: number }> = [];
+  // 4. TMDB-match every unique group concurrently
+  //    Each group gets its own TMDB search using its clean title.
+  //    Multiple groups (e.g. 1080p and 4K variants from different sites) that
+  //    resolve to the same tmdbId will be merged into one media item.
+  const tmdbResults = await Promise.all(
+    [...groups.values()].map(async (group) => {
+      const tmdb = await fetchTmdbMatch(group.cleanTitle, group.siteYear, type);
+      return { group, tmdb };
+    }),
+  );
 
-  for (const group of groups.values()) {
+  // 5. Upsert each media item and save sources
+  interface SavedItem {
+    id: string;
+    tmdbId: number | null;
+    mediaType: string;
+    title: string;
+    releaseYear: number | null;
+    overview: string;
+    sourceCount: number;
+  }
+
+  // De-duplicate: if two groups resolve to the same tmdbId, merge their links
+  const tmdbIdToGroup = new Map<number, { group: Group; tmdb: TmdbMeta }>();
+  const noTmdbGroups: Array<{ group: Group; tmdb: null }> = [];
+
+  for (const { group, tmdb } of tmdbResults) {
     if (!group.links.length) continue;
+    if (tmdb) {
+      if (!tmdbIdToGroup.has(tmdb.tmdbId)) {
+        tmdbIdToGroup.set(tmdb.tmdbId, { group, tmdb });
+      } else {
+        // Merge links into the existing group for this tmdbId
+        const existing = tmdbIdToGroup.get(tmdb.tmdbId)!;
+        for (const link of group.links) {
+          if (!existing.group.links.some(l => l.url === link.url)) {
+            existing.group.links.push(link);
+          }
+        }
+      }
+    } else {
+      noTmdbGroups.push({ group, tmdb: null });
+    }
+  }
 
-    // Try TMDB match (best-effort, non-blocking)
-    const tmdbMatch = await fetchTmdbMatch(group.cleanTitle, group.siteYear, type);
+  const allEntries: Array<{ group: Group; tmdb: TmdbMeta | null }> = [
+    ...tmdbIdToGroup.values(),
+    ...noTmdbGroups,
+  ];
 
+  const savedItems: SavedItem[] = [];
+
+  for (const { group, tmdb } of allEntries) {
+    // Check if already in DB
     let mediaItem: Record<string, unknown> | null = null;
-
-    // If we got a TMDB match, check if it's already in DB
-    if (tmdbMatch) {
-      mediaItem = await getMediaItemByTmdbId(tmdbMatch.tmdbId, type);
+    if (tmdb) {
+      mediaItem = await getMediaItemByTmdbId(tmdb.tmdbId, type);
     }
 
-    // Upsert the media item
+    // Upsert
     if (!mediaItem) {
       try {
         mediaItem = await upsertMediaItem({
-          tmdbId: tmdbMatch?.tmdbId ?? null,
+          tmdbId: tmdb?.tmdbId ?? null,
           mediaType: type,
-          title: tmdbMatch?.resolvedTitle ?? group.cleanTitle,
-          releaseYear: tmdbMatch?.releaseYear ?? (group.siteYear ? Number(group.siteYear) : undefined),
-          posterPath: tmdbMatch?.posterPath ?? null,
+          title: tmdb?.resolvedTitle ?? group.cleanTitle,
+          releaseYear: tmdb?.releaseYear ?? (group.siteYear ? Number(group.siteYear) || undefined : undefined),
+          posterPath: tmdb?.posterPath ?? null,
           metadata: {
-            overview: tmdbMatch?.overview ?? "",
+            overview: tmdb?.overview ?? "",
             siteTitle: group.siteTitle,
             fzSearchSource: group.site,
             fetchedAt: new Date().toISOString(),
           },
         });
       } catch (err) {
-        if (isDuplicateKeyError(err) && tmdbMatch) {
-          mediaItem = await getMediaItemByTmdbId(tmdbMatch.tmdbId, type);
+        if (isDuplicateKeyError(err) && tmdb) {
+          mediaItem = await getMediaItemByTmdbId(tmdb.tmdbId, type);
         } else {
-          logger.warn({ err: (err as Error).message }, "[fzsearch] upsert failed");
+          logger.warn({ err: (err as Error).message, title: group.cleanTitle }, "[fzsearch] upsert failed");
           continue;
         }
       }
@@ -272,6 +322,7 @@ router.get("/fzsearch", async (req, res) => {
         overview: String((mediaItem.metadata as Record<string, unknown>)?.overview ?? ""),
         sourceCount: activeCount,
       });
+      logger.info({ title: group.cleanTitle, tmdbId: tmdb?.tmdbId, savedCount }, "[fzsearch] saved item");
     }
   }
 
@@ -282,7 +333,11 @@ router.get("/fzsearch", async (req, res) => {
     return;
   }
 
-  res.json({ status: "found", results: savedItems, sourceCount: savedItems.reduce((n, i) => n + i.sourceCount, 0) });
+  res.json({
+    status: "found",
+    results: savedItems,
+    sourceCount: savedItems.reduce((n, i) => n + i.sourceCount, 0),
+  });
 });
 
 export default router;
