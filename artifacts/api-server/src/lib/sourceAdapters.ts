@@ -63,6 +63,7 @@ export function requiresProviderPageResolution(reference: string): boolean {
         "drivehub", "filebee", "filesdl",
         "nexdrive", "hubcloud", "gdflix", "filepress",
         "hubdrive", "katdrive", "drivefire", "appdrive",
+        "uploadhub", "extralink",
       ].includes(labels[labels.length - 2])) ||
       ["buzzheavier.com", "vikingfile.com", "nexdrive.fit", "nexdrive.beer"]
         .some((domain) => hostname === domain || hostname.endsWith(`.${domain}`))

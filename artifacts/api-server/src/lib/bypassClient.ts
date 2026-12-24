@@ -288,13 +288,31 @@ async function bypassUrlViaFZBot(url: string, opts: BypassOptions = {}): Promise
     };
   }
 
-  // FZBypassBot returns { ok: true, result: "url1\nurl2" } — parse into links
+  // FZBypassBot returns { ok: true, result: "..." } where result is either:
+  //   a) Plain URL strings joined by newlines (shorteners, nexdrive)
+  //   b) HTML with <a href="url"> tags (scrapers like drivehub, vegamoviez, extraflix)
   const resultRaw = typeof raw.result === "string" ? raw.result : "";
-  const links: BypassLink[] = resultRaw
-    .split("\n")
-    .map(u => u.trim())
-    .filter(u => u.startsWith("http"))
-    .map(u => ({ url: u }));
+  const urlSet = new Set<string>();
+
+  // Strategy 1: bare URLs on lines
+  for (const line of resultRaw.split("\n")) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith("http")) urlSet.add(trimmed);
+  }
+
+  // Strategy 2: href="..." in HTML output
+  const hrefPattern = /href="(https?:\/\/[^"]+)"/g;
+  let hm: RegExpExecArray | null;
+  while ((hm = hrefPattern.exec(resultRaw)) !== null) {
+    urlSet.add(hm[1]);
+  }
+
+  // Strategy 3: single URL as entire result
+  if (urlSet.size === 0 && resultRaw.startsWith("http")) {
+    urlSet.add(resultRaw.trim());
+  }
+
+  const links: BypassLink[] = [...urlSet].map(u => ({ url: u }));
 
   return {
     success: true,
@@ -408,7 +426,7 @@ const FZ_PRIMARY_HOST_LABELS = new Set([
   "linkshub", "katlinks", "hblinks", "sharespark",
   "skymovieshd", "toonworld4all", "vegamoviez", "hdhub4u",
   "hdwebmovies", "bollyflix", "filmyfly", "4khdhub",
-  "nexdrive", "gdflix", "hubcloud",
+  "nexdrive", "gdflix", "hubcloud", "uploadhub",
 ]);
 
 function isFzPrimaryUrl(rawUrl: string): boolean {
