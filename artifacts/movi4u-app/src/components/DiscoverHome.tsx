@@ -244,17 +244,20 @@ export default function DiscoverHome() {
             setOnDemandStatus("searching");
             setOnDemandTitle(query);
             try {
-              // TMDB search to resolve title → tmdbId (try both movie and tv)
+              // Run TMDB on-demand path AND FZBypassBot direct search in parallel.
+              // Use whichever finds sources first.
               const resolvedMediaType = type || "movie";
-              const tmdbRes = await fetch(
-                `/api/catalog?query=${encodeURIComponent(query)}&type=${resolvedMediaType}&page=1`,
-                { signal: controller.signal },
-              );
-              if (tmdbRes.ok) {
+              const yearParam = filters.year ? `&year=${filters.year}` : "";
+
+              // Path A: TMDB → tmdbId → /on-demand → fzSearchAndBypass
+              const tmdbPath = (async () => {
+                const tmdbRes = await fetch(
+                  `/api/catalog?query=${encodeURIComponent(query)}&type=${resolvedMediaType}&page=1`,
+                  { signal: controller.signal },
+                );
+                if (!tmdbRes.ok) return null;
                 const tmdbData = await tmdbRes.json() as { results?: Array<{ id: number; title?: string; name?: string; releaseDate?: string }> };
                 let hit = tmdbData.results?.[0];
-
-                // If no hit for movie, try tv
                 if (!hit && !type) {
                   const tvRes = await fetch(
                     `/api/catalog?query=${encodeURIComponent(query)}&type=tv&page=1`,
@@ -265,31 +268,43 @@ export default function DiscoverHome() {
                     hit = tvData.results?.[0];
                   }
                 }
+                if (!hit?.id) return null;
+                const resolvedType = type || (hit.name && !hit.title ? "tv" : "movie");
+                const year = hit.releaseDate?.slice(0, 4) ?? "";
+                const hitTitle = hit.title ?? hit.name ?? query;
+                const onDemandRes = await fetch(
+                  `/api/on-demand?tmdbId=${hit.id}&type=${resolvedType}&title=${encodeURIComponent(hitTitle)}&year=${year}`,
+                  { signal: controller.signal },
+                );
+                const data = await onDemandRes.json() as { status: string };
+                return data.status === "found" ? "found" : null;
+              })();
 
-                if (hit?.id) {
-                  const resolvedType = type || (hit.name && !hit.title ? "tv" : "movie");
-                  const year = hit.releaseDate?.slice(0, 4) ?? "";
-                  const hitTitle = hit.title ?? hit.name ?? query;
+              // Path B: VexoraBypassBot /search direct — no TMDB needed
+              const fzPath = (async () => {
+                const fzRes = await fetch(
+                  `/api/fzsearch?query=${encodeURIComponent(query)}&type=${resolvedMediaType}${yearParam}`,
+                  { signal: controller.signal },
+                );
+                if (!fzRes.ok) return null;
+                const data = await fzRes.json() as { status: string };
+                return data.status === "found" ? "found" : null;
+              })();
 
-                  // on-demand is now synchronous — single request, no polling
-                  const onDemandRes = await fetch(
-                    `/api/on-demand?tmdbId=${hit.id}&type=${resolvedType}&title=${encodeURIComponent(hitTitle)}&year=${year}`,
-                    { signal: controller.signal },
-                  );
-                  const onDemandData = await onDemandRes.json() as { status: string };
+              // Wait for both; show found if either succeeds
+              const [tmdbResult, fzResult] = await Promise.all([
+                tmdbPath.catch(() => null),
+                fzPath.catch(() => null),
+              ]);
 
-                  if (onDemandData.status === "found") {
-                    setOnDemandStatus("found");
-                    if (!controller.signal.aborted) {
-                      const refreshRes = await fetch(`/api/indexed-media?${params.toString()}`, { signal: controller.signal });
-                      if (refreshRes.ok) setCatalog(await refreshRes.json());
-                    }
-                  } else {
-                    setOnDemandStatus("not_found");
-                  }
-                } else {
-                  setOnDemandStatus("not_found");
+              if (tmdbResult === "found" || fzResult === "found") {
+                setOnDemandStatus("found");
+                if (!controller.signal.aborted) {
+                  const refreshRes = await fetch(`/api/indexed-media?${params.toString()}`, { signal: controller.signal });
+                  if (refreshRes.ok) setCatalog(await refreshRes.json());
                 }
+              } else {
+                setOnDemandStatus("not_found");
               }
             } catch {
               if (!controller.signal.aborted) setOnDemandStatus("not_found");
