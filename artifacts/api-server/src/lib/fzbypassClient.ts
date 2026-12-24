@@ -15,7 +15,8 @@ import type { BypassLink, BypassResponse } from "./bypassClient";
 
 const BASE_URL = (process.env.FZBYPASS_API_URL ?? "").replace(/\/$/, "");
 const API_KEY = process.env.FZBYPASS_API_KEY ?? "";
-const TIMEOUT_MS = Number(process.env.FZBYPASS_TIMEOUT_MS ?? 45_000);
+// Default 160s — /search-and-bypass with max_hits=10 scrapes + resolves up to 10 pages concurrently
+const TIMEOUT_MS = Number(process.env.FZBYPASS_TIMEOUT_MS ?? 160_000);
 
 export interface FzSearchHit {
   url: string;
@@ -140,11 +141,11 @@ export async function fzSearchAndBypass(
     }
   } catch { /* fall through to search */ }
 
-  // 2. Fall back to full site search + bypass
+  // 2. Fall back to full site search + bypass — request all sites (max_hits=10)
   const res = await fetch(`${BASE_URL}/search-and-bypass`, {
     method: "POST",
     headers: headers(),
-    body: JSON.stringify({ title, year: year ? String(year) : "" }),
+    body: JSON.stringify({ title, year: year ? String(year) : "", max_hits: 10 }),
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
   if (res.status === 404) return [];

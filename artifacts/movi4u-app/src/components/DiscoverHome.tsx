@@ -280,15 +280,35 @@ export default function DiscoverHome() {
                 return data.status === "found" ? "found" : null;
               })();
 
-              // Path B: VexoraBypassBot /search direct — no TMDB needed
+              // Path B: VexoraBypassBot /search direct — fires immediately,
+              // then polls indexed-media until results appear (background job).
               const fzPath = (async () => {
                 const fzRes = await fetch(
                   `/api/fzsearch?query=${encodeURIComponent(query)}&type=${resolvedMediaType}${yearParam}`,
                   { signal: controller.signal },
                 );
                 if (!fzRes.ok) return null;
-                const data = await fzRes.json() as { status: string };
-                return data.status === "found" ? "found" : null;
+                const fzData = await fzRes.json() as { status: string };
+                if (fzData.status === "not_configured") return null;
+
+                // Poll indexed-media every 5s for up to 150s while the background job runs
+                for (let attempt = 0; attempt < 30; attempt++) {
+                  await new Promise<void>(resolve => setTimeout(resolve, 5000));
+                  if (controller.signal.aborted) return null;
+                  const pollRes = await fetch(`/api/indexed-media?${params.toString()}`, { signal: controller.signal });
+                  if (!pollRes.ok) continue;
+                  const pollData = await pollRes.json() as IndexedResponse;
+                  const qWords = query.toLowerCase().split(/\s+/).filter(w => w.length > 2);
+                  const hasMatch = (pollData.results ?? []).some(item => {
+                    const t = item.title.toLowerCase();
+                    return qWords.length > 0 && qWords.filter(w => t.includes(w)).length / qWords.length >= 0.6;
+                  });
+                  if (hasMatch) {
+                    setCatalog(pollData);
+                    return "found";
+                  }
+                }
+                return null;
               })();
 
               // Wait for both; show found if either succeeds
