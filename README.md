@@ -127,7 +127,7 @@ Render supplies the service port and public URL and generates the signing secret
 
 ## Telegram channel indexing and optional userbot
 
-Add the bot as an administrator in a source channel, then use `/addchannel <id|username|link>` in a private chat. `/channels` lists approved channels; `/removechannel <id>` stops processing their new posts. The bot immediately indexes supported video posts and external HTTP(S) links from approved channels using the Bot API. A confident TMDB match is required before video posts are added to the catalog.
+Add the bot as an administrator in a source channel, then use `/addchannel <id|username|link>` in a private chat. `/channels` lists approved channels; `/removechannel <id>` stops processing their new posts. The bot immediately indexes supported video posts and external HTTP(S) links from approved channels using the Bot API. TMDB matching tolerates small title misspellings when one candidate is clearly stronger, while still rejecting ambiguous or year-conflicting video matches.
 
 The Bot API cannot enumerate channel history or fetch arbitrary old messages. For historical indexing, configure `TELEGRAM_API_ID` and `TELEGRAM_API_HASH`, use `/login` in a private chat, then `/scan` for a full backfill or `/sync` for new history since the checkpoint. This userbot is optional; Bot API streaming is available for newly indexed files, with a local Bot API server needed for files over 20 MB. Use `/account` to inspect the connected account and `/logout` to disconnect it. Keep the session encryption key unchanged while a session is stored. Only import content you have permission to access and stream.
 

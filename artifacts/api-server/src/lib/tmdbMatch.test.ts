@@ -19,6 +19,41 @@ test("selects only a title match with a compatible release year", () => {
   assert.equal(selected?.id, 2);
 });
 
+test("fuzzy-matches movie and TV typos only when one year-compatible result is clear", async () => {
+  const movie = await findBestTmdbMatch(
+    [{ query: "Interstaller", year: 2014, preferredType: "movie" }],
+    async (_query, type) => type === "movie"
+      ? [{ id: 8, title: "Interstellar", release_date: "2014-11-05" }]
+      : [],
+  );
+  assert.equal(movie?.hit.id, 8);
+
+  const series = await findBestTmdbMatch(
+    [{ query: "Braking Bad", year: 2008, preferredType: "tv" }],
+    async (_query, type) => type === "tv"
+      ? [{ id: 9, name: "Breaking Bad", first_air_date: "2008-01-20" }]
+      : [],
+  );
+  assert.equal(series?.hit.id, 9);
+
+  const wrongYear = await findBestTmdbMatch(
+    [{ query: "Interstaller", year: 2014, preferredType: "movie" }],
+    async (_query, type) => type === "movie"
+      ? [{ id: 10, title: "Interstellar", release_date: "2013-01-01" }]
+      : [],
+  );
+  assert.equal(wrongYear, null);
+});
+
+test("does not accept an ambiguous fuzzy title or short typo", () => {
+  const ambiguous = selectTmdbMatch([
+    { id: 11, title: "Interstalerx", release_date: "2014-01-01" },
+    { id: 12, title: "Interstalerz", release_date: "2014-01-01" },
+  ], "Interstaler", "movie");
+  assert.equal(ambiguous, null);
+  assert.equal(scoreTmdbTitle("Upp", { id: 13, title: "Up" }), 0);
+});
+
 test("tries alternate title candidates when bypass metadata contains a generic filename", async () => {
   const queries: string[] = [];
   const match = await findBestTmdbMatch(

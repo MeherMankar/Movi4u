@@ -15,6 +15,8 @@ export interface TmdbSearchQuery {
 }
 
 const STOP_WORDS = new Set(["a", "an", "and", "of", "the", "to", "in"]);
+const FUZZY_MIN_SCORE = 0.8;
+const FUZZY_MIN_MARGIN = 0.04;
 
 function normalizeTitle(value: string): string {
   return value
@@ -26,7 +28,7 @@ function normalizeTitle(value: string): string {
     .trim();
 }
 
-export function scoreTmdbTitle(query: string, hit: TmdbTitleCandidate): number {
+function strictTitleScore(query: string, hit: TmdbTitleCandidate): number {
   const normalizedQuery = normalizeTitle(query);
   const titles = [hit.title, hit.name, hit.original_title, hit.original_name]
     .filter((value): value is string => Boolean(value?.trim()));
@@ -42,6 +44,58 @@ export function scoreTmdbTitle(query: string, hit: TmdbTitleCandidate): number {
       .filter((token) => token && !STOP_WORDS.has(token));
     return queryTokens.every((token) => candidateTokens.includes(token));
   }) ? 0.9 : 0;
+}
+
+function editDistance(left: string, right: string): number {
+  const leftChars = [...left];
+  const rightChars = [...right];
+  let previous = Array.from({ length: rightChars.length + 1 }, (_, index) => index);
+
+  for (let row = 1; row <= leftChars.length; row++) {
+    const current = [row];
+    for (let column = 1; column <= rightChars.length; column++) {
+      current[column] = Math.min(
+        current[column - 1] + 1,
+        previous[column] + 1,
+        previous[column - 1] + Number(leftChars[row - 1] !== rightChars[column - 1]),
+      );
+    }
+    previous = current;
+  }
+  return previous[rightChars.length];
+}
+
+function normalizedSimilarity(left: string, right: string): number {
+  const maxLength = Math.max([...left].length, [...right].length);
+  return maxLength ? 1 - editDistance(left, right) / maxLength : 1;
+}
+
+function fuzzyTitleScore(query: string, hit: TmdbTitleCandidate): number {
+  const normalizedQuery = normalizeTitle(query);
+  if (normalizedQuery.length < 6) return 0;
+
+  const titles = [hit.title, hit.name, hit.original_title, hit.original_name]
+    .filter((value): value is string => Boolean(value?.trim()));
+  let bestScore = 0;
+
+  for (const title of titles) {
+    const normalizedCandidate = normalizeTitle(title);
+    if (normalizedCandidate.length < 6) continue;
+
+    bestScore = Math.max(
+      bestScore,
+      normalizedSimilarity(normalizedQuery, normalizedCandidate),
+      normalizedSimilarity(
+        normalizedQuery.split(/\s+/).sort().join(" "),
+        normalizedCandidate.split(/\s+/).sort().join(" "),
+      ),
+    );
+  }
+  return bestScore > FUZZY_MIN_SCORE ? bestScore : 0;
+}
+
+export function scoreTmdbTitle(query: string, hit: TmdbTitleCandidate): number {
+  return strictTitleScore(query, hit) || fuzzyTitleScore(query, hit);
 }
 
 export function matchesTmdbYear(
@@ -61,13 +115,24 @@ export function selectTmdbMatch<T extends TmdbTitleCandidate>(
   type: "movie" | "tv",
   year?: number,
 ): T | null {
-  return candidates
-    .slice(0, 10)
+  const eligible = candidates
+    .slice(0, 20)
     .filter((candidate) =>
-      scoreTmdbTitle(query, candidate) >= 0.85 &&
+      strictTitleScore(query, candidate) >= 0.85 &&
       matchesTmdbYear(candidate, type, year),
     )
-    .sort((left, right) => scoreTmdbTitle(query, right) - scoreTmdbTitle(query, left))[0] ?? null;
+    .sort((left, right) => strictTitleScore(query, right) - strictTitleScore(query, left));
+  if (eligible.length) return eligible[0];
+
+  const fuzzy = candidates
+    .slice(0, 20)
+    .filter((candidate) => matchesTmdbYear(candidate, type, year))
+    .map((candidate) => ({ candidate, score: fuzzyTitleScore(query, candidate) }))
+    .filter(({ score }) => score > FUZZY_MIN_SCORE)
+    .sort((left, right) => right.score - left.score);
+  if (!fuzzy.length) return null;
+  if (fuzzy[1] && fuzzy[0].score - fuzzy[1].score < FUZZY_MIN_MARGIN) return null;
+  return fuzzy[0].candidate;
 }
 
 export async function findBestTmdbMatch<T extends TmdbTitleCandidate>(

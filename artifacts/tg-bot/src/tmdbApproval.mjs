@@ -1,5 +1,7 @@
 const TMDB_BASE_URL = "https://api.themoviedb.org/3";
 const TMDB_STOP_WORDS = new Set(["a", "an", "and", "of", "the", "to", "in"]);
+const TMDB_FUZZY_MIN_SCORE = 0.8;
+const TMDB_FUZZY_MIN_MARGIN = 0.04;
 
 function normalizeTitle(value) {
   return String(value || "")
@@ -17,7 +19,7 @@ function meaningfulTokens(value) {
     .filter((token) => token && !TMDB_STOP_WORDS.has(token));
 }
 
-export function scoreTmdbTitle(query, hit) {
+function strictTitleScore(query, hit) {
   const normalizedQuery = normalizeTitle(query);
   if (!normalizedQuery) return 0;
 
@@ -45,14 +47,68 @@ export function scoreTmdbTitle(query, hit) {
       continue;
     }
 
-    const matchedTokens = queryTokens.filter((token) => candidateTokens.includes(token));
-    const coverage = matchedTokens.length / queryTokens.length;
-    if (coverage === 1) {
+    if (queryTokens.every((token) => candidateTokens.includes(token))) {
       bestScore = Math.max(bestScore, 0.9);
     }
   }
 
   return bestScore;
+}
+
+function editDistance(left, right) {
+  const leftChars = [...left];
+  const rightChars = [...right];
+  let previous = Array.from({ length: rightChars.length + 1 }, (_, index) => index);
+
+  for (let row = 1; row <= leftChars.length; row++) {
+    const current = [row];
+    for (let column = 1; column <= rightChars.length; column++) {
+      current[column] = Math.min(
+        current[column - 1] + 1,
+        previous[column] + 1,
+        previous[column - 1] + Number(leftChars[row - 1] !== rightChars[column - 1]),
+      );
+    }
+    previous = current;
+  }
+  return previous[rightChars.length];
+}
+
+function normalizedSimilarity(left, right) {
+  const maxLength = Math.max([...left].length, [...right].length);
+  return maxLength ? 1 - editDistance(left, right) / maxLength : 1;
+}
+
+function fuzzyTitleScore(query, hit) {
+  const normalizedQuery = normalizeTitle(query);
+  if (normalizedQuery.length < 6 || !meaningfulTokens(query).length) return 0;
+
+  const candidates = [
+    hit?.title,
+    hit?.name,
+    hit?.original_title,
+    hit?.original_name,
+  ].filter((value) => typeof value === "string" && value.trim());
+  let bestScore = 0;
+
+  for (const candidate of candidates) {
+    const normalizedCandidate = normalizeTitle(candidate);
+    if (normalizedCandidate.length < 6) continue;
+
+    bestScore = Math.max(
+      bestScore,
+      normalizedSimilarity(normalizedQuery, normalizedCandidate),
+      normalizedSimilarity(
+        normalizedQuery.split(/\s+/).sort().join(" "),
+        normalizedCandidate.split(/\s+/).sort().join(" "),
+      ),
+    );
+  }
+  return bestScore > TMDB_FUZZY_MIN_SCORE ? bestScore : 0;
+}
+
+export function scoreTmdbTitle(query, hit) {
+  return strictTitleScore(query, hit) || fuzzyTitleScore(query, hit);
 }
 
 function resultYear(hit, type) {
@@ -106,17 +162,39 @@ export async function findTmdbApproval(
         throw new TmdbLookupError("TMDB returned an invalid search response.");
       }
 
-      for (const hit of (Array.isArray(data?.results) ? data.results : []).slice(0, 10)) {
-        const score = scoreTmdbTitle(query, hit);
-        const matchedYear = resultYear(hit, type);
+      const candidates = (Array.isArray(data?.results) ? data.results : []).slice(0, 20);
+      const strictMatches = candidates
+        .filter((hit) => {
+          const matchedYear = resultYear(hit, type);
+          return strictTitleScore(query, hit) >= 0.85 &&
+            (!year || (requireExactYear ? matchedYear === year : !matchedYear || matchedYear === year));
+        })
+        .sort((left, right) => strictTitleScore(query, right) - strictTitleScore(query, left));
+
+      let selected = strictMatches[0] ? {
+        hit: strictMatches[0],
+        score: strictTitleScore(query, strictMatches[0]),
+      } : null;
+      if (!selected) {
+        const fuzzyMatches = candidates
+          .filter((hit) => {
+            const matchedYear = resultYear(hit, type);
+            return !year || (requireExactYear ? matchedYear === year : !matchedYear || matchedYear === year);
+          })
+          .map((hit) => ({ hit, score: fuzzyTitleScore(query, hit) }))
+          .filter(({ score }) => score > TMDB_FUZZY_MIN_SCORE)
+          .sort((left, right) => right.score - left.score);
         if (
-          score < 0.85 ||
-          (year && (requireExactYear ? matchedYear !== year : matchedYear && matchedYear !== year))
-        ) continue;
-        if (score > bestScore) {
-          bestMatch = { hit, type };
-          bestScore = score;
+          fuzzyMatches[0] &&
+          (!fuzzyMatches[1] || fuzzyMatches[0].score - fuzzyMatches[1].score >= TMDB_FUZZY_MIN_MARGIN)
+        ) {
+          selected = fuzzyMatches[0];
         }
+      }
+
+      if (selected && selected.score > bestScore) {
+        bestMatch = { hit: selected.hit, type };
+        bestScore = selected.score;
       }
     }
 

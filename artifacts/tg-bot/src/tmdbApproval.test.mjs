@@ -50,6 +50,82 @@ test("matches filename titles where TMDB uses an apostrophe", async () => {
   assert.equal(match?.type, "tv");
 });
 
+test("corrects a clear title typo for movies and series while respecting year", async () => {
+  const movie = await findTmdbApproval("Interstaller", {
+    year: 2014,
+    apiKey: "test",
+    fetchImpl: async (rawUrl) => {
+      const url = new URL(rawUrl);
+      return {
+        ok: true,
+        json: async () => ({
+          results: url.pathname.endsWith("/search/movie")
+            ? [{ id: 8, title: "Interstellar", release_date: "2014-11-05" }]
+            : [],
+        }),
+      };
+    },
+  });
+  assert.equal(movie?.hit.id, 8);
+
+  const series = await findTmdbApproval("Braking Bad", {
+    year: 2008,
+    isSeries: true,
+    apiKey: "test",
+    fetchImpl: async (rawUrl) => {
+      const url = new URL(rawUrl);
+      return {
+        ok: true,
+        json: async () => ({
+          results: url.pathname.endsWith("/search/tv")
+            ? [{ id: 9, name: "Breaking Bad", first_air_date: "2008-01-20" }]
+            : [],
+        }),
+      };
+    },
+  });
+  assert.equal(series?.hit.id, 9);
+
+  const wrongYear = await findTmdbApproval("Interstaller", {
+    year: 2014,
+    apiKey: "test",
+    fetchImpl: async (rawUrl) => {
+      const url = new URL(rawUrl);
+      const filtered = url.searchParams.has("year") || url.searchParams.has("first_air_date_year");
+      return {
+        ok: true,
+        json: async () => ({
+          results: !filtered && url.pathname.endsWith("/search/movie")
+            ? [{ id: 10, title: "Interstellar", release_date: "2013-01-01" }]
+            : [],
+        }),
+      };
+    },
+  });
+  assert.equal(wrongYear, null);
+});
+
+test("does not auto-select ambiguous fuzzy title candidates", async () => {
+  const match = await findTmdbApproval("Interstaler", {
+    apiKey: "test",
+    fetchImpl: async (rawUrl) => {
+      const url = new URL(rawUrl);
+      return {
+        ok: true,
+        json: async () => ({
+          results: url.pathname.endsWith("/search/movie")
+            ? [
+                { id: 11, title: "Interstalerx", release_date: "2014-01-01" },
+                { id: 12, title: "Interstalerz", release_date: "2014-01-01" },
+              ]
+            : [],
+        }),
+      };
+    },
+  });
+  assert.equal(match, null);
+});
+
 test("returns no approval for unmatched titles and propagates TMDB outages", async () => {
   const unmatched = await findTmdbApproval("12 1814 19 50", {
     apiKey: "test",
