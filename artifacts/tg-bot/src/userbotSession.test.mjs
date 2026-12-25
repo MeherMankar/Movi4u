@@ -4,13 +4,74 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
+  connectUserbotClient,
   decryptUserbotSession,
   encryptUserbotSession,
+  isDuplicateUserbotSessionError,
   loadUserbotSession,
 } from "./userbotSession.mjs";
 
+test("detects Telegram duplicate authorization-key errors", () => {
+  assert.equal(isDuplicateUserbotSessionError("406 AUTH_KEY_DUPLICATED"), true);
+  assert.equal(
+    isDuplicateUserbotSessionError("Authorization key used from two different IP addresses simultaneously"),
+    true,
+  );
+  assert.equal(isDuplicateUserbotSessionError("AUTH_KEY_UNREGISTERED"), false);
+});
+
+test("retries duplicate session startup without discarding the saved session", async () => {
+  const delays = [];
+  const retryEvents = [];
+  let attempts = 0;
+  let disconnects = 0;
+  const client = await connectUserbotClient(() => {
+    attempts++;
+    return {
+      async connect() {},
+      async getMe() {
+        if (attempts === 1) throw new Error("406 AUTH_KEY_DUPLICATED");
+        return { id: 1 };
+      },
+      async disconnect() { disconnects++; },
+    };
+  }, {
+    maxRetries: 2,
+    sleep: async (delayMs) => delays.push(delayMs),
+    onRetry: (event) => retryEvents.push(event),
+  });
+
+  assert.equal(attempts, 2);
+  assert.deepEqual(delays, [30_000]);
+  assert.equal(retryEvents[0].retries, 1);
+  assert.ok(client);
+  assert.equal(disconnects, 1);
+});
+
+test("does not retry non-duplicate Telegram connection errors", async () => {
+  let attempts = 0;
+  await assert.rejects(
+    connectUserbotClient(() => {
+      attempts++;
+      return {
+        async connect() { throw new Error("AUTH_KEY_UNREGISTERED"); },
+        async disconnect() {},
+      };
+    }, { maxRetries: 5, sleep: async () => {} }),
+    /AUTH_KEY_UNREGISTERED/,
+  );
+  assert.equal(attempts, 1);
+});
+
 test("configured session takes precedence over the saved login file", async () => {
-  assert.equal(await loadUserbotSession("configured-session", "unused"), "configured-session");
+  let startupWaited = false;
+  assert.equal(
+    await loadUserbotSession("configured-session", "unused", {
+      waitForStartup: async () => { startupWaited = true; },
+    }),
+    "configured-session",
+  );
+  assert.equal(startupWaited, true);
 });
 
 test("loads and trims the session saved by the bot login flow", async () => {

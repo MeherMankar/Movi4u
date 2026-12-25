@@ -9,7 +9,8 @@ import { parseFileName, semanticKey } from "./fileParser.mjs";
 import { findTmdbApproval, TmdbLookupError } from "./tmdbApproval.mjs";
 import { isCamOrTheaterPrint } from "./sourceMetadata.mjs";
 import { createAutoScanJob, getAutoScanCandidates } from "./indexingScheduler.mjs";
-import { loadUserbotSession } from "./userbotSession.mjs";
+import { connectUserbotClient, loadUserbotSession } from "./userbotSession.mjs";
+import { waitForTelegramSessionStartup } from "@workspace/db/telegramSessionStartup";
 import {
   initializeMongoDatabase,
   disconnectMongo,
@@ -59,6 +60,7 @@ const userbotSessionFile = path.join(storageDir, "telegram-userbot.session");
 const userbotSessionPersistence = {
   load: getEncryptedUserbotSession,
   save: saveEncryptedUserbotSession,
+  waitForStartup: waitForTelegramSessionStartup,
 };
 
 if (!Number.isSafeInteger(apiId) || apiId <= 0 || !apiHash) {
@@ -362,12 +364,22 @@ async function main() {
   await recoverStaleIndexingJobs();
   const session = await waitForUserbotSession();
   if (!session || stopping) return;
-  client = new TelegramClient(new StringSession(session), apiId, apiHash, {
-    connectionRetries: 5,
-    retryDelay: 1000,
-  });
-  await client.connect();
-  await client.getMe();
+  client = await connectUserbotClient(
+    () => new TelegramClient(new StringSession(session), apiId, apiHash, {
+      connectionRetries: 5,
+      retryDelay: 1000,
+    }),
+    {
+      maxRetries: 5,
+      shouldStop: () => stopping,
+      onRetry: ({ retries, delayMs }) => {
+        console.warn(
+          `[indexer] Telegram rejected a duplicate session during startup; retrying in ${Math.round(delayMs / 1000)}s (${retries}/5)`,
+        );
+      },
+    },
+  );
+  if (!client || stopping) return;
   console.log(`[indexer] ${workerId} connected`);
 
   let nextAutoScanAt = 0;

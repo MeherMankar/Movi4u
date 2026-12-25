@@ -18,7 +18,12 @@ import {
 import { indexBotApiChannelPost } from './botApiChannelIndexer.mjs';
 import { copyPrivateTelegramUpload } from './privateUpload.mjs';
 import { forwardIndexedTelegramFile, parseTelegramFileReference } from './telegramDelivery.mjs';
-import { loadUserbotSession, persistUserbotSession } from './userbotSession.mjs';
+import {
+  connectUserbotClient,
+  loadUserbotSession,
+  persistUserbotSession,
+} from './userbotSession.mjs';
+import { waitForTelegramSessionStartup } from '@workspace/db/telegramSessionStartup';
 import { parseFileName } from './fileParser.mjs';
 import {
   extractVideoContainer,
@@ -121,6 +126,7 @@ const USERBOT_SESSION_FILE = path.join(MOVIE_STORAGE_DIR, 'telegram-userbot.sess
 const userbotSessionPersistence = {
   load: getEncryptedUserbotSession,
   save: saveEncryptedUserbotSession,
+  waitForStartup: waitForTelegramSessionStartup,
 };
 let userbotClientPromise;
 const userbotLoginWaiters = new Map();
@@ -642,19 +648,12 @@ async function getUserbotClient() {
     userbotClientPromise = (async () => {
       const session = await loadUserbotSession(USERBOT_SESSION, USERBOT_SESSION_FILE, userbotSessionPersistence);
       if (!session) throw new Error('Sign in to your Telegram account first with /login.');
-      const client = new TelegramClient(new StringSession(session), USERBOT_API_ID, USERBOT_API_HASH, {
-        connectionRetries: 5,
-      });
-      try {
-        await client.connect();
-        await client.getMe();
-        return client;
-      } catch (error) {
-        await client.disconnect().catch((disconnectError) => {
-          console.warn('[userbot connection cleanup]', disconnectError?.message || disconnectError);
-        });
-        throw error;
-      }
+      return connectUserbotClient(() => new TelegramClient(
+        new StringSession(session),
+        USERBOT_API_ID,
+        USERBOT_API_HASH,
+        { connectionRetries: 5 },
+      ));
     })().catch((error) => {
       userbotClientPromise = undefined;
       throw error;

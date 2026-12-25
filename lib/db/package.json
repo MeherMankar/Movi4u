@@ -13,6 +13,10 @@
     "./telegramSessionCrypto": {
       "types": "./src/telegramSessionCrypto.d.ts",
       "default": "./src/telegramSessionCrypto.mjs"
+    },
+    "./telegramSessionStartup": {
+      "types": "./src/telegramSessionStartup.d.ts",
+      "default": "./src/telegramSessionStartup.mjs"
     }
   },
   "scripts": {
