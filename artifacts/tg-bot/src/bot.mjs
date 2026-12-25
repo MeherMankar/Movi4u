@@ -2128,7 +2128,7 @@ async function generatePlaybackStreamUrl(mediaId, sourceId) {
  * Save bypass results directly to MongoDB (same process as the API server).
  * Does NOT require API_BASE_URL — calls DB functions directly.
  */
-async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, force = true } = {}) {
+async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, force = false } = {}) {
   // ── 1. Bypass ──────────────────────────────────────────────────────────────
   const bypass = await callBypassApi(inputUrl, force);
   if (!bypass.success) {

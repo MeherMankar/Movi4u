@@ -49,6 +49,7 @@ import { createHash } from "node:crypto";
 import { logger } from "../lib/logger";
 import { persistRefreshedSourceReference } from "../lib/sourceReferenceUpdate";
 import { isImdbKitEnabled, searchImdbKitCandidates } from "@workspace/imdb-kit-client";
+import { cacheKeyFor, getOrSetCachedJson } from "../lib/redisCache";
 
 const router: IRouter = Router();
 
@@ -127,60 +128,76 @@ const WATCHMODE_BASE = "https://api.watchmode.com/v1";
 async function watchmodeOttReleaseDate(tmdbId: number, type: "movie" | "tv", region: string): Promise<string | null> {
   const apiKey = process.env.WATCHMODE_API_KEY || process.env.WATCHMODE_KEY;
   if (!apiKey) return null;
-  const searchUrl = new URL(`${WATCHMODE_BASE}/search/`);
-  searchUrl.searchParams.set("search_field", type === "tv" ? "tmdb_tv_id" : "tmdb_movie_id");
-  searchUrl.searchParams.set("search_value", String(tmdbId));
-  const searchResponse = await fetch(searchUrl, {
-    headers: { "X-API-Key": apiKey },
-    signal: AbortSignal.timeout(15000),
-  });
-  if (!searchResponse.ok) return null;
-  const search = await searchResponse.json() as { title_results?: Array<{ id?: number; tmdb_id?: number }> };
-  const title = (search.title_results || []).find((item) => Number(item.tmdb_id) === tmdbId) || search.title_results?.[0];
-  if (!title?.id) return null;
+  return getOrSetCachedJson(
+    cacheKeyFor("watchmode-release", `${tmdbId}:${type}:${region}`),
+    6 * 60 * 60,
+    async () => {
+      const searchUrl = new URL(`${WATCHMODE_BASE}/search/`);
+      searchUrl.searchParams.set("search_field", type === "tv" ? "tmdb_tv_id" : "tmdb_movie_id");
+      searchUrl.searchParams.set("search_value", String(tmdbId));
+      const searchResponse = await fetch(searchUrl, {
+        headers: { "X-API-Key": apiKey },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!searchResponse.ok) return null;
+      const search = await searchResponse.json() as { title_results?: Array<{ id?: number; tmdb_id?: number }> };
+      const title = (search.title_results || []).find((item) => Number(item.tmdb_id) === tmdbId) || search.title_results?.[0];
+      if (!title?.id) return null;
 
-  const end = new Date();
-  end.setUTCFullYear(end.getUTCFullYear() + 5);
-  const releasesUrl = new URL(`${WATCHMODE_BASE}/title-release-dates`);
-  releasesUrl.searchParams.set("start_date", "1900-01-01");
-  releasesUrl.searchParams.set("end_date", end.toISOString().slice(0, 10));
-  releasesUrl.searchParams.set("regions", region);
-  const releasesResponse = await fetch(releasesUrl, {
-    headers: { "X-API-Key": apiKey },
-    signal: AbortSignal.timeout(15000),
-  });
-  if (!releasesResponse.ok) return null;
-  const releases = await releasesResponse.json() as Array<Record<string, unknown>>;
-  return releases
-    .filter((release) =>
-      Number(release.id) === Number(title.id) &&
-      (release.type === "streaming_movie_release" || release.type === "streaming_tv_season_release"))
-    .map((release) => String(release.release_date || ""))
-    .filter(Boolean)
-    .sort()[0] || null;
+      const end = new Date();
+      end.setUTCFullYear(end.getUTCFullYear() + 5);
+      const releasesUrl = new URL(`${WATCHMODE_BASE}/title-release-dates`);
+      releasesUrl.searchParams.set("start_date", "1900-01-01");
+      releasesUrl.searchParams.set("end_date", end.toISOString().slice(0, 10));
+      releasesUrl.searchParams.set("regions", region);
+      const releasesResponse = await fetch(releasesUrl, {
+        headers: { "X-API-Key": apiKey },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!releasesResponse.ok) return null;
+      const releases = await releasesResponse.json() as Array<Record<string, unknown>>;
+      return releases
+        .filter((release) =>
+          Number(release.id) === Number(title.id) &&
+          (release.type === "streaming_movie_release" || release.type === "streaming_tv_season_release"))
+        .map((release) => String(release.release_date || ""))
+        .filter(Boolean)
+        .sort()[0] || null;
+    },
+    (releaseDate) => releaseDate !== null,
+  );
 }
 
 async function tmdbSearch(query: string, type: "movie" | "tv", year?: number): Promise<TmdbResult[]> {
   if (!TMDB_KEY) throw new Error("TMDB_API_KEY is not configured.");
-  const url = new URL(`${TMDB_BASE}/search/${type}`);
-  url.searchParams.set("api_key", TMDB_KEY);
-  url.searchParams.set("query", query);
-  url.searchParams.set("language", "en-US");
-  url.searchParams.set("page", "1");
-  if (year) url.searchParams.set(type === "tv" ? "first_air_date_year" : "year", String(year));
-  const res = await fetch(url.toString(), { signal: AbortSignal.timeout(10_000) });
-  if (!res.ok) throw new Error(`TMDB search failed (HTTP ${res.status}).`);
-  const data = await res.json() as { results?: TmdbResult[] };
-  return Array.isArray(data.results) ? data.results : [];
+  const key = cacheKeyFor("tmdb-search", `${type}:${year || ""}:${query.trim().toLowerCase()}`);
+  return getOrSetCachedJson(key, 24 * 60 * 60, async () => {
+    const url = new URL(`${TMDB_BASE}/search/${type}`);
+    url.searchParams.set("api_key", TMDB_KEY);
+    url.searchParams.set("query", query);
+    url.searchParams.set("language", "en-US");
+    url.searchParams.set("page", "1");
+    if (year) url.searchParams.set(type === "tv" ? "first_air_date_year" : "year", String(year));
+    const res = await fetch(url.toString(), { signal: AbortSignal.timeout(10_000) });
+    if (!res.ok) throw new Error(`TMDB search failed (HTTP ${res.status}).`);
+    const data = await res.json() as { results?: TmdbResult[] };
+    return Array.isArray(data.results) ? data.results : [];
+  });
 }
 
 async function tmdbById(tmdbId: number, type: "movie" | "tv"): Promise<TmdbResult | null> {
   if (!TMDB_KEY) throw new Error("TMDB_API_KEY is not configured.");
-  const url = `${TMDB_BASE}/${type}/${tmdbId}?api_key=${TMDB_KEY}&language=en-US`;
-  const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
-  if (res.status === 404) return null;
-  if (!res.ok) throw new Error(`TMDB lookup failed (HTTP ${res.status}).`);
-  return await res.json() as TmdbResult;
+  return getOrSetCachedJson(
+    cacheKeyFor("tmdb-title", `${type}:${tmdbId}`),
+    24 * 60 * 60,
+    async () => {
+      const url = `${TMDB_BASE}/${type}/${tmdbId}?api_key=${TMDB_KEY}&language=en-US`;
+      const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+      if (res.status === 404) return null;
+      if (!res.ok) throw new Error(`TMDB lookup failed (HTTP ${res.status}).`);
+      return await res.json() as TmdbResult;
+    },
+  );
 }
 
 interface TmdbResult {
@@ -313,7 +330,13 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
   try {
     bypassResult = await bypassUrl(url, { force });
   } catch (err) {
-    res.status(502).json({ error: `Bypass API unreachable: ${err instanceof Error ? err.message : String(err)}` });
+    const message = err instanceof Error ? err.message : String(err);
+    if (message === "Bypass queue is full; retry this link shortly.") {
+      res.setHeader("Retry-After", "5");
+      res.status(503).json({ error: message });
+      return;
+    }
+    res.status(502).json({ error: `Bypass API unreachable: ${message}` });
     return;
   }
 
@@ -350,7 +373,7 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
 
   const adapter = new DirectMediaAdapter();
   const bypassResolution = await resolveBypassLinks(bypassResult.links, {
-    bypass: (candidateUrl) => bypassUrl(candidateUrl, { force: true }),
+    bypass: (candidateUrl) => bypassUrl(candidateUrl, { force }),
     ensurePublic: (candidateUrl) => assertPublicDestination(candidateUrl),
     resolveDirect: async (candidateUrl, candidateQuality) => {
       const source = await adapter.resolve(candidateUrl, candidateQuality);
@@ -418,7 +441,11 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
         const searchImdb = isImdbKitEnabled()
           ? async (query: string, isSeries: boolean) => {
               try {
-                return await searchImdbKitCandidates(query, { isSeries, enabled: true });
+                return await getOrSetCachedJson(
+                  cacheKeyFor("imdbkit-search", `${isSeries ? "tv" : "movie"}:${query.trim().toLowerCase()}`),
+                  24 * 60 * 60,
+                  () => searchImdbKitCandidates(query, { isSeries, enabled: true }),
+                );
               } catch (error) {
                 logger.warn(
                   { err: error instanceof Error ? error.message : String(error) },

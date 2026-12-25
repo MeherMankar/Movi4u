@@ -79,6 +79,30 @@ test("allows recognized provider hosts to reach the configured bypass API", asyn
   }
 });
 
+test("reuses cached bypass results unless a force refresh is requested", async () => {
+  const originalFetch = globalThis.fetch;
+  let requestCount = 0;
+  globalThis.fetch = (async () => {
+    requestCount += 1;
+    return new Response(JSON.stringify({
+      success: true,
+      service: "gofile",
+      data: { links: ["https://downloads.example/cached-file"] },
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+  }) as typeof fetch;
+
+  try {
+    const url = "https://gofile.io/d/cache-test";
+    await bypassUrl(url);
+    await bypassUrl(url);
+    await bypassUrl(url, { force: true });
+
+    assert.equal(requestCount, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("allows VCloud provider links to reach the configured bypass API", async () => {
   const originalFetch = globalThis.fetch;
   let requestUrl = "";

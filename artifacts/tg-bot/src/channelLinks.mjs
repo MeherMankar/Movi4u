@@ -111,7 +111,6 @@ export async function ingestChannelLink(
     },
     body: JSON.stringify({
       url,
-      force: true,
       ...(titleHint ? { titleHint } : {}),
     }),
     signal: AbortSignal.timeout(90_000),

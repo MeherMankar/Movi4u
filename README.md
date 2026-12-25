@@ -135,6 +135,8 @@ The Bot API cannot enumerate channel history or fetch arbitrary old messages. Fo
 
 In a private chat, the configured owner can also forward or send a message with embedded or multiple links; the bot sends each extracted URL to the authenticated `/api/bot/ingest` endpoint. Telegram links, private destinations, unsupported hosts, and unapproved channel posts are skipped.
 
+Link ingestion caches bypass results and TMDB/IMDbKit/Watchmode lookups, and limits concurrent bypass requests to protect upstream APIs during bursts. For cache sharing and concurrency coordination across Heroku dynos, attach a Redis add-on and set `REDIS_URL`; without it, the API uses a bounded process-local cache and limiter. Ordinary channel imports use cached bypass results; force-refresh operations continue to bypass the cache.
+
 Bot and source imports reject release metadata tagged with common cam/theatrical-print markers, including CAM/CAMRip, HDCAM, HDTS/HDTC, TS/TC, Telesync/Telecine, SCR/Screener, Workprint, DCP, Pre-DVD, and theater/theatrical-print labels. Short tags such as TS/TC/SCR/WP are matched only in release-tag context to avoid rejecting ordinary titles.
 
 Bot ingestion checks for an exact direct URL first. For a different URL, it treats a source as a duplicate only when it resolves to the same TMDB item and all comparable media metadata matches: file size, normalized resolution, language, codec, container, and episode/part identity. Filename/title and URL differences are ignored; size and resolution must be known, and any conflicting or one-sided metadata prevents heuristic deduplication.

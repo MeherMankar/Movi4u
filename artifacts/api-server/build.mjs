@@ -76,6 +76,7 @@ async function buildAll() {
       "ffi-napi",
       "grpc",
       "hiredis",
+      "redis",
       "kerberos",
       "leveldown",
       "miniflare",

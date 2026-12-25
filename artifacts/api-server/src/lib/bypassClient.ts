@@ -1,3 +1,5 @@
+import { cacheKeyFor, getCachedJson, setCachedJson, withBypassConcurrencyLimit } from "./redisCache";
+
 /**
  * Client for the N2-Bot Bypass API (api.betafiles.qzz.io).
  *
@@ -544,15 +546,26 @@ export function bypassUrl(url: string, opts: BypassOptions = {}): Promise<Bypass
   const inflightKey = `${force ? "force:" : "normal:"}${cacheKey}`;
   const pending = bypassInFlight.get(inflightKey);
   if (pending) return pending;
-  const request = bypassUrlUncached(url, opts).then((result) => {
+  const request = (async () => {
     if (!force) {
-      bypassResponseCache.set(cacheKey, {
-        expiresAt: Date.now() + (result.success ? BYPASS_CACHE_MS : BYPASS_FAILURE_CACHE_MS),
-        value: result,
-      });
+      const cached = await getCachedJson<BypassResponse>(cacheKeyFor("bypass", cacheKey));
+      if (cached.found && cached.value) {
+        bypassResponseCache.set(cacheKey, {
+          expiresAt: Date.now() + (cached.value.success ? BYPASS_CACHE_MS : BYPASS_FAILURE_CACHE_MS),
+          value: cached.value,
+        });
+        return cached.value;
+      }
+    }
+
+    const result = await withBypassConcurrencyLimit(() => bypassUrlUncached(url, opts));
+    if (!force) {
+      const ttlMs = result.success ? BYPASS_CACHE_MS : BYPASS_FAILURE_CACHE_MS;
+      bypassResponseCache.set(cacheKey, { expiresAt: Date.now() + ttlMs, value: result });
+      await setCachedJson(cacheKeyFor("bypass", cacheKey), result, Math.ceil(ttlMs / 1000));
     }
     return result;
-  });
+  })();
   bypassInFlight.set(inflightKey, request);
   void request.finally(() => bypassInFlight.delete(inflightKey)).catch(() => {});
   return request;

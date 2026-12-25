@@ -154,7 +154,7 @@ test("posts channel links to the authenticated API ingest endpoint", async () =>
 
   assert.equal(request.url, "http://127.0.0.1:8080/api/bot/ingest");
   assert.equal(request.options.headers["X-Bot-Key"], "test-key");
-  assert.deepEqual(JSON.parse(request.options.body), { url: "https://files.example/movie", force: true });
+  assert.deepEqual(JSON.parse(request.options.body), { url: "https://files.example/movie" });
   assert.deepEqual(result, { skipped: false, title: "Movie", bypassService: "test-host" });
 });
 
