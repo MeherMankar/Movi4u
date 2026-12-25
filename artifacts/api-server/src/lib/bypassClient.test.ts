@@ -83,6 +83,27 @@ test("allows recognized provider hosts to reach the configured bypass API", asyn
   }
 });
 
+test("allows greenmotors.club to reach the configured bypass API", async () => {
+  const originalFetch = globalThis.fetch;
+  let requestUrl = "";
+  globalThis.fetch = (async (input) => {
+    requestUrl = String(input);
+    return new Response(JSON.stringify({
+      success: true,
+      service: "test",
+      data: { links: ["https://downloads.example/file"] },
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+  }) as typeof fetch;
+
+  try {
+    const result = await bypassUrl("https://greenmotors.club/example");
+    assert.equal(result.success, true);
+    assert.equal(requestUrl, "https://api.betafiles.qzz.io/bypass");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("reuses cached bypass results unless a force refresh is requested", async () => {
   const originalFetch = globalThis.fetch;
   let requestCount = 0;
@@ -180,6 +201,7 @@ test("validates bypass host labels for provider-wide refresh requests", () => {
   assert.equal(isSupportedBypassHostLabel("filebee"), true);
   assert.equal(isSupportedBypassHostLabel("filesdl"), true);
   assert.equal(isSupportedBypassHostLabel("drivehub"), true);
+  assert.equal(isSupportedBypassHostLabel("greenmotors"), true);
   assert.equal(isSupportedBypassHostLabel("buzzheavier"), true);
   assert.equal(isSupportedBypassHostLabel("hubcdn"), true);
   assert.equal(isSupportedBypassHostLabel("gplinks"), false);

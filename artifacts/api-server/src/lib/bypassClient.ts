@@ -133,6 +133,7 @@ const BYPASS_SERVICE_HOST_LABELS = new Set([
   "yandex",
   "yadi",
   "1fichier",
+  "greenmotors",
 ]);
 
 export function isSupportedBypassHostLabel(hostLabel: string): boolean {
