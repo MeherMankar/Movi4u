@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createAutoScanJob, getAutoScanCandidates } from "./indexingScheduler.mjs";
+import {
+  createAutoScanJob,
+  createFullScanJob,
+  getApprovedChannel,
+  getAutoScanCandidates,
+} from "./indexingScheduler.mjs";
 
 test("automatic scans include only enabled registered channels without active jobs", () => {
   const channels = [
@@ -31,4 +36,30 @@ test("automatic sync jobs resume from each channel checkpoint", () => {
     failedCount: 0,
   });
   assert.equal(createAutoScanJob({ id: "new-channel" }).lastProcessedMessageId, null);
+});
+
+test("full imports only target explicitly approved enabled channels", () => {
+  const channels = [
+    { id: "approved", telegramChatId: "-100123", enabled: true },
+    { id: "disabled", telegramChatId: "-100456", enabled: false },
+    { id: "unapproved", telegramChatId: "-100789", indexingEnabled: true },
+  ];
+  assert.equal(getApprovedChannel(channels, -100123)?.id, "approved");
+  assert.equal(getApprovedChannel(channels, "-100456"), null);
+  assert.equal(getApprovedChannel(channels, "-100789"), null);
+  assert.equal(getApprovedChannel(channels, "-100000"), null);
+});
+
+test("creates a fresh full-scan job for one approved channel", () => {
+  assert.deepEqual(createFullScanJob({ id: "channel-1", lastProcessedMessageId: 42 }), {
+    channelId: "channel-1",
+    jobType: "full",
+    status: "queued",
+    currentMessageId: null,
+    lastProcessedMessageId: null,
+    totalProcessedMessages: 0,
+    discoveredMediaCount: 0,
+    duplicateCount: 0,
+    failedCount: 0,
+  });
 });

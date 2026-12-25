@@ -16,6 +16,12 @@ import {
   resolveBotIngestApiBaseUrl,
 } from './channelLinks.mjs';
 import { indexBotApiChannelPost } from './botApiChannelIndexer.mjs';
+import {
+  createAutoScanJob,
+  createFullScanJob,
+  getApprovedChannel,
+  getAutoScanCandidates,
+} from './indexingScheduler.mjs';
 import { copyPrivateTelegramUpload } from './privateUpload.mjs';
 import { forwardIndexedTelegramFile, parseTelegramFileReference } from './telegramDelivery.mjs';
 import {
@@ -1042,7 +1048,7 @@ bot.command('help', async (ctx) => {
     `/sync — Queue new messages from approved channels\n` +
     `/scanstatus — Show scan progress\n` +
     `/stopscan — Cancel queued scans\n\n` +
-    `${OWNER_ID ? '/account — Show the connected Telegram account (owner only)\n/login [qr|sms] — Connect your Telegram account (owner only)\n/logout — Disconnect the userbot account\n/save &lt;url&gt; [movie|tv] [quality] [lang] — Bypass a link &amp; add it to the library; forwarded posts with embedded links are also supported\n/addmovie &lt;private post link&gt; | &lt;title&gt; — Add an authorized video reference\n/import &lt;private post link&gt; | &lt;title&gt; — Legacy import alias\n/channels — List accessible chats and approval status (owner)\n/addchannel — Start approval; then forward a post or send a channel link, username, or ID\n/removechannel -1001234567890 — Remove a channel from automatic scanning (owner)\n\n' : ''}` +
+    `${OWNER_ID ? '/account — Show the connected Telegram account (owner only)\n/login [qr|sms] — Connect your Telegram account (owner only)\n/logout — Disconnect the userbot account\n/save &lt;url&gt; [movie|tv] [quality] [lang] — Bypass a link &amp; add it to the library; forwarded posts with embedded links are also supported\n/addmovie &lt;private post link&gt; | &lt;title&gt; — Add an authorized video reference\n/import &lt;approved channel link&gt; — Queue its history, including supported videos and external links\n/import &lt;private post link&gt; | &lt;title&gt; — Import one private-channel video\n/channels — List accessible chats and approval status (owner)\n/addchannel — Start approval; then forward a post or send a channel link, username, or ID\n/removechannel -1001234567890 — Remove a channel from automatic scanning (owner)\n\n' : ''}` +
     `${OWNER_ID ? '/removeunknown — Preview and confirm removal of catalog items without a valid TMDB ID (owner)\n\n' : ''}` +
     `${OWNER_ID ? '/removecam — Preview and confirm removal of CAM/theatrical-print sources (owner)\n\n' : ''}` +
     `${OWNER_ID ? '/dl &lt;provider&gt; — Refresh all catalog links for a provider to direct links while retaining the original URLs (owner)\n\n' : ''}` +
@@ -1695,31 +1701,28 @@ bot.command(['scan', 'sync'], async (ctx) => {
       return ctx.reply('No channels are approved for scanning. Use /channels to find one, then /addchannel and forward a post or send its link, username, or ID.');
     }
 
-    const channelIds = new Set(channels.map((channel) => String(channel.id)));
-    const activeJobs = await getIndexingJobs(100);
-    if (activeJobs.some((job) =>
-      channelIds.has(String(job.channelId)) && ['queued', 'running'].includes(job.status),
-    )) {
-      return ctx.reply('An indexing job is already queued or running for one of these channels. Use /jobs to check progress.');
+    const activeJobs = await getIndexingJobs(500);
+    const readyChannels = getAutoScanCandidates(channels, activeJobs);
+    if (!readyChannels.length) {
+      const activeCount = channels.length - readyChannels.length;
+      return ctx.reply(
+        `All ${activeCount} approved channel${activeCount === 1 ? ' already has' : 's already have'} a queued or running scan. ` +
+        'Use /jobs or /scanstatus to check progress. /stopscan cancels queued jobs only; running jobs finish their current batch.',
+      );
     }
 
-    for (const channel of channels) {
-      const checkpoint = jobType === 'sync' ? channel.lastProcessedMessageId || null : null;
-      await createIndexingJob({
-        channelId: String(channel.id),
-        jobType,
-        status: 'queued',
-        currentMessageId: checkpoint,
-        lastProcessedMessageId: checkpoint,
-        totalProcessedMessages: 0,
-        discoveredMediaCount: 0,
-        duplicateCount: 0,
-        failedCount: 0,
-      });
+    for (const channel of readyChannels) {
+      await createIndexingJob(
+        jobType === 'sync' ? createAutoScanJob(channel) : createFullScanJob(channel),
+      );
     }
+
+    const skipped = channels.length - readyChannels.length;
 
     await ctx.reply(
-      `Queued a ${jobType === 'sync' ? 'sync' : 'full re-index'} for ${channels.length} channel${channels.length === 1 ? '' : 's'}. Use /jobs to check progress.`,
+      `Queued a ${jobType === 'sync' ? 'sync' : 'full re-index'} for ${readyChannels.length} channel${readyChannels.length === 1 ? '' : 's'}.` +
+      (skipped ? ` Skipped ${skipped} channel${skipped === 1 ? ' with' : 's with'} an active scan.` : '') +
+      ' Use /jobs to check progress.',
     );
   } catch (error) {
     await ctx.reply(`Could not queue the indexing job: ${error?.message || 'Unknown error'}`);
@@ -1777,16 +1780,95 @@ bot.command('import', async (ctx) => {
   if (ctx.chat.type !== 'private') {
     return ctx.reply('For account safety, use /import in a private chat with this bot.');
   }
-  if (!MINI_APP_BASE) {
-    return ctx.reply('Set PLAYER_URL before importing videos so Movi4u can create a playable link.');
-  }
 
   const [link, ...titleParts] = (ctx.match || '').split('|');
   if (!link?.trim()) {
     return ctx.reply(
-      'Usage: /import https://t.me/c/<channel>/<message> | Movie title\n' +
-      'The userbot account must already have access to that private channel.',
+      'Usage:\n' +
+      '/import https://t.me/<approved-channel> — queue its history for indexing (videos and external links)\n' +
+      '/import https://t.me/c/<channel>/<message> | Movie title — import one private-channel video\n' +
+      'Channel scans require an approved channel and an authorized userbot session.',
     );
+  }
+
+  let privatePost = null;
+  try {
+    privatePost = parsePrivateMessageLink(link.trim());
+  } catch {
+    const channelInput = parseChannelInput({ text: link.trim() });
+    if (!channelInput) {
+      return ctx.reply('Provide an approved channel link or a private-channel post link.');
+    }
+    if (titleParts.length) {
+      return ctx.reply('A title override is only supported when importing one private-channel post.');
+    }
+    if (process.env.ENABLE_TELEGRAM_INDEXER !== 'true') {
+      return ctx.reply('Channel history scans require ENABLE_TELEGRAM_INDEXER=true and the userbot session.');
+    }
+
+    const apiId = Number(process.env.TELEGRAM_API_ID);
+    if (!Number.isSafeInteger(apiId) || apiId <= 0 || !process.env.TELEGRAM_API_HASH) {
+      return ctx.reply('Set TELEGRAM_API_ID and TELEGRAM_API_HASH to scan channel history.');
+    }
+
+    const status = await ctx.reply('⏳ Checking channel approval and userbot access...');
+    try {
+      const chat = await ctx.api.getChat(channelInput);
+      if (chat.type !== 'channel') {
+        throw new Error('Provide a Telegram channel, not a group or user.');
+      }
+
+      const botAccount = await ctx.api.getMe();
+      const botMember = await ctx.api.getChatMember(chat.id, botAccount.id);
+      if (!['administrator', 'creator'].includes(botMember.status)) {
+        throw new Error('Add the bot as an administrator and approve the channel with /addchannel first.');
+      }
+
+      const chatId = String(chat.id);
+      const approvedChannel = getApprovedChannel(await getAllChannels(), chatId);
+      if (!approvedChannel) {
+        throw new Error('This channel is not approved. Add the bot as an administrator, then use /addchannel first.');
+      }
+
+      const userbotSession = await loadUserbotSession(
+        USERBOT_SESSION,
+        USERBOT_SESSION_FILE,
+        userbotSessionPersistence,
+      );
+      if (!userbotSession) {
+        throw new Error('Sign in with /login before scanning channel history.');
+      }
+
+      const jobs = await getIndexingJobs(100);
+      if (jobs.some((job) =>
+        String(job.channelId) === String(approvedChannel.id) &&
+        ['queued', 'running'].includes(job.status),
+      )) {
+        throw new Error('A scan is already queued or running for this channel. Use /jobs to check progress.');
+      }
+
+      await createIndexingJob(createFullScanJob(approvedChannel));
+      await ctx.api.editMessageText(
+        ctx.chat.id,
+        status.message_id,
+        `✅ Queued a full history scan for <b>${h(approvedChannel.title || chat.title || 'approved channel')}</b>. ` +
+        'Supported video posts and external HTTP(S) links in the channel will be processed. Use /jobs to check progress.',
+        { parse_mode: 'HTML' },
+      );
+    } catch (error) {
+      console.error('[approved-channel import]', error?.message || error);
+      await ctx.api.editMessageText(
+        ctx.chat.id,
+        status.message_id,
+        `❌ Import failed: ${error?.message || 'Unknown error'}`,
+      );
+    }
+    return;
+  }
+
+  if (!privatePost) return;
+  if (!MINI_APP_BASE) {
+    return ctx.reply('Set PLAYER_URL before importing videos so Movi4u can create a playable link.');
   }
 
   const title = titleParts.join('|').trim();

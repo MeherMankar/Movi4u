@@ -153,7 +153,8 @@ Browser playback depends on the source's codecs and the browser's support; a fil
 | `/trending`, `/popular`, `/genres` | Browse catalog content |
 | `/library` | Open the personal library |
 | `/web` | Open the web catalog |
-| `/import <link> \| <title>` | Import an authorized private-channel video |
+| `/import <approved channel link>` | Queue a full history scan of one approved channel, including supported videos and external links; requires the userbot indexer |
+| `/import <private post link> \| <title>` | Import one authorized private-channel video |
 | `/account` | Show the connected Telegram userbot account |
 | `/login`, `/login qr`, `/login sms`, `/logout` | Sign in to, switch, or disconnect your Telegram account |
 | `/channels`, `/addchannel`, `/removechannel <id>` | Manage channels the Bot API bot indexes in real time |

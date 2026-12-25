@@ -27,3 +27,28 @@ export function createAutoScanJob(channel) {
     failedCount: 0,
   };
 }
+
+export function getApprovedChannel(channels, telegramChatId) {
+  const chatId = String(telegramChatId);
+  return channels.find((channel) =>
+    channel.id &&
+    channel.enabled === true &&
+    channel.indexingEnabled !== false &&
+    [channel.telegramChannelId, channel.telegramChatId]
+      .some((registeredId) => String(registeredId || "") === chatId),
+  ) ?? null;
+}
+
+export function createFullScanJob(channel) {
+  return {
+    channelId: String(channel.id),
+    jobType: "full",
+    status: "queued",
+    currentMessageId: null,
+    lastProcessedMessageId: null,
+    totalProcessedMessages: 0,
+    discoveredMediaCount: 0,
+    duplicateCount: 0,
+    failedCount: 0,
+  };
+}
