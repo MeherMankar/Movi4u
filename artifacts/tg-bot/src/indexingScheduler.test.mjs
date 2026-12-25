@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   createAutoScanJob,
   createFullScanJob,
+  getActiveChannelJob,
   getApprovedChannel,
   getAutoScanCandidates,
 } from "./indexingScheduler.mjs";
@@ -48,6 +49,21 @@ test("full imports only target explicitly approved enabled channels", () => {
   assert.equal(getApprovedChannel(channels, "-100456"), null);
   assert.equal(getApprovedChannel(channels, "-100789"), null);
   assert.equal(getApprovedChannel(channels, "-100000"), null);
+});
+
+test("finds an active job for the requested channel but ignores finished jobs", () => {
+  const jobs = [
+    { channelId: "channel-1", status: "completed" },
+    { channelId: "channel-2", status: "running" },
+    { channelId: "channel-1", status: "queued", jobType: "full" },
+  ];
+
+  assert.deepEqual(getActiveChannelJob(jobs, "channel-1"), {
+    channelId: "channel-1",
+    status: "queued",
+    jobType: "full",
+  });
+  assert.equal(getActiveChannelJob(jobs, "channel-3"), null);
 });
 
 test("creates a fresh full-scan job for one approved channel", () => {

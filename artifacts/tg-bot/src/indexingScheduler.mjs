@@ -39,6 +39,14 @@ export function getApprovedChannel(channels, telegramChatId) {
   ) ?? null;
 }
 
+export function getActiveChannelJob(jobs, channelId) {
+  const id = String(channelId);
+  return jobs.find((job) =>
+    String(job.channelId) === id &&
+    (job.status === "queued" || job.status === "running"),
+  ) ?? null;
+}
+
 export function createFullScanJob(channel) {
   return {
     channelId: String(channel.id),

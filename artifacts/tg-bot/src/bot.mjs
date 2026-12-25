@@ -19,6 +19,7 @@ import { indexBotApiChannelPost } from './botApiChannelIndexer.mjs';
 import {
   createAutoScanJob,
   createFullScanJob,
+  getActiveChannelJob,
   getApprovedChannel,
   getAutoScanCandidates,
 } from './indexingScheduler.mjs';
@@ -1839,12 +1840,26 @@ bot.command('import', async (ctx) => {
         throw new Error('Sign in with /login before scanning channel history.');
       }
 
-      const jobs = await getIndexingJobs(100);
-      if (jobs.some((job) =>
-        String(job.channelId) === String(approvedChannel.id) &&
-        ['queued', 'running'].includes(job.status),
-      )) {
-        throw new Error('A scan is already queued or running for this channel. Use /jobs to check progress.');
+      const activeJob = getActiveChannelJob(
+        await getIndexingJobs(100),
+        approvedChannel.id,
+      );
+      if (activeJob?.jobType === 'full') {
+        await ctx.api.editMessageText(
+          ctx.chat.id,
+          status.message_id,
+          `✅ A full history scan for <b>${h(approvedChannel.title || chat.title || 'approved channel')}</b> ` +
+          `is already ${activeJob.status}. It will process supported videos and external HTTP(S) links. ` +
+          'Use /jobs to check progress.',
+          { parse_mode: 'HTML' },
+        );
+        return;
+      }
+      if (activeJob) {
+        throw new Error(
+          `A sync is already ${activeJob.status} for this channel. It may not include older history; ` +
+          'wait for it to finish, then run /import again.',
+        );
       }
 
       await createIndexingJob(createFullScanJob(approvedChannel));
