@@ -41,7 +41,7 @@ import {
   isDuplicateKeyError,
 } from "@workspace/db/mongo";
 import { assertPublicDestination, DirectMediaAdapter } from "../lib/sourceAdapters";
-import { scoreTmdbTitle, selectTmdbMatch } from "../lib/tmdbMatch";
+import { findBestTmdbMatch } from "../lib/tmdbMatch";
 import { assessTheaterPrint } from "../lib/theaterPrintAssessment";
 import { createPlaybackToken, getPlaybackSessionTtlSeconds } from "../lib/playbackToken";
 import { createPlaybackSession } from "@workspace/db/mongo";
@@ -241,27 +241,21 @@ function extractSearchTitle(raw: string | undefined): string | null {
   return title.length >= 2 ? title : null;
 }
 
-async function findTmdbMatch(
-  query: string,
-  preferredType: "movie" | "tv",
-  year?: number,
-): Promise<{ hit: TmdbResult; type: "movie" | "tv" } | null> {
-  const types: Array<"movie" | "tv"> = preferredType === "tv" ? ["tv", "movie"] : ["movie", "tv"];
-  let best: { hit: TmdbResult; type: "movie" | "tv" } | null = null;
-  let bestScore = 0;
-
-  for (const type of types) {
-    const results = await tmdbSearch(query, type, year);
-    const hit = selectTmdbMatch(results, query, type, year);
-    if (hit) {
-      const score = scoreTmdbTitle(query, hit);
-      if (score > bestScore) {
-        best = { hit, type };
-        bestScore = score;
-      }
-    }
+function extractUrlTitle(rawUrl: string): string | undefined {
+  try {
+    const url = new URL(rawUrl);
+    const segment = url.searchParams.get("filename") ||
+      url.searchParams.get("file_name") ||
+      url.searchParams.get("name") ||
+      url.searchParams.get("title") ||
+      url.pathname.split("/").filter(Boolean).pop();
+    if (!segment) return undefined;
+    return decodeURIComponent(segment)
+      .replace(/\.(mkv|mp4|avi|mov|wmv|flv|webm|ts)$/i, "")
+      .replace(/[-_.]+/g, " ");
+  } catch {
+    return undefined;
   }
-  return best;
 }
 
 function extractYear(raw: string | undefined): number | undefined {
@@ -274,6 +268,7 @@ function extractYear(raw: string | undefined): number | undefined {
 const ingestSchema = z.object({
   url: z.string().url("url must be a valid HTTP(S) URL"),
   tmdbId: z.number().int().positive().optional(),
+  titleHint: z.string().trim().max(1000).optional(),
   mediaType: z.enum(["movie", "tv"]).default("movie"),
   quality: z.string().trim().max(50).optional(),
   language: z.string().trim().max(20).optional(),
@@ -288,14 +283,23 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
     return;
   }
 
-  const { url, tmdbId: hintTmdbId, mediaType, quality: hintQuality, language, force } = parsed.data;
+  const {
+    url,
+    tmdbId: hintTmdbId,
+    titleHint,
+    mediaType,
+    quality: hintQuality,
+    language,
+    force,
+  } = parsed.data;
   if (!TMDB_KEY) {
     res.status(503).json({ error: "TMDB_API_KEY is required to approve catalog entries." });
     return;
   }
 
+  let publicUrl: URL;
   try {
-    await assertPublicDestination(url);
+    publicUrl = await assertPublicDestination(url);
   } catch (err) {
     res.status(422).json({
       error: err instanceof Error ? err.message : "URL is not a public HTTP(S) destination.",
@@ -310,6 +314,19 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
   } catch (err) {
     res.status(502).json({ error: `Bypass API unreachable: ${err instanceof Error ? err.message : String(err)}` });
     return;
+  }
+
+  if (!bypassResult.success && bypassResult.errorCode === "unsupported_host") {
+    const fileName = extractUrlTitle(publicUrl.toString());
+    bypassResult = {
+      success: true,
+      service: "direct",
+      title: undefined,
+      fileName,
+      fileSize: undefined,
+      links: [{ url: publicUrl.toString(), fileName }],
+      executionTime: "",
+    };
   }
 
   if (!bypassResult.success) {
@@ -370,19 +387,41 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
     }
 
     if (!tmdb) {
+      const titleHintCandidates = (titleHint || "")
+        .split(/\r?\n/u)
+        .map((line) => line.replace(/https?:\/\/\S+/giu, " ").trim())
+        .filter(Boolean);
       const rawTitleCandidates = [
+        ...titleHintCandidates,
         bypassResult.fileName,
         bypassResult.title,
         ...bypassResult.links.flatMap((link) => [link.fileName, link.name]),
+        extractUrlTitle(publicUrl.toString()),
       ];
-      const rawTitle = rawTitleCandidates.find((candidate) => extractSearchTitle(candidate)) ??
-        bypassResult.fileName ??
-        bypassResult.title;
-      const searchTitle = extractSearchTitle(rawTitle);
-      if (searchTitle) {
-        const looksLikeSeries = /\b(?:s\d{1,2}|season\s*\d|e\d{1,2}|\d+x\d+)\b/i.test(rawTitle || "");
-        tmdbType = looksLikeSeries ? "tv" : mediaType;
-        const match = await findTmdbMatch(searchTitle, tmdbType, extractYear(rawTitle));
+      const candidates = rawTitleCandidates
+        .filter((candidate): candidate is string => typeof candidate === "string")
+        .map((candidate) => ({
+          query: extractSearchTitle(candidate),
+          year: extractYear(candidate),
+          isSeries: /\b(?:s\d{1,2}|season\s*\d|e\d{1,2}|\d+x\d+)\b/i.test(candidate),
+        }))
+        .filter((candidate): candidate is { query: string; year: number | undefined; isSeries: boolean } =>
+          Boolean(candidate.query),
+        )
+        .filter((candidate, index, all) =>
+          all.findIndex((other) => other.query.toLowerCase() === candidate.query.toLowerCase()) === index,
+        )
+        .slice(0, 5);
+
+      if (candidates.length) {
+        const match = await findBestTmdbMatch(
+          candidates.map((candidate) => ({
+            query: candidate.query,
+            year: candidate.year,
+            preferredType: candidate.isSeries ? "tv" : mediaType,
+          })),
+          tmdbSearch,
+        );
         if (match) {
           tmdb = match.hit;
           tmdbType = match.type;

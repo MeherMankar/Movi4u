@@ -81,9 +81,11 @@ export function extractMessageUrls(message) {
 
 export async function ingestMessageLinks(message, options) {
   const outcomes = [];
+  const titleHint = String(message?.message ?? message?.text ?? message?.caption ?? "")
+    .slice(0, 1000);
   for (const url of extractMessageUrls(message)) {
     try {
-      outcomes.push({ url, result: await ingestChannelLink(url, options) });
+      outcomes.push({ url, result: await ingestChannelLink(url, { ...options, titleHint }) });
     } catch (error) {
       outcomes.push({
         url,
@@ -96,7 +98,7 @@ export async function ingestMessageLinks(message, options) {
 
 export async function ingestChannelLink(
   url,
-  { apiBaseUrl, botIngestKey, fetchImpl = fetch } = {},
+  { apiBaseUrl, botIngestKey, titleHint, fetchImpl = fetch } = {},
 ) {
   if (!botIngestKey) throw new Error("BOT_INGEST_KEY is required to ingest channel links.");
   if (!apiBaseUrl) throw new Error("API_BASE_URL is required to ingest channel links.");
@@ -107,7 +109,11 @@ export async function ingestChannelLink(
       "Content-Type": "application/json",
       "X-Bot-Key": botIngestKey,
     },
-    body: JSON.stringify({ url, force: true }),
+    body: JSON.stringify({
+      url,
+      force: true,
+      ...(titleHint ? { titleHint } : {}),
+    }),
     signal: AbortSignal.timeout(90_000),
   });
 

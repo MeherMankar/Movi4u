@@ -8,6 +8,12 @@ export interface TmdbTitleCandidate {
   first_air_date?: string;
 }
 
+export interface TmdbSearchQuery {
+  query: string;
+  year?: number;
+  preferredType: "movie" | "tv";
+}
+
 const STOP_WORDS = new Set(["a", "an", "and", "of", "the", "to", "in"]);
 
 function normalizeTitle(value: string): string {
@@ -62,4 +68,35 @@ export function selectTmdbMatch<T extends TmdbTitleCandidate>(
       matchesTmdbYear(candidate, type, year),
     )
     .sort((left, right) => scoreTmdbTitle(query, right) - scoreTmdbTitle(query, left))[0] ?? null;
+}
+
+export async function findBestTmdbMatch<T extends TmdbTitleCandidate>(
+  queries: TmdbSearchQuery[],
+  search: (query: string, type: "movie" | "tv", year?: number) => Promise<T[]>,
+): Promise<{ hit: T; type: "movie" | "tv" } | null> {
+  let best: { hit: T; type: "movie" | "tv" } | null = null;
+  let bestScore = 0;
+
+  for (const candidate of queries) {
+    const types: Array<"movie" | "tv"> = candidate.preferredType === "tv"
+      ? ["tv", "movie"]
+      : ["movie", "tv"];
+    for (const type of types) {
+      const hit = selectTmdbMatch(
+        await search(candidate.query, type, candidate.year),
+        candidate.query,
+        type,
+        candidate.year,
+      );
+      if (!hit) continue;
+
+      const score = scoreTmdbTitle(candidate.query, hit);
+      if (score === 1) return { hit, type };
+      if (score > bestScore) {
+        best = { hit, type };
+        bestScore = score;
+      }
+    }
+  }
+  return best;
 }

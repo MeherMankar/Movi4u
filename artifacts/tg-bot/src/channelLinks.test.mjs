@@ -159,7 +159,7 @@ test("posts channel links to the authenticated API ingest endpoint", async () =>
 });
 
 test("sends every embedded link in a message to the authenticated API", async () => {
-  const text = "DriveHub: Click Here; HubDrive: Click Here";
+  const text = "Nakhrewaalii (2024)\nDriveHub: Click Here; HubDrive: Click Here";
   const firstLabelOffset = text.indexOf("Click Here");
   const message = {
     text,
@@ -179,11 +179,14 @@ test("sends every embedded link in a message to the authenticated API", async ()
     ],
   };
   const postedUrls = [];
+  const postedBodies = [];
   const outcomes = await ingestMessageLinks(message, {
     apiBaseUrl: "http://127.0.0.1:8080/api",
     botIngestKey: "test-key",
     fetchImpl: async (url, options) => {
-      postedUrls.push(JSON.parse(options.body).url);
+      const body = JSON.parse(options.body);
+      postedUrls.push(body.url);
+      postedBodies.push(body);
       return {
         ok: true,
         status: 201,
@@ -199,6 +202,7 @@ test("sends every embedded link in a message to the authenticated API", async ()
     "https://drivehub.example/one",
     "https://hubdrive.example/two",
   ]);
+  assert.ok(postedBodies.every((body) => body.titleHint === text));
   assert.equal(outcomes.length, 2);
   assert.ok(outcomes.every((outcome) => outcome.result?.title === "Movie"));
 });

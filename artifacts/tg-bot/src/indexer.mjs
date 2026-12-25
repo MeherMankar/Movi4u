@@ -141,7 +141,11 @@ async function scanJob(job) {
       } else {
         for (const url of extractMessageUrls(message)) {
           try {
-            const result = await ingestChannelLink(url, { apiBaseUrl, botIngestKey });
+            const result = await ingestChannelLink(url, {
+              apiBaseUrl,
+              botIngestKey,
+              titleHint: message.message || "",
+            });
             if (result.skipped) {
               console.warn(`[indexer] skipped unapproved link in ${chatId}:${messageId}: ${result.reason}`);
             } else {
