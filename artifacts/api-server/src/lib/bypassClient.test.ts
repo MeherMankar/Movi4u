@@ -47,10 +47,14 @@ test("does not call the bypass API for unrecognized hosts", async () => {
   try {
     const unrecognized = await bypassUrl("https://example.com/file");
     const deceptiveSubdomain = await bypassUrl("https://gofile.io.attacker.example/file");
+    const shortener = await bypassUrl("https://gplinks.com/example");
+    const adLinkFly = await bypassUrl("https://shortner.example/example");
     const unsupportedScheme = await bypassUrl("javascript:alert(1)");
 
     assert.equal(unrecognized.success, false);
     assert.equal(deceptiveSubdomain.success, false);
+    assert.equal(shortener.success, false);
+    assert.equal(adLinkFly.success, false);
     assert.equal(unsupportedScheme.success, false);
     assert.equal(requestCount, 0);
   } finally {
@@ -176,6 +180,11 @@ test("validates bypass host labels for provider-wide refresh requests", () => {
   assert.equal(isSupportedBypassHostLabel("filebee"), true);
   assert.equal(isSupportedBypassHostLabel("filesdl"), true);
   assert.equal(isSupportedBypassHostLabel("drivehub"), true);
+  assert.equal(isSupportedBypassHostLabel("buzzheavier"), true);
+  assert.equal(isSupportedBypassHostLabel("hubcdn"), true);
+  assert.equal(isSupportedBypassHostLabel("gplinks"), false);
+  assert.equal(isSupportedBypassHostLabel("shortner"), false);
+  assert.equal(isSupportedBypassHostLabel("earnlink"), false);
   assert.equal(isSupportedBypassHostLabel("example"), false);
 });
 
