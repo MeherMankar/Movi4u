@@ -14,6 +14,7 @@
     "@types/libsodium-wrappers": "^0.8.2",
     "@workspace/api-zod": "workspace:*",
     "@workspace/db": "workspace:*",
+    "@workspace/imdb-kit-client": "workspace:*",
     "bcryptjs": "^3.0.2",
     "big-integer": "^1.6.52",
     "bufferutil": "^4.0.9",

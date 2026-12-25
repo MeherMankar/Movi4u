@@ -12,6 +12,8 @@ envVarGroups:
         sync: false
       - key: TMDB_API_KEY
         sync: false
+      - key: IMDBKIT_ENABLED
+        value: "true"
 
 services:
   # One container serves the website/API and Telegram bot; the userbot indexer is optional.

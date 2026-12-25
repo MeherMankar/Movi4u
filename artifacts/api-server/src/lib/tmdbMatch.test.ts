@@ -45,6 +45,29 @@ test("fuzzy-matches movie and TV typos only when one year-compatible result is c
   assert.equal(wrongYear, null);
 });
 
+test("uses IMDbKit title suggestions as a TMDB-only fallback", async () => {
+  const searchQueries: string[] = [];
+  let imdbSearchCalls = 0;
+  const match = await findBestTmdbMatch(
+    [{ query: "Interstaller", year: 2014, preferredType: "movie" }],
+    async (query, type) => {
+      searchQueries.push(`${type}:${query}`);
+      return query === "Interstellar" && type === "movie"
+        ? [{ id: 14, title: "Interstellar", release_date: "2014-11-05" }]
+        : [];
+    },
+    async (query, isSeries) => {
+      imdbSearchCalls++;
+      assert.equal(query, "Interstaller");
+      assert.equal(isSeries, false);
+      return [{ title: "Interstellar", year: 2014, type: "movie", score: 96 }];
+    },
+  );
+  assert.equal(match?.hit.id, 14);
+  assert.equal(imdbSearchCalls, 1);
+  assert.ok(searchQueries.includes("movie:Interstellar"));
+});
+
 test("does not accept an ambiguous fuzzy title or short typo", () => {
   const ambiguous = selectTmdbMatch([
     { id: 11, title: "Interstalerx", release_date: "2014-01-01" },
@@ -52,6 +75,23 @@ test("does not accept an ambiguous fuzzy title or short typo", () => {
   ], "Interstaler", "movie");
   assert.equal(ambiguous, null);
   assert.equal(scoreTmdbTitle("Upp", { id: 13, title: "Up" }), 0);
+});
+
+test("does not use IMDbKit when its top title suggestions are ambiguous", async () => {
+  const searchQueries: string[] = [];
+  const match = await findBestTmdbMatch(
+    [{ query: "Interstaler", preferredType: "movie" }],
+    async (query, type) => {
+      searchQueries.push(`${type}:${query}`);
+      return [];
+    },
+    async () => [
+      { title: "Interstellar", year: 2014, type: "movie", score: 91 },
+      { title: "Interstaler", year: 2014, type: "movie", score: 89 },
+    ],
+  );
+  assert.equal(match, null);
+  assert.ok(!searchQueries.some((query) => query.includes(":Interstellar")));
 });
 
 test("tries alternate title candidates when bypass metadata contains a generic filename", async () => {

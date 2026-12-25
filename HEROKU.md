@@ -9,8 +9,11 @@ Create the Heroku app and connect the repository:
 ```sh
 heroku create <app-name>
 heroku buildpacks:set heroku/nodejs --app <app-name>
+heroku buildpacks:add heroku/python --index 1 --app <app-name>
 heroku git:remote --app <app-name>
 ```
+
+The Python buildpack installs the pinned IMDbKit dependencies from `requirements.txt`; the Node.js buildpack remains enabled for the site and bot.
 
 Set these config vars in the Heroku Dashboard or with `heroku config:set KEY=value --app <app-name>`:
 
@@ -27,6 +30,7 @@ Set these config vars in the Heroku Dashboard or with `heroku config:set KEY=val
 | `OWNER_ID` | Numeric Telegram user ID |
 | `CALLBACK_SIGNING_SECRET` | Unique random secret |
 | `TMDB_API_KEY` | TMDB API key for metadata and title matching |
+| `IMDBKIT_ENABLED` | IMDbKit title-correction fallback; default `true`, set `false` to disable. Use only where permitted by IMDb's terms. |
 
 Generate a different secret for each secret-valued config var; for example, run this locally and set its output in Heroku:
 

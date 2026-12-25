@@ -14,6 +14,13 @@ export interface TmdbSearchQuery {
   preferredType: "movie" | "tv";
 }
 
+export interface ImdbTitleSuggestion {
+  title: string;
+  year: number | null;
+  type: "movie" | "tv" | null;
+  score: number;
+}
+
 const STOP_WORDS = new Set(["a", "an", "and", "of", "the", "to", "in"]);
 const FUZZY_MIN_SCORE = 0.8;
 const FUZZY_MIN_MARGIN = 0.04;
@@ -138,30 +145,65 @@ export function selectTmdbMatch<T extends TmdbTitleCandidate>(
 export async function findBestTmdbMatch<T extends TmdbTitleCandidate>(
   queries: TmdbSearchQuery[],
   search: (query: string, type: "movie" | "tv", year?: number) => Promise<T[]>,
+  searchImdb?: (query: string, isSeries: boolean) => Promise<ImdbTitleSuggestion[]>,
 ): Promise<{ hit: T; type: "movie" | "tv" } | null> {
-  let best: { hit: T; type: "movie" | "tv" } | null = null;
-  let bestScore = 0;
+  async function searchQueries(searchQueries: TmdbSearchQuery[]) {
+    let best: { hit: T; type: "movie" | "tv" } | null = null;
+    let bestScore = 0;
 
-  for (const candidate of queries) {
-    const types: Array<"movie" | "tv"> = candidate.preferredType === "tv"
-      ? ["tv", "movie"]
-      : ["movie", "tv"];
-    for (const type of types) {
-      const hit = selectTmdbMatch(
-        await search(candidate.query, type, candidate.year),
-        candidate.query,
-        type,
-        candidate.year,
-      );
-      if (!hit) continue;
+    for (const candidate of searchQueries) {
+      const types: Array<"movie" | "tv"> = candidate.preferredType === "tv"
+        ? ["tv", "movie"]
+        : ["movie", "tv"];
+      for (const type of types) {
+        const hit = selectTmdbMatch(
+          await search(candidate.query, type, candidate.year),
+          candidate.query,
+          type,
+          candidate.year,
+        );
+        if (!hit) continue;
 
-      const score = scoreTmdbTitle(candidate.query, hit);
-      if (score === 1) return { hit, type };
-      if (score > bestScore) {
-        best = { hit, type };
-        bestScore = score;
+        const score = scoreTmdbTitle(candidate.query, hit);
+        if (score === 1) return { hit, type };
+        if (score > bestScore) {
+          best = { hit, type };
+          bestScore = score;
+        }
       }
     }
+    return best;
   }
-  return best;
+
+  const directMatch = await searchQueries(queries);
+  if (directMatch || !searchImdb) return directMatch;
+
+  for (const query of queries) {
+    const suggestions = await searchImdb(query.query, query.preferredType === "tv");
+    const seen = new Set<string>();
+    const ranked = suggestions
+      .filter((suggestion) =>
+        suggestion.title.trim() &&
+        suggestion.score > 80 &&
+        (!query.year || !suggestion.year || suggestion.year === query.year),
+      )
+      .filter((suggestion) => {
+        const key = `${normalizeTitle(suggestion.title)}:${suggestion.year ?? ""}:${suggestion.type ?? ""}`;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      })
+      .sort((left, right) => right.score - left.score);
+    if (!ranked.length) continue;
+    if (ranked[1] && ranked[0].score - ranked[1].score < 4) continue;
+
+    const correctedQueries = ranked.slice(0, 5).map((suggestion) => ({
+      query: suggestion.title,
+      year: query.year ?? suggestion.year ?? undefined,
+      preferredType: suggestion.type ?? query.preferredType,
+    }));
+    const correctedMatch = await searchQueries(correctedQueries);
+    if (correctedMatch) return correctedMatch;
+  }
+  return null;
 }

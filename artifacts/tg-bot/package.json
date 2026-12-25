@@ -13,6 +13,7 @@
   "dependencies": {
     "@grammyjs/runner": "^2.0.3",
     "@workspace/db": "workspace:*",
+    "@workspace/imdb-kit-client": "workspace:*",
     "grammy": "^1.41.1",
     "node-fetch": "^3.3.2",
     "qrcode": "^1.5.4",

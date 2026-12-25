@@ -48,6 +48,7 @@ import { createPlaybackSession } from "@workspace/db/mongo";
 import { createHash } from "node:crypto";
 import { logger } from "../lib/logger";
 import { persistRefreshedSourceReference } from "../lib/sourceReferenceUpdate";
+import { isImdbKitEnabled, searchImdbKitCandidates } from "@workspace/imdb-kit-client";
 
 const router: IRouter = Router();
 
@@ -414,6 +415,19 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
         .slice(0, 5);
 
       if (candidates.length) {
+        const searchImdb = isImdbKitEnabled()
+          ? async (query: string, isSeries: boolean) => {
+              try {
+                return await searchImdbKitCandidates(query, { isSeries, enabled: true });
+              } catch (error) {
+                logger.warn(
+                  { err: error instanceof Error ? error.message : String(error) },
+                  "IMDbKit fallback title search failed",
+                );
+                return [];
+              }
+            }
+          : undefined;
         const match = await findBestTmdbMatch(
           candidates.map((candidate) => ({
             query: candidate.query,
@@ -421,6 +435,7 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
             preferredType: candidate.isSeries ? "tv" : mediaType,
           })),
           tmdbSearch,
+          searchImdb,
         );
         if (match) {
           tmdb = match.hit;

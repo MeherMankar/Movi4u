@@ -102,6 +102,9 @@ importers:
       '@workspace/db':
         specifier: workspace:*
         version: link:../../lib/db
+      '@workspace/imdb-kit-client':
+        specifier: workspace:*
+        version: link:../../lib/imdb-kit-client
       bcryptjs:
         specifier: ^3.0.2
         version: 3.0.3
@@ -560,6 +563,9 @@ importers:
       '@workspace/db':
         specifier: workspace:*
         version: link:../../lib/db
+      '@workspace/imdb-kit-client':
+        specifier: workspace:*
+        version: link:../../lib/imdb-kit-client
       grammy:
         specifier: ^1.41.1
         version: 1.41.1
@@ -606,6 +612,8 @@ importers:
       tsx:
         specifier: 'catalog:'
         version: 4.21.0
+
+  lib/imdb-kit-client: {}
 
   scripts:
     devDependencies:

@@ -1,0 +1,2 @@
+git+https://github.com/DreamXBotz/IMDBKit.git@90120fb2483b5b3b16b2a99cd3005c5a050c38be
+rapidfuzz>=3.9,<4

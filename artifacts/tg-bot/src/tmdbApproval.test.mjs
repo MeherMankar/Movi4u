@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { findTmdbApproval, scoreTmdbTitle } from "./tmdbApproval.mjs";
 
+process.env.IMDBKIT_ENABLED = "false";
+
 test("requires a close title match instead of accepting arbitrary TMDB results", () => {
   assert.equal(scoreTmdbTitle("Malena", { title: "Malèna" }), 1);
   assert.equal(scoreTmdbTitle("நாயகன்", { title: "நாயகன்" }), 1);
@@ -124,6 +126,54 @@ test("does not auto-select ambiguous fuzzy title candidates", async () => {
     },
   });
   assert.equal(match, null);
+});
+
+test("uses IMDbKit title suggestions as a TMDB-only fallback", async () => {
+  let imdbSearchCalls = 0;
+  const match = await findTmdbApproval("Interstaller", {
+    year: 2014,
+    apiKey: "test",
+    imdbKitEnabled: true,
+    imdbSearchFn: async (query, { isSeries }) => {
+      imdbSearchCalls++;
+      assert.equal(query, "Interstaller");
+      assert.equal(isSeries, false);
+      return [{ title: "Interstellar", year: 2014, type: "movie", score: 96 }];
+    },
+    fetchImpl: async (rawUrl) => {
+      const url = new URL(rawUrl);
+      return {
+        ok: true,
+        json: async () => ({
+          results: url.searchParams.get("query") === "Interstellar" &&
+            url.pathname.endsWith("/search/movie")
+            ? [{ id: 14, title: "Interstellar", release_date: "2014-11-05" }]
+            : [],
+        }),
+      };
+    },
+  });
+  assert.equal(match?.hit.id, 14);
+  assert.equal(imdbSearchCalls, 1);
+});
+
+test("does not auto-select close IMDbKit suggestions", async () => {
+  let correctionSearches = 0;
+  const match = await findTmdbApproval("Interstaler", {
+    apiKey: "test",
+    imdbKitEnabled: true,
+    imdbSearchFn: async () => [
+      { title: "Interstellar", year: 2014, type: "movie", score: 91 },
+      { title: "Interstaler", year: 2014, type: "movie", score: 89 },
+    ],
+    fetchImpl: async (rawUrl) => {
+      const url = new URL(rawUrl);
+      if (url.searchParams.get("query") !== "Interstaler") correctionSearches++;
+      return { ok: true, json: async () => ({ results: [] }) };
+    },
+  });
+  assert.equal(match, null);
+  assert.equal(correctionSearches, 0);
 });
 
 test("returns no approval for unmatched titles and propagates TMDB outages", async () => {

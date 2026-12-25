@@ -1,3 +1,8 @@
+import {
+  isImdbKitEnabled,
+  searchImdbKitCandidates,
+} from "@workspace/imdb-kit-client";
+
 const TMDB_BASE_URL = "https://api.themoviedb.org/3";
 const TMDB_STOP_WORDS = new Set(["a", "an", "and", "of", "the", "to", "in"]);
 const TMDB_FUZZY_MIN_SCORE = 0.8;
@@ -126,23 +131,36 @@ export class TmdbLookupError extends Error {
 
 export async function findTmdbApproval(
   query,
-  { year, isSeries = false, apiKey, fetchImpl = fetch } = {},
+  {
+    year,
+    isSeries = false,
+    apiKey,
+    fetchImpl = fetch,
+    imdbKitEnabled = isImdbKitEnabled(),
+    imdbSearchFn = searchImdbKitCandidates,
+  } = {},
 ) {
   if (!apiKey) throw new TmdbLookupError("TMDB_API_KEY is required to verify channel media.");
   if (!meaningfulTokens(query).length) return null;
 
   const types = isSeries ? ["tv", "movie"] : ["movie", "tv"];
-  async function searchTypes(filterByYear, requireExactYear = false) {
+  async function searchTypes(
+    searchQuery,
+    searchYear,
+    filterByYear,
+    requireExactYear = false,
+    selectedType,
+  ) {
     let bestMatch = null;
     let bestScore = 0;
 
-    for (const type of types) {
+    for (const type of selectedType ? [selectedType] : types) {
       const url = new URL(`${TMDB_BASE_URL}/search/${type}`);
       url.searchParams.set("api_key", apiKey);
-      url.searchParams.set("query", query);
+      url.searchParams.set("query", searchQuery);
       url.searchParams.set("language", "en-US");
-      if (year && filterByYear) {
-        url.searchParams.set(type === "tv" ? "first_air_date_year" : "year", String(year));
+      if (searchYear && filterByYear) {
+        url.searchParams.set(type === "tv" ? "first_air_date_year" : "year", String(searchYear));
       }
 
       let response;
@@ -166,22 +184,26 @@ export async function findTmdbApproval(
       const strictMatches = candidates
         .filter((hit) => {
           const matchedYear = resultYear(hit, type);
-          return strictTitleScore(query, hit) >= 0.85 &&
-            (!year || (requireExactYear ? matchedYear === year : !matchedYear || matchedYear === year));
+          return strictTitleScore(searchQuery, hit) >= 0.85 &&
+            (!searchYear ||
+              (requireExactYear ? matchedYear === searchYear : !matchedYear || matchedYear === searchYear));
         })
-        .sort((left, right) => strictTitleScore(query, right) - strictTitleScore(query, left));
+        .sort((left, right) =>
+          strictTitleScore(searchQuery, right) - strictTitleScore(searchQuery, left),
+        );
 
       let selected = strictMatches[0] ? {
         hit: strictMatches[0],
-        score: strictTitleScore(query, strictMatches[0]),
+        score: strictTitleScore(searchQuery, strictMatches[0]),
       } : null;
       if (!selected) {
         const fuzzyMatches = candidates
           .filter((hit) => {
             const matchedYear = resultYear(hit, type);
-            return !year || (requireExactYear ? matchedYear === year : !matchedYear || matchedYear === year);
+            return !searchYear ||
+              (requireExactYear ? matchedYear === searchYear : !matchedYear || matchedYear === searchYear);
           })
-          .map((hit) => ({ hit, score: fuzzyTitleScore(query, hit) }))
+          .map((hit) => ({ hit, score: fuzzyTitleScore(searchQuery, hit) }))
           .filter(({ score }) => score > TMDB_FUZZY_MIN_SCORE)
           .sort((left, right) => right.score - left.score);
         if (
@@ -201,7 +223,66 @@ export async function findTmdbApproval(
     return bestMatch;
   }
 
-  const yearFilteredMatch = await searchTypes(true);
-  if (yearFilteredMatch || !year) return yearFilteredMatch;
-  return searchTypes(false, true);
+  const yearFilteredMatch = await searchTypes(query, year, Boolean(year));
+  if (yearFilteredMatch) return yearFilteredMatch;
+  if (year) {
+    const unfilteredMatch = await searchTypes(query, year, false, true);
+    if (unfilteredMatch) return unfilteredMatch;
+  }
+  if (!imdbKitEnabled) return null;
+
+  let suggestions;
+  try {
+    suggestions = await imdbSearchFn(query, { isSeries, enabled: true });
+  } catch (error) {
+    console.warn(`[TMDB] IMDbKit title fallback failed: ${error?.message || error}`);
+    return null;
+  }
+
+  const seen = new Set();
+  const ranked = suggestions
+    .filter((suggestion) =>
+      typeof suggestion?.title === "string" &&
+      suggestion.title.trim() &&
+      suggestion.score > 80 &&
+      (!year || !suggestion.year || suggestion.year === year),
+    )
+    .filter((suggestion) => {
+      const key = [
+        normalizeTitle(suggestion.title),
+        suggestion.year ?? "",
+        suggestion.type ?? "",
+      ].join(":");
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .sort((left, right) => right.score - left.score)
+    .slice(0, 5);
+  if (!ranked.length) return null;
+  if (ranked[1] && ranked[0].score - ranked[1].score < 4) return null;
+
+  for (const suggestion of ranked) {
+    const suggestionYear = Number(suggestion.year) || undefined;
+    const searchYear = year ?? suggestionYear;
+    const match = await searchTypes(
+      suggestion.title,
+      searchYear,
+      Boolean(searchYear),
+      false,
+      suggestion.type || undefined,
+    );
+    if (match) return match;
+    if (searchYear) {
+      const exactYearMatch = await searchTypes(
+        suggestion.title,
+        searchYear,
+        false,
+        true,
+        suggestion.type || undefined,
+      );
+      if (exactYearMatch) return exactYearMatch;
+    }
+  }
+  return null;
 }
