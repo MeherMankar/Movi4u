@@ -21,17 +21,25 @@
 import { Router, type IRouter } from "express";
 import { z } from "zod";
 import { fzSearchAndBypass, fzConfigured } from "../lib/fzbypassClient";
-import { bypassUrl } from "../lib/bypassClient";
+import { bypassUrl, isBypassResolverUrl, type BypassLink } from "../lib/bypassClient";
+import { resolveBypassLinks } from "../lib/bypassResolution";
 import {
   getMediaItemByTmdbId,
   upsertMediaItem,
   createMediaSource,
   findMediaSourceByReference,
   getMediaSourcesByMediaId,
+  updateMediaSource,
   isDuplicateKeyError,
 } from "@workspace/db/mongo";
-import { DirectMediaAdapter } from "../lib/sourceAdapters";
-import { extractVideoQuality, extractLanguage } from "../lib/sourceMetadata";
+import { assertPublicDestination, DirectMediaAdapter } from "../lib/sourceAdapters";
+import {
+  extractLanguage,
+  extractReleaseSource,
+  extractReportedFileSize,
+  extractVideoContainer,
+  extractVideoQuality,
+} from "../lib/sourceMetadata";
 import { logger } from "../lib/logger";
 
 const router: IRouter = Router();
@@ -84,7 +92,13 @@ router.get("/on-demand", async (req, res) => {
       s.isActive !== false && s.isAvailable !== false &&
       (!s.expiresAt || new Date(String(s.expiresAt)).getTime() > Date.now())
     );
-    if (active.length > 0) {
+    const hasUnverifiedResolverPages = active.some((source) =>
+      source.provider === "direct" &&
+      source.isResolvedDdl !== true &&
+      typeof source.sourceReference === "string" &&
+      isBypassResolverUrl(source.sourceReference)
+    );
+    if (active.length > 0 && !hasUnverifiedResolverPages) {
       res.json({
         status: "found",
         media: { id: existing.id, tmdbId: existing.tmdbId, mediaType: existing.mediaType, title: existing.title, posterPath: existing.posterPath ?? null },
@@ -119,14 +133,13 @@ router.get("/on-demand", async (req, res) => {
     logger.warn({ err: (err as Error).message, tmdbId }, "[on-demand] FZBypass search failed");
   }
 
-  // 4. Collect valid direct links
+  // 4. Resolve all site and mirror URLs to validated direct-media links.
   const adapter = new DirectMediaAdapter();
-  const allLinks: Array<{ url: string; site: string; pageUrl: string; label?: string; quality?: string; language?: string }> = [];
+  const roots: BypassLink[] = [];
 
   for (const result of fzResults) {
     if (!result.ok) {
       logger.warn({ site: result.site, error: result.error }, "[on-demand] site bypass failed");
-      // Still store the page URL — VexoraBypassBot /bypass will resolve it at playback time
     } else {
       logger.info({ site: result.site, linkCount: result.links.length }, "[on-demand] site bypass ok");
     }
@@ -137,45 +150,70 @@ router.get("/on-demand", async (req, res) => {
       for (const ll of result.link_labels) labelMap.set(ll.url, ll.label ?? "");
     }
 
-    // Collect intermediate hub links from successful bypasses
-    for (const link of result.links) {
-      if (adapter.canResolve(link) && !allLinks.some(l => l.url === link)) {
-        const rawLabel = labelMap.get(link) ?? "";
-        const quality = extractVideoQuality(rawLabel) ?? extractVideoQuality(result.title) ?? undefined;
-        const language = extractLanguage(rawLabel, result.title) ?? undefined;
-        allLinks.push({ url: link, site: result.site, pageUrl: result.page_url, label: rawLabel || result.title || undefined, quality, language });
-      }
+    for (const candidateUrl of result.ok ? result.links : []) {
+      if (!adapter.canResolve(candidateUrl)) continue;
+      const rawLabel = labelMap.get(candidateUrl) ?? "";
+      const size = rawLabel.match(/\b\d+(?:\.\d+)?\s*(?:bytes?|b|kib|kb|mib|mb|gib|gb|tib|tb)\b/i)?.[0];
+      roots.push({
+        url: candidateUrl,
+        name: rawLabel || result.title,
+        fileName: extractVideoContainer(rawLabel) ? rawLabel : undefined,
+        size,
+        quality: extractVideoQuality(rawLabel, result.title) ?? undefined,
+        sourcePageUrl: result.page_url,
+        sourceSite: result.site,
+        releaseSource: extractReleaseSource(rawLabel, result.title) ?? undefined,
+      });
     }
 
-    // Always store the page URL itself as a provider-page source (resolved at playback)
-    if (result.page_url && adapter.canResolve(result.page_url) && !allLinks.some(l => l.url === result.page_url)) {
-      allLinks.push({
+    if (result.page_url && adapter.canResolve(result.page_url)) {
+      roots.push({
         url: result.page_url,
-        site: result.site,
-        pageUrl: result.page_url,
-        label: result.site,
+        name: result.title,
         quality: extractVideoQuality(result.title) ?? undefined,
-        language: extractLanguage(result.title) ?? undefined,
+        sourcePageUrl: result.page_url,
+        sourceSite: result.site,
+        releaseSource: extractReleaseSource(result.title) ?? undefined,
       });
     }
   }
 
-  // 5. Second-pass bypass on page URLs via betafiles API
-  const topPages = fzResults.slice(0, 2).map(r => r.page_url);
-  await Promise.allSettled(topPages.map(async (pageUrl) => {
-    try {
-      const bypassed = await bypassUrl(pageUrl);
-      if (bypassed.success) {
-        for (const link of bypassed.links) {
-          if (adapter.canResolve(link.url) && !allLinks.some(l => l.url === link.url)) {
-            allLinks.push({ url: link.url, site: "bypass", pageUrl, label: link.name });
-          }
-        }
-      }
-    } catch { /* ignore */ }
-  }));
+  const bypassResolution = await resolveBypassLinks(roots, {
+    bypass: (url) => bypassUrl(url),
+    ensurePublic: (url) => assertPublicDestination(url),
+    resolveDirect: async (url, quality) => {
+      const source = await adapter.resolve(url, quality);
+      return adapter.validate(source);
+    },
+    maxDepth: 5,
+    maxUrls: 120,
+  });
+  const allLinks = bypassResolution.resolved.map(({ link, validation }) => {
+    const filename = link.fileName ||
+      (link.name && extractVideoContainer(link.name) ? link.name : undefined);
+    const reportedSize = extractReportedFileSize(link.size, link.name, filename);
+    const validatedSize = Number(validation.source.metadata.fileSize);
+    return {
+      url: link.url,
+      pageUrl: link.sourcePageUrl || "",
+      site: link.sourceSite || "",
+      label: link.name || "",
+      quality: extractVideoQuality(link.quality, filename, link.name) ?? undefined,
+      language: extractLanguage(filename, link.name) ?? undefined,
+      fileSize: reportedSize ??
+        (Number.isSafeInteger(validatedSize) && validatedSize > 0 ? validatedSize : undefined),
+      originalFilename: filename,
+      container: extractVideoContainer(filename, link.name) ?? undefined,
+      releaseSource: link.releaseSource ||
+        extractReleaseSource(filename, link.name) || undefined,
+    };
+  });
 
-  logger.info({ tmdbId, totalLinks: allLinks.length }, "[on-demand] total links after bypass");
+  logger.info({
+    tmdbId,
+    resolvedLinks: allLinks.length,
+    failedLinks: bypassResolution.failed.length,
+  }, "[on-demand] nested bypass resolution complete");
 
   if (!allLinks.length) {
     res.json({ status: "not_found", message: "No playable sources found." });
@@ -206,17 +244,37 @@ router.get("/on-demand", async (req, res) => {
   // 7. Save sources
   let savedCount = 0;
   for (const link of allLinks) {
-    if (await findMediaSourceByReference("direct", link.url)) { savedCount++; continue; }
+    const existingSource = await findMediaSourceByReference("direct", link.url);
+    if (existingSource) {
+      if (String(existingSource.mediaId) === mediaId && existingSource.isResolvedDdl !== true) {
+        await updateMediaSource(String(existingSource.id), {
+          isResolvedDdl: true,
+          originUrl: link.pageUrl || existingSource.originUrl,
+          label: [link.releaseSource, link.site].filter(Boolean).join(" - ") || link.label || null,
+          quality: link.quality ?? existingSource.quality ?? null,
+          resolution: link.quality ?? existingSource.resolution ?? null,
+          language: link.language ?? existingSource.language ?? null,
+          fileSize: link.fileSize ?? existingSource.fileSize ?? null,
+          originalFilename: link.originalFilename ?? existingSource.originalFilename ?? null,
+          container: link.container ?? existingSource.container ?? null,
+          format: link.releaseSource ?? existingSource.format ?? null,
+        });
+      }
+      savedCount++;
+      continue;
+    }
     try {
       await createMediaSource({
         mediaId, provider: "direct", sourceType: "direct_https", sourceReference: link.url,
-        originUrl: link.pageUrl, label: link.label ?? link.site ?? null,
+        originUrl: link.pageUrl, isResolvedDdl: true,
+        label: [link.releaseSource, link.site].filter(Boolean).join(" - ") || link.label || null,
         quality: link.quality ?? null, language: link.language ?? null,
-        container: null, mimeType: null, fileSize: null, duration: null,
+        container: link.container ?? null, mimeType: null, fileSize: link.fileSize ?? null, duration: null,
+        originalFilename: link.originalFilename ?? null,
         isActive: true, isAvailable: true, status: "available", supportsRange: false,
         streamable: isStreamable(link.url), expiresAt: null,
         audioLanguages: link.language ? [link.language] : [],
-        subtitleLanguages: [], format: null, resolution: link.quality ?? null,
+        subtitleLanguages: [], format: link.releaseSource ?? null, resolution: link.quality ?? null,
       });
       savedCount++;
     } catch (err) {

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 
 const previousBypassKey = process.env.BYPASS_API_KEY;
 process.env.BYPASS_API_KEY = "test-key";
-const { bypassUrl, isSupportedBypassHostLabel } = await import("./bypassClient");
+const { bypassUrl, isSupportedBypassHostLabel, isBypassResolverUrl } = await import("./bypassClient");
 if (previousBypassKey === undefined) delete process.env.BYPASS_API_KEY;
 else process.env.BYPASS_API_KEY = previousBypassKey;
 
@@ -209,6 +209,8 @@ test("validates bypass host labels for provider-wide refresh requests", () => {
   assert.equal(isSupportedBypassHostLabel("shortner"), false);
   assert.equal(isSupportedBypassHostLabel("earnlink"), false);
   assert.equal(isSupportedBypassHostLabel("example"), false);
+  assert.equal(isBypassResolverUrl("https://www.vegamoviez.example/movie"), true);
+  assert.equal(isBypassResolverUrl("https://cdn.example/video.mkv"), false);
 });
 
 test("includes a bounded upstream response detail for non-JSON failures", async () => {

@@ -22,6 +22,7 @@ import {
   upsertMediaItem,
   createMediaSource,
   findMediaSourceByReference,
+  updateMediaSource,
   getMediaSourcesByMediaId,
   getMediaItemByTmdbId,
   deleteMediaItem,
@@ -330,13 +331,20 @@ async function runSearchJob(query: string, year: string, type: "movie" | "tv", j
       const mediaId = String(mediaItem.id);
 
       for (const link of group.links) {
-        if (await findMediaSourceByReference("direct", link.url)) continue;
+        const existingSource = await findMediaSourceByReference("direct", link.url);
+        if (existingSource) {
+          if (existingSource.isResolvedDdl !== true) {
+            await updateMediaSource(String(existingSource.id), { isResolvedDdl: true });
+          }
+          continue;
+        }
         try {
           await createMediaSource({
             mediaId,
             provider: "direct",
             sourceType: "direct_https",
             sourceReference: link.url,
+            isResolvedDdl: true,
             originUrl: link.originUrl || group.pageUrl,
             label: link.label || group.site || null,
             quality: link.quality ?? null,

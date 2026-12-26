@@ -161,6 +161,10 @@ function isSupportedBypassUrl(rawUrl: string): boolean {
   }
 }
 
+export function isBypassResolverUrl(rawUrl: string): boolean {
+  return isSupportedBypassUrl(rawUrl);
+}
+
 /**
  * Normalises the raw `data.links` field, which varies by service:
  *   - Array of { url, name, size } objects  (most services)

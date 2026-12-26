@@ -1,5 +1,6 @@
 import { Router, type IRouter } from "express";
 import { findSourceAdapter } from "../lib/sourceResolver";
+import { isBypassResolverUrl } from "../lib/bypassClient";
 import {
   savePlaybackProgress,
   getPlaybackHistory,
@@ -127,13 +128,19 @@ function safeSource(source: Record<string, unknown>) {
   const providerPageResolvable = source.provider === "direct" &&
     typeof source.sourceReference === "string" &&
     requiresProviderPageResolution(source.sourceReference);
+  const unverifiedBypassPage = source.provider === "direct" &&
+    source.isResolvedDdl !== true &&
+    typeof source.sourceReference === "string" &&
+    isBypassResolverUrl(source.sourceReference);
   const telegramStreamingEnabled = canStreamTelegramSource(source);
   const telegramUrl = sourceTelegramUrl(source);
   const isTelegramBotLink = source.provider === "direct" && telegramUrl !== null;
   const refreshableDirectSource = source.provider === "direct" &&
     !isTelegramBotLink &&
     canRefreshSourceReference(source);
-  const supportsStreaming = source.provider === "telegram"
+  const supportsStreaming = unverifiedBypassPage
+    ? false
+    : source.provider === "telegram"
     ? telegramStreamingEnabled
     : providerPageResolvable
     ? true
@@ -145,6 +152,8 @@ function safeSource(source: Record<string, unknown>) {
     ? source.supportsStreaming
     : null;
   const streamable = isTelegramBotLink
+    ? false
+    : unverifiedBypassPage
     ? false
     : refreshableDirectSource
     ? true
@@ -207,6 +216,12 @@ router.get("/media/by-tmdb/:tmdbId/:mediaType", async (req, res) => {
     media: { id: media.id, tmdbId: media.tmdbId, mediaType: media.mediaType, title: media.title },
     sources: sources
       .filter((source) => source.isActive !== false)
+      .filter((source) => !(
+        source.provider === "direct" &&
+        source.isResolvedDdl !== true &&
+        typeof source.sourceReference === "string" &&
+        isBypassResolverUrl(source.sourceReference)
+      ))
       .filter((source) =>
         (source.isAvailable !== false &&
           (!source.expiresAt || new Date(String(source.expiresAt)).getTime() > Date.now())) ||
@@ -684,6 +699,12 @@ router.get("/media/:mediaId/sources", async (req, res) => {
     sources: sources
       .filter((source) =>
         source.isActive !== false &&
+        !(
+          source.provider === "direct" &&
+          source.isResolvedDdl !== true &&
+          typeof source.sourceReference === "string" &&
+          isBypassResolverUrl(source.sourceReference)
+        ) &&
         ((source.isAvailable !== false &&
           (!source.expiresAt || new Date(String(source.expiresAt)).getTime() > now)) ||
           (source.provider === "direct" && canRefreshSourceReference(source))),
@@ -698,6 +719,12 @@ router.get("/playback/:mediaId/sources", async (req, res) => {
   res.json({
     sources: sources
       .filter((source) => source.isActive !== false)
+      .filter((source) => !(
+        source.provider === "direct" &&
+        source.isResolvedDdl !== true &&
+        typeof source.sourceReference === "string" &&
+        isBypassResolverUrl(source.sourceReference)
+      ))
       .filter((source) =>
         (source.isAvailable !== false &&
           (!source.expiresAt || new Date(String(source.expiresAt)).getTime() > Date.now())) ||
