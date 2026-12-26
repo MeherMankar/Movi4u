@@ -158,6 +158,25 @@ test("posts channel links to the authenticated API ingest endpoint", async () =>
   assert.deepEqual(result, { skipped: false, title: "Movie", bypassService: "test-host" });
 });
 
+test("truncates long Telegram captions to the API title-hint limit", async () => {
+  let requestBody;
+  await ingestChannelLink("https://files.example/movie", {
+    apiBaseUrl: "http://127.0.0.1:8080/api",
+    botIngestKey: "test-key",
+    titleHint: "A".repeat(1500),
+    fetchImpl: async (_url, options) => {
+      requestBody = JSON.parse(options.body);
+      return {
+        ok: true,
+        status: 201,
+        json: async () => ({ media: { title: "Movie" } }),
+      };
+    },
+  });
+
+  assert.equal(requestBody.titleHint.length, 1000);
+});
+
 test("sends every embedded link in a message to the authenticated API", async () => {
   const text = "Nakhrewaalii (2024)\nDriveHub: Click Here; HubDrive: Click Here";
   const firstLabelOffset = text.indexOf("Click Here");
