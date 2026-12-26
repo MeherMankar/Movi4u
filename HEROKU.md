@@ -15,6 +15,8 @@ heroku git:remote --app <app-name>
 
 The Python buildpack installs the pinned IMDbKit dependencies from `requirements.txt`; the Node.js buildpack remains enabled for the site and bot.
 
+Verify the configured buildpacks with `heroku buildpacks --app <app-name>`; `heroku/python` must be listed before `heroku/nodejs`. If logs report `spawn python3 ENOENT`, the Python buildpack is missing or its interpreter is not on the dyno `PATH`. The IMDbKit bridge tries `IMDBKIT_PYTHON_COMMAND`, `PYTHON`, and the standard `python3`/`python` commands; when using a custom interpreter path, set `IMDBKIT_PYTHON_COMMAND` to that executable.
+
 Set these config vars in the Heroku Dashboard or with `heroku config:set KEY=value --app <app-name>`:
 
 | Config var | Value |
