@@ -5,11 +5,39 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import {
   connectUserbotClient,
+  createLazyUserbotClient,
   decryptUserbotSession,
   encryptUserbotSession,
   isDuplicateUserbotSessionError,
   loadUserbotSession,
 } from "./userbotSession.mjs";
+
+test("loads the indexer userbot client only when a job requests it", async () => {
+  let connections = 0;
+  const getClient = createLazyUserbotClient(async () => {
+    connections++;
+    return { connected: true };
+  });
+
+  assert.equal(connections, 0);
+  const firstClient = await getClient();
+  const secondClient = await getClient();
+
+  assert.equal(connections, 1);
+  assert.equal(firstClient, secondClient);
+});
+
+test("retries lazy userbot initialization after no session is available", async () => {
+  let attempts = 0;
+  const getClient = createLazyUserbotClient(async () => {
+    attempts++;
+    return attempts === 1 ? null : { connected: true };
+  });
+
+  assert.equal(await getClient(), null);
+  assert.ok(await getClient());
+  assert.equal(attempts, 2);
+});
 
 test("detects Telegram duplicate authorization-key errors", () => {
   assert.equal(isDuplicateUserbotSessionError("406 AUTH_KEY_DUPLICATED"), true);

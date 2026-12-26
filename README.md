@@ -57,7 +57,7 @@ Users can search indexed titles with `/search` in a private bot chat and choose 
 
 Most settings have built-in defaults and are intentionally omitted from `.env.example`. Set advanced variables such as a custom Bot API URL, userbot session, upload channel, or rate/timeout limits only when you need those features. Render supplies the port and public URL and generates its production secrets.
 
-When the optional userbot indexer is configured, it checks approved channel history every 15 minutes by default. Change `INDEXER_AUTO_SCAN_INTERVAL_MS` to adjust the interval in milliseconds. Bot API indexing of new posts runs independently of that schedule.
+When the optional userbot indexer is configured, it checks approved channel history every 15 minutes by default. It reads the saved userbot session and connects only when there is an indexing job to process; Bot API indexing of new posts remains independent. Change `INDEXER_AUTO_SCAN_INTERVAL_MS` to adjust the interval in milliseconds.
 
 ## Local development
 

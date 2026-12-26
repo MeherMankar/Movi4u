@@ -15,6 +15,23 @@ export function isDuplicateUserbotSessionError(error) {
         message.includes("simultaneously")));
 }
 
+export function createLazyUserbotClient(connectClient) {
+  let clientPromise;
+  return async function getClient() {
+    if (!clientPromise) {
+      clientPromise = Promise.resolve()
+        .then(connectClient)
+        .catch((error) => {
+          clientPromise = undefined;
+          throw error;
+        });
+    }
+    const client = await clientPromise;
+    if (!client) clientPromise = undefined;
+    return client;
+  };
+}
+
 export async function connectUserbotClient(createClient, {
   maxRetries = 0,
   initialRetryDelayMs = 30_000,

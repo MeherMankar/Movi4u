@@ -9,7 +9,11 @@ import { parseFileName, semanticKey } from "./fileParser.mjs";
 import { findTmdbApproval, TmdbLookupError } from "./tmdbApproval.mjs";
 import { isCamOrTheaterPrint } from "./sourceMetadata.mjs";
 import { createAutoScanJob, getAutoScanCandidates } from "./indexingScheduler.mjs";
-import { connectUserbotClient, loadUserbotSession } from "./userbotSession.mjs";
+import {
+  connectUserbotClient,
+  createLazyUserbotClient,
+  loadUserbotSession,
+} from "./userbotSession.mjs";
 import { waitForTelegramSessionStartup } from "@workspace/db/telegramSessionStartup";
 import {
   initializeMongoDatabase,
@@ -74,6 +78,40 @@ if (!Number.isSafeInteger(autoScanIntervalMs) || autoScanIntervalMs < 1000) {
 let stopping = false;
 let activeJobLease = null;
 let client = null;
+let waitingForUserbotSessionLogged = false;
+
+const getUserbotClient = createLazyUserbotClient(async () => {
+  const session = await loadUserbotSession(
+    configuredSession,
+    userbotSessionFile,
+    userbotSessionPersistence,
+  );
+  if (!session) {
+    if (!waitingForUserbotSessionLogged) {
+      console.log("[indexer] waiting for owner to sign in with /login");
+      waitingForUserbotSessionLogged = true;
+    }
+    return null;
+  }
+
+  client = await connectUserbotClient(
+    () => new TelegramClient(new StringSession(session), apiId, apiHash, {
+      connectionRetries: 5,
+      retryDelay: 1000,
+    }),
+    {
+      maxRetries: 5,
+      shouldStop: () => stopping,
+      onRetry: ({ retries, delayMs }) => {
+        console.warn(
+          `[indexer] Telegram rejected a duplicate session during startup; retrying in ${Math.round(delayMs / 1000)}s (${retries}/5)`,
+        );
+      },
+    },
+  );
+  if (client) waitingForUserbotSessionLogged = false;
+  return client;
+});
 
 async function queueAutomaticScans() {
   const [channels, jobs] = await Promise.all([getAllChannels(), getIndexingJobs(500)]);
@@ -349,43 +387,9 @@ async function scanJob(job) {
   }
 }
 
-async function waitForUserbotSession() {
-  let waitingLogged = false;
-  while (!stopping) {
-    const session = await loadUserbotSession(configuredSession, userbotSessionFile, userbotSessionPersistence);
-    if (session) return session;
-    if (!waitingLogged) {
-      console.log("[indexer] waiting for owner to sign in with /login");
-      waitingLogged = true;
-    }
-    await new Promise((resolve) => setTimeout(resolve, pollInterval));
-  }
-  return "";
-}
-
 async function main() {
   await initializeMongoDatabase();
   await recoverStaleIndexingJobs();
-  const session = await waitForUserbotSession();
-  if (!session || stopping) return;
-  client = await connectUserbotClient(
-    () => new TelegramClient(new StringSession(session), apiId, apiHash, {
-      connectionRetries: 5,
-      retryDelay: 1000,
-    }),
-    {
-      maxRetries: 5,
-      shouldStop: () => stopping,
-      onRetry: ({ retries, delayMs }) => {
-        console.warn(
-          `[indexer] Telegram rejected a duplicate session during startup; retrying in ${Math.round(delayMs / 1000)}s (${retries}/5)`,
-        );
-      },
-    },
-  );
-  if (!client || stopping) return;
-  console.log(`[indexer] ${workerId} connected`);
-
   let nextAutoScanAt = 0;
   while (!stopping) {
     await recoverStaleIndexingJobs();
@@ -402,14 +406,42 @@ async function main() {
       await new Promise((resolve) => setTimeout(resolve, pollInterval));
       continue;
     }
+    const jobId = String(job.id);
+    const leaseToken = String(job.leaseToken);
+    activeJobLease = { jobId, leaseToken };
+    let connectionHeartbeatTimer;
     try {
+      if (!client) {
+        connectionHeartbeatTimer = setInterval(() => {
+          heartbeatIndexingJob(jobId, leaseToken, {})
+            .then((renewedJob) => {
+              if (!renewedJob) console.warn("[indexer] lost the job lease while connecting to Telegram");
+            })
+            .catch((error) => {
+              console.warn("[indexer] job lease heartbeat failed while connecting to Telegram:", error?.message || error);
+            });
+        }, heartbeatMs);
+        connectionHeartbeatTimer.unref?.();
+        const connectedClient = await getUserbotClient();
+        clearInterval(connectionHeartbeatTimer);
+        connectionHeartbeatTimer = undefined;
+        if (!connectedClient) {
+          await releaseIndexingJob(jobId, leaseToken, "queued");
+          activeJobLease = null;
+          await new Promise((resolve) => setTimeout(resolve, pollInterval));
+          continue;
+        }
+        console.log(`[indexer] ${workerId} connected`);
+      }
       await scanJob(job);
     } catch (error) {
+      clearInterval(connectionHeartbeatTimer);
       const message = error instanceof Error ? error.message : "Unknown indexing error";
-      await failIndexingJob(String(job.id), message).catch(() => {});
-      await releaseIndexingJob(String(job.id), String(job.leaseToken), "failed").catch(() => {});
+      await failIndexingJob(jobId, message).catch(() => {});
+      await releaseIndexingJob(jobId, leaseToken, "failed").catch(() => {});
       const channel = await getChannelById(String(job.channelId)).catch(() => null);
       if (channel) await setChannelIndexingStatus(String(channel.id), "failed", message).catch(() => {});
+      activeJobLease = null;
       await new Promise((resolve) => setTimeout(resolve, pollInterval));
     }
   }
