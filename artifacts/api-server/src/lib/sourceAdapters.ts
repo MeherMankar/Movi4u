@@ -426,6 +426,14 @@ export class DirectMediaAdapter implements MediaSourceAdapter {
         contentType.startsWith("video/") ||
         contentType === "application/octet-stream";
       if (!browserCompatible) return { status: "unsupported", source };
+      const contentRange = response.headers.get("content-range");
+      const rangeTotal = contentRange?.match(/\/(\d+)$/)?.[1];
+      const contentLength = response.headers.get("content-length");
+      const reportedSize = rangeTotal
+        ? Number(rangeTotal)
+        : response.status === 206
+        ? NaN
+        : Number(contentLength);
 
       return {
         status: "available",
@@ -439,6 +447,9 @@ export class DirectMediaAdapter implements MediaSourceAdapter {
           metadata: {
             ...source.metadata,
             contentLength: response.headers.get("content-length"),
+            fileSize: Number.isSafeInteger(reportedSize) && reportedSize > 0
+              ? reportedSize
+              : source.metadata.fileSize,
             acceptedRanges: response.headers.get("accept-ranges"),
           },
         },

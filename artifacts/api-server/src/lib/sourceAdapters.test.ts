@@ -176,6 +176,7 @@ test("direct adapter validates with a bounded Range GET", async () => {
       headers: {
         "content-type": "video/mp4",
         "content-length": "1",
+        "content-range": "bytes 0-0/12345",
         "accept-ranges": "bytes",
       },
     });
@@ -195,6 +196,7 @@ test("direct adapter validates with a bounded Range GET", async () => {
     assert.equal(requestRange, "bytes=0-0");
     assert.equal(result.status, "available");
     assert.equal(result.source.supportsRange, true);
+    assert.equal(result.source.metadata.fileSize, 12345);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -225,6 +227,7 @@ test("direct adapter falls back to ordinary GET when Range is rejected", async (
     assert.equal(requestCount, 2);
     assert.equal(result.status, "available");
     assert.equal(result.source.supportsRange, false);
+    assert.equal(result.source.metadata.fileSize, 100);
   } finally {
     globalThis.fetch = originalFetch;
   }

@@ -204,6 +204,7 @@ test("validates bypass host labels for provider-wide refresh requests", () => {
   assert.equal(isSupportedBypassHostLabel("greenmotors"), true);
   assert.equal(isSupportedBypassHostLabel("buzzheavier"), true);
   assert.equal(isSupportedBypassHostLabel("hubcdn"), true);
+  assert.equal(isSupportedBypassHostLabel("movies4u"), true);
   assert.equal(isSupportedBypassHostLabel("gplinks"), false);
   assert.equal(isSupportedBypassHostLabel("shortner"), false);
   assert.equal(isSupportedBypassHostLabel("earnlink"), false);

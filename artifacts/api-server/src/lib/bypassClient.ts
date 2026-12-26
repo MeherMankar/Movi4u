@@ -26,6 +26,10 @@ export interface BypassLink {
   fileName?: string;
   size?: string;
   quality?: string;
+  sourcePageUrl?: string;
+  sourceSite?: string;
+  sourceGroupKey?: string;
+  releaseSource?: string;
 }
 
 export interface BypassResult {
@@ -121,6 +125,7 @@ const BYPASS_SERVICE_HOST_LABELS = new Set([
   "gofile",
   "krakenfiles",
   "mediafire",
+  "movies4u",
   "oladrive",
   "pixeldrain",
   "streamtape",
@@ -275,6 +280,7 @@ async function bypassUrlViaFZBot(url: string, opts: BypassOptions = {}): Promise
   //   b) HTML with <a href="url"> tags (scrapers like drivehub, vegamoviez, extraflix)
   const resultRaw = typeof raw.result === "string" ? raw.result : "";
   const urlSet = new Set<string>();
+  const links: BypassLink[] = [];
 
   // Strategy 1: bare URLs on lines
   for (const line of resultRaw.split("\n")) {
@@ -283,10 +289,25 @@ async function bypassUrlViaFZBot(url: string, opts: BypassOptions = {}): Promise
   }
 
   // Strategy 2: href="..." in HTML output
-  const hrefPattern = /href="(https?:\/\/[^"]+)"/g;
+  const hrefPattern = /<a\b[^>]*href=["'](https?:\/\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
   let hm: RegExpExecArray | null;
   while ((hm = hrefPattern.exec(resultRaw)) !== null) {
-    urlSet.add(hm[1]);
+    const url = hm[1];
+    if (urlSet.has(url)) continue;
+    urlSet.add(url);
+    const preceding = resultRaw.slice(Math.max(0, hm.index - 500), hm.index);
+    const boldLabels = [...preceding.matchAll(/<b\b[^>]*>([^<]{2,200})<\/b>/gi)];
+    const boldLabel = boldLabels[boldLabels.length - 1]?.[1]?.replace(/&amp;/gi, "&").trim();
+    const anchorLabel = hm[2]
+      .replace(/<[^>]*>/g, " ")
+      .replace(/&amp;/gi, "&")
+      .replace(/\s+/g, " ")
+      .trim();
+    links.push({
+      url,
+      name: boldLabel || anchorLabel || undefined,
+      quality: (boldLabel || anchorLabel).match(/\b(?:2160p|1440p|1080p|720p|480p|360p|4k)\b/i)?.[0],
+    });
   }
 
   // Strategy 3: single URL as entire result
@@ -294,7 +315,9 @@ async function bypassUrlViaFZBot(url: string, opts: BypassOptions = {}): Promise
     urlSet.add(resultRaw.trim());
   }
 
-  const links: BypassLink[] = [...urlSet].map(u => ({ url: u }));
+  if (links.length === 0) {
+    links.push(...[...urlSet].map((url) => ({ url })));
+  }
 
   return {
     success: true,
@@ -409,6 +432,7 @@ const FZ_PRIMARY_HOST_LABELS = new Set([
   "skymovieshd", "toonworld4all", "vegamoviez", "hdhub4u",
   "hdwebmovies", "bollyflix", "filmyfly", "4khdhub",
   "nexdrive", "gdflix", "hubcloud", "uploadhub",
+  "movies4u",
 ]);
 
 function isFzPrimaryUrl(rawUrl: string): boolean {

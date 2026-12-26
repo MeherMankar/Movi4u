@@ -72,6 +72,42 @@ test("follows multiple intermediate host pages until each direct link is found",
   assert.deepEqual(result.failed, []);
 });
 
+test("carries search-site provenance and release metadata through nested bypasses", async () => {
+  const result = await resolveBypassLinks(
+    [{
+      url: "https://index.example/movie",
+      name: "Movie.1080p.AMZN.WEB-DL.mkv",
+      quality: "1080p",
+      size: "2.5 GB",
+      sourcePageUrl: "https://movies4u.example/movie",
+      sourceSite: "Movies4u",
+      sourceGroupKey: "movie|2024",
+      releaseSource: "WEB-DL - Amazon",
+    }],
+    {
+      ensurePublic: async (url) => new URL(url),
+      resolveDirect: async (url) => directResult(
+        url,
+        url.endsWith(".mkv") ? "available" : "unsupported",
+      ),
+      bypass: async () => ({
+        success: true,
+        service: "mirror",
+        links: [{ url: "https://cdn.example/Movie.1080p.mkv" }],
+        executionTime: "",
+      }),
+    },
+  );
+
+  assert.equal(result.resolved.length, 1);
+  assert.equal(result.resolved[0].link.quality, "1080p");
+  assert.equal(result.resolved[0].link.size, "2.5 GB");
+  assert.equal(result.resolved[0].link.sourcePageUrl, "https://movies4u.example/movie");
+  assert.equal(result.resolved[0].link.sourceSite, "Movies4u");
+  assert.equal(result.resolved[0].link.sourceGroupKey, "movie|2024");
+  assert.equal(result.resolved[0].link.releaseSource, "WEB-DL - Amazon");
+});
+
 test("stops cyclic links and enforces a maximum bypass depth", async () => {
   const result = await resolveBypassLinks(
     [{ url: "https://page.example/one" }],

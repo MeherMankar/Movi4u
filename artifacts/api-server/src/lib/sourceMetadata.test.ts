@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import {
   extractVideoContainer,
   extractVideoQuality,
+  extractReportedFileSize,
+  extractReleaseSource,
   isCamOrTheaterPrint,
   parseReportedFileSize,
   rankVideoQualityLinks,
@@ -16,10 +18,26 @@ test("parses reported byte and unit-based file sizes", () => {
   assert.equal(parseReportedFileSize("**3.89GB**"), Math.round(3.89 * 1024 ** 3));
 });
 
+test("extracts file sizes embedded in link labels or filenames", () => {
+  assert.equal(extractReportedFileSize("1080p WEB-DL - 3.89 GB"), Math.round(3.89 * 1024 ** 3));
+  assert.equal(extractReportedFileSize("Movie.720p.700MiB.mkv"), 700 * 1024 ** 2);
+  assert.equal(extractReportedFileSize("1080p WEB-DL"), null);
+});
+
 test("extracts resolution and container metadata from bypass filenames", () => {
   const filename = "Por.Thozil.2023.1440p.SONY.WEB-DL.Tamil.DDP.5.1.Atmos.448K.HEVC.H265-JeRi.mkv";
   assert.equal(extractVideoQuality(filename), "1440p");
   assert.equal(extractVideoContainer(filename), "mkv");
+});
+
+test("extracts release source and streaming origin", () => {
+  assert.equal(
+    extractReleaseSource("Movie.1080p.AMZN.WEB-DL.Hindi.mkv"),
+    "WEB-DL - Amazon",
+  );
+  assert.equal(extractReleaseSource("Movie.720p.BluRay.x265.mkv"), "BluRay");
+  assert.equal(extractReleaseSource("Movie.1080p.HDRip.mkv"), "HDRip");
+  assert.equal(extractReleaseSource("Movie.1080p.H264.mkv"), null);
 });
 
 test("playback fallback matching never crosses video resolutions", () => {

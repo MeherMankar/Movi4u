@@ -18,6 +18,33 @@ const CAM_OR_THEATER_PRINT_RE =
 const AMBIGUOUS_PRINT_TAG_RE =
   /\b(?:cam|ts|tc|scr|wp)\b(?=[\s._-]*(?:2160p|1440p|1080p|720p|480p|360p|4k|hq|x265|x264|hevc|av1|h\.?265|h\.?264|mkv|mp4|avi|webm))|\b(?:19|20)\d{2}[\s._-]+\b(?:cam|ts|tc|scr|wp)\b|\bs\d{1,2}e\d{1,3}[\s._-]+\b(?:cam|ts|tc|scr|wp)\b/i;
 const VIDEO_FILE_EXTENSION_RE = /\.(?:mkv|mp4|avi|mov|wmv|flv|webm|ts)(?=$|[?#\s])/i;
+const RELEASE_SOURCE_PATTERNS: Array<[RegExp, string]> = [
+  [/\b(?:web[\s._-]*dl|web[\s._-]*download)\b/i, "WEB-DL"],
+  [/\bweb[\s._-]*rip\b/i, "WEBRip"],
+  [/\b(?:blu[\s._-]*ray|bluray)\b/i, "BluRay"],
+  [/\bbdrip\b/i, "BDRip"],
+  [/\bbrrip\b/i, "BRRip"],
+  [/\bhdrip\b/i, "HDRip"],
+  [/\bdvdrip\b/i, "DVDRip"],
+  [/\bhdtv\b/i, "HDTV"],
+  [/\b(?:cam[\s._-]*rip|hd[\s._-]*cam|hq[\s._-]*cam)\b/i, "CAM"],
+  [/\b(?:hd[\s._-]*ts|telesync)\b/i, "HDTS"],
+  [/\b(?:hd[\s._-]*tc|telecine)\b/i, "HDTC"],
+  [/\b(?:dvd|bd|web)[\s._-]*scr(?:eener)?\b|\bscreener\b/i, "Screener"],
+  [/\bdcp\b/i, "DCP"],
+];
+const DISTRIBUTOR_PATTERNS: Array<[RegExp, string]> = [
+  [/\b(?:amzn|amazon)\b/i, "Amazon"],
+  [/\b(?:nf|netflix)\b/i, "Netflix"],
+  [/\b(?:dsnp|disney)\b/i, "Disney+"],
+  [/\b(?:hmax|max)\b/i, "Max"],
+  [/\bhulu\b/i, "Hulu"],
+  [/\b(?:atvp|appletv)\b/i, "Apple TV+"],
+  [/\b(?:pcok|peacock)\b/i, "Peacock"],
+  [/\bcrav\b/i, "Crave"],
+  [/\bzee5\b/i, "ZEE5"],
+  [/\bhotstar\b/i, "Hotstar"],
+];
 
 export function parseReportedFileSize(value: string | undefined): number | null {
   if (!value) return null;
@@ -26,6 +53,16 @@ export function parseReportedFileSize(value: string | undefined): number | null 
   if (!match) return null;
   const bytes = Math.round(Number(match[1]) * SIZE_UNITS[(match[2] || "").toLowerCase()]);
   return Number.isSafeInteger(bytes) && bytes > 0 ? bytes : null;
+}
+
+export function extractReportedFileSize(...values: Array<string | undefined>): number | null {
+  for (const value of values) {
+    if (!value) continue;
+    const match = value.match(/\b\d+(?:\.\d+)?\s*(?:bytes?|b|kib|kb|mib|mb|gib|gb|tib|tb)\b/i);
+    const parsed = parseReportedFileSize(match?.[0]);
+    if (parsed !== null) return parsed;
+  }
+  return null;
 }
 
 export function isCamOrTheaterPrint(...values: unknown[]): boolean {
@@ -43,6 +80,14 @@ export function extractVideoQuality(...values: Array<string | undefined>): strin
     if (match) return match[1].toLowerCase() === "4k" ? "2160p" : match[1].toLowerCase();
   }
   return null;
+}
+
+export function extractReleaseSource(...values: Array<string | undefined>): string | null {
+  const text = values.filter((value): value is string => Boolean(value)).join(" ");
+  const release = RELEASE_SOURCE_PATTERNS.find(([pattern]) => pattern.test(text))?.[1];
+  if (!release) return null;
+  const distributor = DISTRIBUTOR_PATTERNS.find(([pattern]) => pattern.test(text))?.[1];
+  return distributor ? `${release} - ${distributor}` : release;
 }
 
 // Known language tokens that appear in site filenames and page titles.
