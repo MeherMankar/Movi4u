@@ -2089,6 +2089,34 @@ export default function App() {
     }
 
     const registered = await resolveRegisteredSources(tmdbId, type, undefined, mediaId);
+    if (!registered && tmdbId && type) {
+      // No playable sources found — try on-demand fetch to get fresh sources
+      try {
+        const onDemandRes = await fetch(
+          `/api/on-demand?tmdbId=${encodeURIComponent(tmdbId)}&type=${encodeURIComponent(type)}&title=${encodeURIComponent(title || '')}&year=${encodeURIComponent(year || '')}`,
+          { signal: AbortSignal.timeout(90000) },
+        );
+        if (onDemandRes.ok) {
+          const onDemandData = await onDemandRes.json() as { status: string };
+          if (onDemandData.status === 'found' && playbackLoadIdRef.current === playbackLoadId) {
+            // Sources were fetched — retry resolving
+            const retried = await resolveRegisteredSources(tmdbId, type, undefined, mediaId);
+            if (retried && playbackLoadIdRef.current === playbackLoadId) {
+              setResolvedMediaId(retried.resolvedMediaId || mediaId);
+              setPlaybackToken(retried.playbackToken || '');
+              setDirectMimeType(retried.mimeType);
+              setDirectSrc(retried.src);
+              setRegisteredSources(retried.sources || []);
+              setActiveRegisteredSource(retried.activeSource || null);
+              setQualityRenditions(retried.rendition ? [retried.rendition] : []);
+              setPlayerMode('movi');
+              setAppMode('playing');
+              return;
+            }
+          }
+        }
+      } catch { /* fall through to iframe/error */ }
+    }
     if (registered) {
       setResolvedMediaId(registered.resolvedMediaId || mediaId);
       setPlaybackToken(registered.playbackToken || '');
