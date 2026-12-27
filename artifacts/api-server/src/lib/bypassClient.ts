@@ -103,6 +103,7 @@ const BYPASS_SERVICE_HOST_LABELS = new Set([
   "multiup",
   "multiup2",
   "nexdrive",
+  "multicloudlinks",
   "oladrive",
   "pressbee",
   "sharespark",
@@ -283,6 +284,21 @@ async function bypassUrlViaFZBot(url: string, opts: BypassOptions = {}): Promise
   //   a) Plain URL strings joined by newlines (shorteners, nexdrive)
   //   b) HTML with <a href="url"> tags (scrapers like drivehub, vegamoviez, extraflix)
   const resultRaw = typeof raw.result === "string" ? raw.result : "";
+
+  // When fzbypass resolves a provider page (hubcloud, hubdrive, etc.) but cannot
+  // find a final CDN URL, it returns ok:true with the provider URL repeated in an
+  // <a href> and the text "No direct download links could be resolved".  Treat
+  // this as a failure — returning those looping provider URLs causes infinite
+  // bypass chains and always fails at max-depth anyway.
+  if (resultRaw.includes("No direct download links could be resolved")) {
+    return {
+      success: false,
+      error: "FZBypassBot could not resolve a direct download link from this provider.",
+      errorCode: "fzbot_no_direct_link",
+      service: "fzbypassbot",
+    };
+  }
+
   const urlSet = new Set<string>();
   const links: BypassLink[] = [];
 
@@ -446,7 +462,100 @@ function isFzPrimaryUrl(rawUrl: string): boolean {
   } catch { return false; }
 }
 
+// ── MultiCloudLinks native scraper ───────────────────────────────────────────
+// multicloudlinks.com/view/<id> hosts a simple page that lists download links
+// (download.store, r2 buckets, etc.) in anchor tags.  Neither betafiles nor
+// fzbypass supports it, so we scrape the final-redirect page directly.
+
+const MULTICLOUD_HOST_LABELS = new Set(["multicloudlinks"]);
+
+function isMultiCloudLinksUrl(rawUrl: string): boolean {
+  try {
+    const labels = new URL(rawUrl).hostname.toLowerCase().replace(/\.$/, "").split(".");
+    return labels.length >= 2 && MULTICLOUD_HOST_LABELS.has(labels[labels.length - 2]);
+  } catch { return false; }
+}
+
+async function bypassMultiCloudLinks(rawUrl: string, opts: BypassOptions = {}): Promise<BypassResponse> {
+  const SCRAPE_TIMEOUT_MS = 25_000;
+  let html: string;
+  let finalUrl: string = rawUrl;
+  try {
+    const res = await fetch(rawUrl, {
+      redirect: "follow",
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36",
+        "Accept": "text/html,application/xhtml+xml,*/*",
+      },
+      signal: opts.signal ?? AbortSignal.timeout(SCRAPE_TIMEOUT_MS),
+    });
+    finalUrl = res.url || rawUrl;
+    html = await res.text();
+  } catch (err) {
+    return {
+      success: false,
+      error: `MultiCloudLinks fetch failed: ${(err as Error).message}`,
+      errorCode: "multicloudlinks_fetch_error",
+    };
+  }
+
+  // Extract external anchor links from the page, excluding the host itself and
+  // common CDN/font resources.
+  const links: BypassLink[] = [];
+  const seen = new Set<string>();
+  // The page uses both single and double quotes for href attributes
+  const hrefRe = /<a\b[^>]*\bhref=['"]([^'"]+)['"][^>]*>([\s\S]*?)<\/a>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = hrefRe.exec(html)) !== null) {
+    const href = m[1].replace(/&amp;/gi, "&");
+    if (!href.startsWith("http")) continue;
+    try {
+      const hrefHost = new URL(href).hostname.toLowerCase();
+      if (
+        hrefHost.includes("multicloudlinks") ||
+        hrefHost.includes("font") ||
+        hrefHost.includes("cdn.jsdelivr") ||
+        hrefHost.includes("wp.com") ||
+        hrefHost.includes("gravatar") ||
+        hrefHost.includes("telegram") ||
+        hrefHost === "t.me" || hrefHost.endsWith(".t.me") ||
+        hrefHost.includes("whatsapp") ||
+        hrefHost.includes("facebook") ||
+        hrefHost.includes("twitter") ||
+        hrefHost.includes("cloudflareinsights") ||
+        hrefHost.includes("google")
+      ) continue;
+    } catch { continue; }
+    if (seen.has(href)) continue;
+    seen.add(href);
+    const anchorText = m[2].replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+    const quality = anchorText.match(/\b(?:2160p|4k|1440p|1080p|720p|480p|360p)\b/i)?.[0];
+    links.push({ url: href, name: anchorText || undefined, quality });
+  }
+
+  if (links.length === 0) {
+    return {
+      success: false,
+      error: "MultiCloudLinks page contained no recognisable download links.",
+      errorCode: "multicloudlinks_no_links",
+    };
+  }
+
+  return {
+    success: true,
+    service: "multicloudlinks",
+    title: html.match(/<title[^>]*>([^<]+)/i)?.[1]?.replace(/\s*[-|–].*$/, "").trim() || undefined,
+    links,
+    executionTime: "",
+  };
+}
+
 async function bypassUrlUncached(url: string, opts: BypassOptions = {}): Promise<BypassResponse> {
+  // ── MultiCloudLinks native scraper (not supported by betafiles or fzbypass) ─
+  if (isMultiCloudLinksUrl(url)) {
+    return bypassMultiCloudLinks(url, opts);
+  }
+
   // ── VexoraBypassBot primary for DDL sites betafiles doesn't handle ────────
   if (isFzPrimaryUrl(url) && fzBypassConfigured()) {
     try {

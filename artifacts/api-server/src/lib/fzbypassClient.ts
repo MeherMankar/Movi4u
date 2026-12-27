@@ -53,6 +53,10 @@ function assertConfigured() {
 
 function extractBypassLinks(value: unknown): BypassLink[] {
   const text = typeof value === "string" ? value.replace(/&amp;/gi, "&") : "";
+  // When fzbypass cannot resolve a final CDN URL it returns ok:true but the
+  // result HTML still contains the original provider URL inside an <a href>.
+  // Extracting that URL causes an infinite bypass loop — treat it as empty.
+  if (text.includes("No direct download links could be resolved")) return [];
   const urls = text.match(/https?:\/\/[^\s"'<>]+/gi) ?? [];
   return [...new Set(urls.map((url) => url.replace(/[),.;\]}]+$/g, "")))]
     .map((url) => ({ url }));
@@ -86,10 +90,22 @@ export async function fzBypassUrl(url: string, signal?: AbortSignal): Promise<By
     };
   }
 
+  const links = extractBypassLinks(data.result);
+  if (links.length === 0 && typeof data.result === "string" && data.result.trim()) {
+    // extractBypassLinks returned nothing — could be "No direct download links" or
+    // an unexpected format.  Surface a failure rather than a silent empty-links success.
+    return {
+      success: false,
+      error: "FZBypassBot could not resolve a direct download link from this provider.",
+      errorCode: "fzbypass_no_direct_link",
+      service: "fzbypass",
+    };
+  }
+
   return {
     success: true,
     service: "fzbypass",
-    links: extractBypassLinks(data.result),
+    links,
     executionTime: "",
   };
 }
