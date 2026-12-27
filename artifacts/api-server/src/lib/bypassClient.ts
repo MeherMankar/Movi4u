@@ -248,6 +248,21 @@ async function bypassUrlViaFZBot(url: string, opts: BypassOptions = {}): Promise
     return { success: false, error: "FZBypassBot API not configured.", errorCode: "not_configured" };
   }
 
+  // Build a timeout signal that does NOT hold the Node.js event loop open.
+  // AbortSignal.timeout() uses a non-unref'd timer which keeps tests hanging.
+  let callerSignal = opts.signal;
+  // Check early so an already-aborted signal throws synchronously rather than
+  // hanging in a fetch() that will never fire the abort event.
+  if (callerSignal?.aborted) throw callerSignal.reason instanceof Error ? callerSignal.reason : new Error(String(callerSignal.reason ?? "Aborted"));
+  let ownController: AbortController | undefined;
+  let ownTimer: ReturnType<typeof setTimeout> | undefined;
+  if (!callerSignal) {
+    ownController = new AbortController();
+    ownTimer = setTimeout(() => ownController!.abort(new Error("FZBypassBot request timed out.")), FZ_TIMEOUT_MS);
+    if (typeof ownTimer.unref === "function") ownTimer.unref();
+    callerSignal = ownController.signal;
+  }
+
   const body = JSON.stringify({ url });
   let response: Response;
   try {
@@ -258,10 +273,12 @@ async function bypassUrlViaFZBot(url: string, opts: BypassOptions = {}): Promise
         "X-API-Key": FZ_API_KEY,
       },
       body,
-      signal: opts.signal ?? AbortSignal.timeout(FZ_TIMEOUT_MS),
+      signal: callerSignal,
     });
   } catch (error) {
     throw new Error(`FZBypassBot unreachable: ${(error as Error).message}`);
+  } finally {
+    if (ownTimer !== undefined) clearTimeout(ownTimer);
   }
 
   const responseText = await response.text();
@@ -366,6 +383,7 @@ async function _primaryBypass(url: string, opts: BypassOptions = {}): Promise<By
   if (bypassCircuitOpenUntil > 0 && bypassCircuitOpenUntil <= Date.now()) {
     bypassCircuitOpenUntil = 0;
   }
+  if (opts.signal?.aborted) throw opts.signal.reason instanceof Error ? opts.signal.reason : new Error(String(opts.signal.reason ?? "Aborted"));
 
   const body = JSON.stringify({ url, force: opts.force ?? false });
 

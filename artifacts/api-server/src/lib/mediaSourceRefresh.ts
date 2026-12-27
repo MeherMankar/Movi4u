@@ -27,8 +27,25 @@ import {
   findMediaSourceByReference,
   getMediaItemById,
   getMediaItemByTmdbId,
+  getMediaSourcesByMediaId,
   updateMediaSource,
 } from "@workspace/db/mongo";
+
+/** Check if an AWS-style signed URL has provably expired based on its query params. */
+function isSignedUrlExpired(rawUrl: string): boolean {
+  try {
+    const url = new URL(rawUrl);
+    const date = url.searchParams.get("X-Amz-Date");
+    const expires = url.searchParams.get("X-Amz-Expires");
+    if (!date || !expires) return false;
+    const issued = Date.parse(
+      `${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6, 8)}T${date.slice(9, 11)}:${date.slice(11, 13)}:${date.slice(13, 15)}Z`,
+    );
+    return Number.isFinite(issued) && Date.now() > issued + Number(expires) * 1000;
+  } catch {
+    return false;
+  }
+}
 import { logger } from "./logger";
 
 export class MediaSourceRefreshError extends Error {
@@ -417,6 +434,34 @@ export async function refreshMediaSources({
       resolved: resolvedLinks.length,
       failed: bypassResolution.failed.length,
     });
+  }
+
+  // ── Mark signed-URL sources that are provably expired ──────────────────────
+  // After a refresh pass, go through the existing sources for this media item
+  // and mark any with provably-expired signed URLs (R2 X-Amz-Expires) so the
+  // playback endpoint stops wasting time probing them.
+  if (added > 0) {
+    try {
+      const existingSources = await getMediaSourcesByMediaId(mediaIdValue);
+      const expireUpdates = existingSources
+        .filter((s) =>
+          s.status !== "expired" &&
+          s.isAvailable !== false &&
+          typeof s.sourceReference === "string" &&
+          isSignedUrlExpired(s.sourceReference),
+        )
+        .map((s) =>
+          updateMediaSource(String(s.id), {
+            status: "expired",
+            isAvailable: false,
+            lastCheckedAt: new Date(),
+          }).catch(() => {}),
+        );
+      await Promise.allSettled(expireUpdates);
+      skipped += expireUpdates.length;
+    } catch {
+      // Best-effort — don't fail the refresh if cleanup fails
+    }
   }
 
   return {

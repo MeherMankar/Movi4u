@@ -1,6 +1,42 @@
 import { Router, type IRouter } from "express";
 import { findSourceAdapter } from "../lib/sourceResolver";
 import { isBypassResolverUrl } from "../lib/bypassClient";
+
+/** Returns true if a URL contains an AWS-style signed-URL that has already expired. */
+function isSignedUrlExpired(rawUrl: string): boolean {
+  try {
+    const url = new URL(rawUrl);
+    const date = url.searchParams.get("X-Amz-Date");
+    const expires = url.searchParams.get("X-Amz-Expires");
+    if (!date || !expires) return false;
+    // X-Amz-Date format: 20261227T101312Z
+    const issued = Date.parse(
+      `${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6, 8)}T${date.slice(9, 11)}:${date.slice(11, 13)}:${date.slice(13, 15)}Z`,
+    );
+    return Number.isFinite(issued) && Date.now() > issued + Number(expires) * 1000;
+  } catch {
+    return false;
+  }
+}
+
+/** Returns true if a fuckingfast.net URL's signed token has expired (ttl embedded as `v=` param). */
+function isFuckingfastExpired(rawUrl: string): boolean {
+  try {
+    const url = new URL(rawUrl);
+    if (!url.hostname.includes("fuckingfast")) return false;
+    // The fuckingfast CDN tokens have a known TTL of ~1 hour from the bypass time.
+    // We can't decode the token server-side, but sources older than 2 hours are very
+    // likely expired — use the lastCheckedAt/createdAt heuristic where available.
+    return false; // can't determine without decoding the token; skip to live probe
+  } catch {
+    return false;
+  }
+}
+
+/** Returns true if the URL is a signed CDN link that is known to have expired. */
+function isCdnUrlExpired(rawUrl: string): boolean {
+  return isSignedUrlExpired(rawUrl);
+}
 import {
   savePlaybackProgress,
   getPlaybackHistory,
@@ -529,57 +565,86 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
           candidate.isActive !== false &&
           candidate.isAvailable !== false &&
           candidate.supportsStreaming !== false &&
-          (!candidate.expiresAt || new Date(String(candidate.expiresAt)).getTime() > Date.now()))
+          (!candidate.expiresAt || new Date(String(candidate.expiresAt)).getTime() > Date.now()) &&
+          // Skip sources whose signed CDN URL is provably expired — no point probing them
+          !isCdnUrlExpired(String(candidate.sourceReference)))
         .sort((a, b) => {
           // Prefer streamable:true, then unknown (null/undefined), then streamable:false
           const scoreA = a.streamable === true ? 2 : a.streamable === false ? 0 : 1;
           const scoreB = b.streamable === true ? 2 : b.streamable === false ? 0 : 1;
           return scoreB - scoreA;
         })
-        .slice(0, 10);
-      for (const candidate of candidates) {
+        .slice(0, 20);
+
+      // Probe candidates in parallel batches of 5 with a short per-candidate timeout
+      // so a movie with many expired R2 signed URLs doesn't burn the full 22s budget.
+      const BATCH = 5;
+      const CANDIDATE_TIMEOUT_MS = 6000;
+      let found = false;
+      for (let i = 0; i < candidates.length && !found; i += BATCH) {
         if (playbackSignal.aborted) throw playbackSignal.reason;
-        const candidateProvider = String(candidate.provider);
-        const candidateReference = String(candidate.sourceReference);
-        const candidateAdapter = findSourceAdapter(candidateProvider, candidateReference);
-        if (!candidateAdapter) continue;
-        try {
-          const candidateResolved = await candidateAdapter.resolve(candidateReference, String(candidate.quality || ""), {
-            telegramFileId: typeof candidate.telegramFileId === "string" ? candidate.telegramFileId : undefined,
-            fileSize: typeof candidate.fileSize === "number" ? candidate.fileSize : undefined,
-            signal: playbackSignal,
-          });
-          const candidateResult = await candidateAdapter.validate(candidateResolved, playbackSignal);
+        const batch = candidates.slice(i, i + BATCH);
+        const batchResults = await Promise.allSettled(
+          batch.map(async (candidate) => {
+            if (playbackSignal.aborted) throw playbackSignal.reason;
+            const candidateProvider = String(candidate.provider);
+            const candidateReference = String(candidate.sourceReference);
+            const candidateAdapter = findSourceAdapter(candidateProvider, candidateReference);
+            if (!candidateAdapter) return null;
+            const candidateSignal = AbortSignal.any([
+              playbackSignal,
+              AbortSignal.timeout(CANDIDATE_TIMEOUT_MS),
+            ]);
+            const candidateResolved = await candidateAdapter.resolve(candidateReference, String(candidate.quality || ""), {
+              telegramFileId: typeof candidate.telegramFileId === "string" ? candidate.telegramFileId : undefined,
+              fileSize: typeof candidate.fileSize === "number" ? candidate.fileSize : undefined,
+              signal: candidateSignal,
+            });
+            const candidateResult = await candidateAdapter.validate(candidateResolved, candidateSignal);
+            return { candidate, candidateResult };
+          }),
+        );
+
+        for (const settled of batchResults) {
+          if (found) break;
+          if (settled.status === "rejected") continue;
+          const val = settled.value;
+          if (!val) continue;
+          const { candidate, candidateResult } = val;
           if (candidateResult.status === "unauthorized") {
             result = candidateResult;
             break;
           }
           if (candidateResult.status === "unsupported") {
-            await updateMediaSource(String(candidate.id), {
+            updateMediaSource(String(candidate.id), {
               supportsStreaming: false,
               status: "unsupported",
               lastCheckedAt: new Date(),
-            });
+            }).catch(() => {});
             continue;
           }
-          if (candidateResult.status === "available") {
-            await updateMediaSource(String(candidate.id), {
-              supportsStreaming: true,
-              supportsRange: candidateResult.source.supportsRange,
-              mimeType: candidateResult.source.mimeType ?? null,
-              status: "available",
+          if (candidateResult.status !== "available") {
+            // Mark expired/unavailable so they're skipped next time
+            updateMediaSource(String(candidate.id), {
+              status: candidateResult.status || "expired",
+              isAvailable: false,
               lastCheckedAt: new Date(),
-            });
-            source = candidate;
-            provider = candidateProvider;
-            reference = candidateReference;
-            sourceId = String(candidate.id);
-            result = candidateResult;
-            break;
+            }).catch(() => {});
+            continue;
           }
-        } catch (error) {
-          if (playbackSignal.aborted) throw error;
-          logger.warn({ err: error instanceof Error ? error.message : String(error), sourceId: candidate.id }, "fallback source validation failed");
+          updateMediaSource(String(candidate.id), {
+            supportsStreaming: true,
+            supportsRange: candidateResult.source.supportsRange,
+            mimeType: candidateResult.source.mimeType ?? null,
+            status: "available",
+            lastCheckedAt: new Date(),
+          }).catch(() => {});
+          source = candidate;
+          provider = String(candidate.provider);
+          reference = String(candidate.sourceReference);
+          sourceId = String(candidate.id);
+          result = candidateResult;
+          found = true;
         }
       }
     }

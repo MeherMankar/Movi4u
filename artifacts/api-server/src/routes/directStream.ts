@@ -34,20 +34,49 @@ function looksLikeProviderError(body: Uint8Array): boolean {
   return /^<!doctype\s+html|^<html\b|^\{\s*["'](?:error|message|success)["']\s*:/.test(prefix);
 }
 
-function downloadFilename(label: unknown, sourceId: string, contentType: string): string {
+function downloadFilename(label: unknown, sourceId: string, contentType: string, source?: Record<string, unknown>): string {
+  // Prefer the stored original filename — it carries the real video extension.
+  const storedFilename = typeof source?.originalFilename === "string" && source.originalFilename
+    ? source.originalFilename
+    : null;
+  if (storedFilename && /\.[a-z0-9]{2,8}$/i.test(storedFilename)) {
+    return storedFilename
+      .replace(/[^\w .()-]+/g, "_")
+      .trim()
+      .slice(0, 200) || `movi4u-${sourceId}.mkv`;
+  }
+
   const base = String(label || `movi4u-${sourceId}`)
     .replace(/[^\w .()-]+/g, "_")
     .trim()
     .slice(0, 120) || `movi4u-${sourceId}`;
   if (/\.[a-z0-9]{2,8}$/i.test(base)) return base;
+
+  // Try the stored container field first
+  const storedContainer = typeof source?.container === "string" ? source.container.toLowerCase().trim() : "";
+  const containerExtension: Record<string, string> = {
+    mkv: "mkv", matroska: "mkv", mp4: "mp4", avi: "avi",
+    webm: "webm", mov: "mov", wmv: "wmv", mpeg: "mpeg", mpg: "mpeg",
+  };
+  if (storedContainer && containerExtension[storedContainer]) {
+    return `${base}.${containerExtension[storedContainer]}`;
+  }
+
+  // Fall back to the live content-type from the CDN.
+  // Note: R2/CDN storage often returns application/octet-stream even for video
+  // files, so we prefer mkv as the default for octet-stream (most indexed content
+  // is .mkv).
   const extension = ({
     "video/mp4": "mp4",
     "video/webm": "webm",
     "video/x-matroska": "mkv",
+    "video/matroska": "mkv",
     "video/quicktime": "mov",
     "video/x-msvideo": "avi",
     "video/mpeg": "mpeg",
-  } as Record<string, string>)[contentType] || "bin";
+    // R2/CDN storage returns this for virtually all video files
+    "application/octet-stream": "mkv",
+  } as Record<string, string>)[contentType] ?? "mkv";
   return `${base}.${extension}`;
 }
 
@@ -383,7 +412,7 @@ async function handle(req: AuthenticatedRequest, res: ExpressResponse, headOnly:
     const contentType = head.headers.get("content-type")?.split(";")[0].trim()
       || String(source.mimeType || "application/octet-stream");
     if (download) {
-      const fileName = downloadFilename(source.label, sourceId, contentType);
+      const fileName = downloadFilename(source.label, sourceId, contentType, source);
       res.setHeader("Content-Disposition", `attachment; filename="${fileName}"; filename*=UTF-8''${encodeURIComponent(fileName)}`);
     }
     const lengthHeader = head.headers.get("content-length");
