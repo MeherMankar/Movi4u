@@ -352,7 +352,9 @@ export default function WatchDetailsSection({
           {downloadSource ? (
             <div className="watch-source-facts" aria-live="polite">
               <span><strong>Download quality:</strong>{" "}{downloadSource.resolution || downloadSource.quality || "Unknown"}</span>
-              <span><strong>File size:</strong>{" "}{formatSourceSize(downloadSource.fileSize) || "Not reported"}</span>
+              {formatSourceSize(downloadSource.fileSize) && (
+                <span><strong>File size:</strong>{" "}{formatSourceSize(downloadSource.fileSize)}</span>
+              )}
               {downloadSource.originalFilename ? (
                 <span className="watch-source-filename" title={downloadSource.originalFilename}>
                   <strong>File name:</strong>{" "}{downloadSource.originalFilename}
