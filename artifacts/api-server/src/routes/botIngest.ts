@@ -227,8 +227,12 @@ interface TmdbResult {
 function extractSearchTitle(raw: string | undefined): string | null {
   if (!raw || raw.length < 2) return null;
 
-  // Strip common generic hosting page titles
+  // Strip common generic hosting page titles, button labels, and UI text that
+  // appear as link names / anchor text on DDL sites and Telegram channel posts.
+  // These would otherwise produce false TMDB matches because TMDB has real
+  // entries with these exact titles.
   const generics = [
+    // Hosting / download page boilerplate
     "google drive files sharing platform",
     "gdrive",
     "file sharing",
@@ -236,9 +240,71 @@ function extractSearchTitle(raw: string | undefined): string | null {
     "index of",
     "untitled",
     "unknown",
+    // Site button/anchor labels (hblinks, multicloudlinks, hdhub4u, etc.)
+    "watch free online",
+    "watch online",
+    "watch now",
+    "download",
+    "download links",
+    "direct download",
+    "turbo download",
+    "click here to download",
+    "click here to unsubscribe",
+    "click here",
+    "download link",
+    "download now",
+    "fast download",
+    "instant download",
+    "mirror",
+    "server",
+    "server 1",
+    "server 2",
+    "source",
+    // Mirror labels (gdflix mirror, gdbazar mirror, etc.)
+    "gdflix mirror",
+    "gdbazar mirror",
+    "pixeldrain mirror",
+    "filepress mirror",
+    "vikingfile mirror",
+    "hubcloud mirror",
+    "hubdrive mirror",
+    "r2 download",
+    "turbo download (r2)",
+    // Quality-only labels  (e.g. "480p⚡[400MB]", "720p x264 [1GB]")
+    "sample",
+    "trailer",
+    "preview",
+    // Channel post meta lines
+    "episode 1",
+    "episode 2",
+    "episode 3",
+    "episode",
+    "part 1",
+    "part 2",
+    "new on",
+    "contact admin",
+    "join telegram",
+    "telegram",
+    "join channel",
+    "subscribe",
+    "unsubscribe",
+    "b",        // single-letter non-title
+    // Generic UI strings that appear in page titles
+    "download links - multicloud",
+    "multicloud",
   ];
-  const lower = raw.toLowerCase();
-  if (generics.some((g) => lower.includes(g))) return null;
+  const lower = raw.toLowerCase().trim();
+  // Exact match against the full blocklist
+  if (generics.some((g) => lower === g)) return null;
+  // Infix match for patterns ≥ 5 chars (avoid blocking real short titles on exact-only matches)
+  const infixGenerics = generics.filter((g) => g.length >= 5);
+  if (infixGenerics.some((g) => lower.includes(g))) return null;
+
+  // Reject strings that look purely like quality/size specs:
+  // "480p⚡[400MB]", "720p x264 [1GB]", "1080p x264 [2.3GB]"
+  if (/^[\d]+p[\s\W]/.test(lower)) return null;
+  // Reject anything that is purely emoji + text with no alphanumeric title content
+  if (/^[^\p{L}\p{N}]+$/u.test(raw.replace(/\s/g, ""))) return null;
 
   let title = raw
     .replace(/^@[\w]{3,}\s*[-–—:|]\s*/u, "")
@@ -414,12 +480,28 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
       const titleHintCandidates = (titleHint || "")
         .split(/\r?\n/u)
         .map((line) => line.replace(/https?:\/\/\S+/giu, " ").trim())
+        // Drop lines that are purely size/quality labels, emoji decorations,
+        // or action phrases that have no movie title content.
+        .filter((line) => {
+          const stripped = line.replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
+          if (!stripped || stripped.length < 3) return false;
+          // Drop lines that start with a resolution (480p, 720p, 1080p, 2160p)
+          if (/^\d{3,4}p\b/i.test(stripped)) return false;
+          // Drop lines that are purely size specs (400MB, 1GB, 2.3GB)
+          if (/^\d+(\.\d+)?\s*(mb|gb|tb)\b/i.test(stripped)) return false;
+          // Drop lines that are entirely uppercase and ≤ 4 words (site callout labels)
+          const words = stripped.split(/\s+/);
+          if (words.length <= 4 && stripped === stripped.toUpperCase() && /[A-Z]/.test(stripped)) return false;
+          return true;
+        })
         .filter(Boolean);
       const rawTitleCandidates = [
         ...titleHintCandidates,
         bypassResult.fileName,
         bypassResult.title,
-        ...bypassResult.links.flatMap((link) => [link.fileName, link.name]),
+        // link.fileName is a media filename (useful); link.name is a button/anchor
+        // label like "Turbo Download (R2)" or "GDbazar Mirror" — never a movie title.
+        ...bypassResult.links.flatMap((link) => [link.fileName]),
         extractUrlTitle(publicUrl.toString()),
       ];
       const candidates = rawTitleCandidates
