@@ -2,25 +2,25 @@
  * On-demand fetch — find and ingest sources for a title not in the catalog.
  *
  * GET /api/on-demand
- *   Checks catalog first. If already there with active sources → { status: "found" }.
- *   Otherwise calls FZBypassBot synchronously (up to 90s) and returns the result.
- *   No job/poll pattern needed — single request, single response.
+ *   - If already in catalog with active resolved sources → { status: "found" } immediately
+ *   - Otherwise creates a MongoDB job, fires background work, returns { status: "searching", jobId }
+ *   - Background work survives Heroku's 30s request timeout
  *
- * Query params:
+ * GET /api/on-demand/status?jobId=<id>
+ *   - Returns { status: "searching" | "found" | "not_found" | "error", ... }
+ *   - Stored in MongoDB so any dyno can serve the poll
+ *
+ * Query params for /api/on-demand:
  *   tmdbId   — TMDB ID (required)
  *   type     — "movie" | "tv" (required)
  *   title    — movie/series title for site search (required)
  *   year     — release year (optional)
- *
- * Responses:
- *   200 { status: "found",     media, sourceCount }
- *   200 { status: "not_found", message }
- *   202 { status: "not_configured" }   — FZBypass env vars not set
  */
 
 import { Router, type IRouter } from "express";
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { fzSearchAndBypass, fzConfigured } from "../lib/fzbypassClient";
+import { fzSearchAndBypass, fzConfigured, type FzBypassedResult } from "../lib/fzbypassClient";
 import { bypassUrl, isBypassResolverUrl, type BypassLink } from "../lib/bypassClient";
 import { resolveBypassLinks } from "../lib/bypassResolution";
 import {
@@ -28,30 +28,56 @@ import {
   upsertMediaItem,
   createMediaSource,
   findMediaSourceByReference,
-  getMediaSourcesByMediaId,
   updateMediaSource,
+  getMediaSourcesByMediaId,
   isDuplicateKeyError,
+  createOnDemandJob,
+  getOnDemandJob,
+  updateOnDemandJob,
 } from "@workspace/db/mongo";
-import { assertPublicDestination, DirectMediaAdapter } from "../lib/sourceAdapters";
-import {
-  extractLanguage,
-  extractReleaseSource,
-  extractReportedFileSize,
-  extractVideoContainer,
-  extractVideoQuality,
-} from "../lib/sourceMetadata";
+import { DirectMediaAdapter, assertPublicDestination } from "../lib/sourceAdapters";
 import { logger } from "../lib/logger";
+import {
+  extractVideoQuality,
+  extractVideoContainer,
+  parseReportedFileSize as extractReportedFileSize,
+} from "../lib/sourceMetadata";
 
 const router: IRouter = Router();
 
 function isStreamable(url: string): boolean {
   try {
     const h = new URL(url).hostname.toLowerCase();
+    if (h.includes("googleusercontent.com")) return false;
     if (h === "t.me" || h === "telegram.me" || h === "telegram.dog") return false;
     if (h.includes("gofile.io") && url.includes("/d/")) return false;
     if (h.includes("pixeldrain") && url.includes("/u/")) return false;
     return true;
   } catch { return false; }
+}
+
+function extractLanguage(...values: Array<string | undefined>): string | null {
+  const langs = ["hindi", "english", "tamil", "telugu", "malayalam", "kannada", "bengali", "marathi", "punjabi", "dual audio", "multi audio"];
+  for (const v of values) {
+    if (!v) continue;
+    const lower = v.toLowerCase();
+    for (const lang of langs) {
+      if (lower.includes(lang)) return lang;
+    }
+  }
+  return null;
+}
+
+function extractReleaseSource(...values: Array<string | undefined>): string | null {
+  const sources = ["webrip", "web-dl", "bluray", "hdtv", "dvdrip", "bdrip", "hdrip", "web"];
+  for (const v of values) {
+    if (!v) continue;
+    const lower = v.toLowerCase();
+    for (const src of sources) {
+      if (lower.includes(src)) return src;
+    }
+  }
+  return null;
 }
 
 const IMG_BASE = "https://image.tmdb.org/t/p/w500";
@@ -75,6 +101,155 @@ const querySchema = z.object({
   year: z.string().optional(),
 });
 
+// ── Background work (runs after response is sent) ─────────────────────────────
+async function runOnDemandJob(
+  jobId: string,
+  tmdbId: number,
+  type: "movie" | "tv",
+  title: string,
+  year: string | undefined,
+): Promise<void> {
+  const adapter = new DirectMediaAdapter();
+
+  try {
+    logger.info({ tmdbId, type, title, year }, "[on-demand] starting FZBypass search");
+
+    let fzResults: Awaited<ReturnType<typeof fzSearchAndBypass>> = [];
+    try {
+      fzResults = await fzSearchAndBypass(title, year);
+      if (fzResults.length === 0 && year) {
+        fzResults = await fzSearchAndBypass(title);
+      }
+      logger.info({ tmdbId, resultCount: fzResults.length }, "[on-demand] search complete");
+    } catch (err) {
+      logger.warn({ err: (err as Error).message }, "[on-demand] search failed");
+    }
+
+    // Build bypass link roots from search results
+    const roots: BypassLink[] = [];
+    for (const result of fzResults) {
+      if (!result.ok) {
+        logger.warn({ site: result.site, error: result.error }, "[on-demand] site failed");
+        continue;
+      }
+      logger.info({ site: result.site, links: result.links.length }, "[on-demand] site ok");
+
+      const labelMap = new Map<string, string>();
+      if (result.link_labels) {
+        for (const ll of result.link_labels) {
+          labelMap.set(ll.url, ll.label ?? "");
+        }
+      }
+
+      for (const candidateUrl of result.links) {
+        if (!adapter.canResolve(candidateUrl)) continue;
+        const rawLabel = labelMap.get(candidateUrl) ?? "";
+        roots.push({
+          url: candidateUrl,
+          name: rawLabel || result.title,
+          fileName: extractVideoContainer(rawLabel) ? rawLabel : undefined,
+          size: undefined,
+          quality: extractVideoQuality(rawLabel, result.title) ?? undefined,
+          sourcePageUrl: result.page_url,
+          sourceSite: result.site,
+        } as unknown as BypassLink);
+      }
+    }
+
+    logger.info({ tmdbId, rootCount: roots.length }, "[on-demand] resolving bypass links");
+
+    // Recursively resolve all intermediate DDL links → final CDN URLs
+    const bypassResolution = await resolveBypassLinks(roots, {
+      bypass: (url) => bypassUrl(url),
+      ensurePublic: (url) => assertPublicDestination(url),
+      resolveDirect: async (url, quality) => {
+        const source = await adapter.resolve(url, quality);
+        return adapter.validate(source);
+      },
+      maxDepth: 5,
+      maxUrls: 60,
+    });
+
+    const allLinks = bypassResolution.resolved.map(({ link, validation }) => {
+      const filename = link.fileName || undefined;
+      const extended = link as unknown as { sourcePageUrl?: string; sourceSite?: string };
+      return {
+        url: link.url,
+        pageUrl: extended.sourcePageUrl || "",
+        site: extended.sourceSite || "",
+        label: link.name || "",
+        quality: extractVideoQuality(link.quality, filename, link.name) ?? undefined,
+        language: extractLanguage(filename, link.name) ?? undefined,
+        fileSize: extractReportedFileSize(link.size) ?? undefined,
+        originalFilename: filename,
+        container: extractVideoContainer(filename, link.name) ?? undefined,
+      };
+    });
+
+    logger.info({ tmdbId, resolved: allLinks.length, failed: bypassResolution.failed.length }, "[on-demand] resolution done");
+
+    if (!allLinks.length) {
+      await updateOnDemandJob(jobId, { status: "not_found", message: "No playable sources found." });
+      return;
+    }
+
+    // Upsert mediaItem
+    let mediaItem = await getMediaItemByTmdbId(tmdbId, type);
+    if (!mediaItem) {
+      const tmdbData = await fetchTmdbMeta(tmdbId, type);
+      const resolvedTitle = String((tmdbData.title as string) ?? (tmdbData.name as string) ?? title);
+      const releaseYear = Number(String((tmdbData.release_date as string) ?? (tmdbData.first_air_date as string) ?? year ?? "").slice(0, 4)) || undefined;
+      const posterPath = tmdbData.poster_path ? `${IMG_BASE}${tmdbData.poster_path}` : null;
+      try {
+        mediaItem = await upsertMediaItem({
+          tmdbId, mediaType: type, title: resolvedTitle, releaseYear, posterPath,
+          metadata: { overview: (tmdbData.overview as string) ?? "", voteAverage: (tmdbData.vote_average as number) ?? null, genreIds: (tmdbData.genre_ids as number[]) ?? [], onDemandFetch: true, fetchedAt: new Date().toISOString() },
+        });
+      } catch (err) {
+        if (isDuplicateKeyError(err)) mediaItem = await getMediaItemByTmdbId(tmdbId, type);
+        else throw err;
+      }
+    }
+
+    if (!mediaItem?.id) throw new Error("Failed to save media item.");
+    const mediaId = String(mediaItem.id);
+
+    // Save resolved CDN sources
+    let savedCount = 0;
+    for (const link of allLinks) {
+      if (await findMediaSourceByReference("direct", link.url)) { savedCount++; continue; }
+      try {
+        await createMediaSource({
+          mediaId, provider: "direct", sourceType: "direct_https", sourceReference: link.url,
+          originUrl: link.pageUrl, label: link.label || null, quality: link.quality ?? null,
+          language: link.language ?? null, container: link.container ?? null, mimeType: null,
+          fileSize: link.fileSize ?? null, duration: null, originalFilename: link.originalFilename ?? null,
+          isActive: true, isAvailable: true, status: "available", supportsRange: false,
+          streamable: isStreamable(link.url), isResolvedDdl: true, expiresAt: null,
+          audioLanguages: link.language ? [link.language] : [], subtitleLanguages: [],
+          format: null, resolution: link.quality ?? null,
+        });
+        savedCount++;
+      } catch (err) {
+        if (!isDuplicateKeyError(err)) logger.warn({ err: (err as Error).message }, "[on-demand] source save failed");
+      }
+    }
+
+    logger.info({ tmdbId, savedCount }, "[on-demand] done");
+
+    await updateOnDemandJob(jobId, {
+      status: savedCount > 0 ? "found" : "not_found",
+      media: { id: mediaId, tmdbId: mediaItem.tmdbId ?? tmdbId, mediaType: mediaItem.mediaType, title: mediaItem.title, posterPath: mediaItem.posterPath ?? null },
+      sourceCount: savedCount,
+    });
+  } catch (err) {
+    logger.error({ err: (err as Error).message, tmdbId }, "[on-demand] job failed");
+    await updateOnDemandJob(jobId, { status: "error", error: (err as Error).message }).catch(() => {});
+  }
+}
+
+// ── Routes ────────────────────────────────────────────────────────────────────
+
 router.get("/on-demand", async (req, res) => {
   const parsed = querySchema.safeParse(req.query);
   if (!parsed.success) {
@@ -84,21 +259,15 @@ router.get("/on-demand", async (req, res) => {
 
   const { tmdbId, type, title, year } = parsed.data;
 
-  // 1. Already in catalog with active sources → return immediately
+  // Already in catalog with fully resolved active sources → return immediately
   const existing = await getMediaItemByTmdbId(tmdbId, type);
   if (existing) {
     const sources = await getMediaSourcesByMediaId(String(existing.id));
     const active = sources.filter(s =>
-      s.isActive !== false && s.isAvailable !== false &&
+      s.isActive !== false && s.isAvailable !== false && s.isResolvedDdl === true &&
       (!s.expiresAt || new Date(String(s.expiresAt)).getTime() > Date.now())
     );
-    const hasUnverifiedResolverPages = active.some((source) =>
-      source.provider === "direct" &&
-      source.isResolvedDdl !== true &&
-      typeof source.sourceReference === "string" &&
-      isBypassResolverUrl(source.sourceReference)
-    );
-    if (active.length > 0 && !hasUnverifiedResolverPages) {
+    if (active.length > 0) {
       res.json({
         status: "found",
         media: { id: existing.id, tmdbId: existing.tmdbId, mediaType: existing.mediaType, title: existing.title, posterPath: existing.posterPath ?? null },
@@ -108,194 +277,29 @@ router.get("/on-demand", async (req, res) => {
     }
   }
 
-  // 2. FZBypass not configured
   if (!fzConfigured()) {
-    res.status(202).json({ status: "not_configured" });
+    res.json({ status: "not_configured" });
     return;
   }
 
-  // 3. Call FZBypassBot — synchronous, single response
-  // Try with year first; if that yields nothing, retry without year (broader match).
-  logger.info({ tmdbId, type, title, year }, "[on-demand] starting FZBypass search");
+  // Create MongoDB job and fire background work (doesn't block response)
+  const jobId = randomUUID();
+  await createOnDemandJob({ jobId, tmdbId, mediaType: type, title, year });
 
-  let fzResults: Awaited<ReturnType<typeof fzSearchAndBypass>> = [];
-  try {
-    fzResults = await fzSearchAndBypass(title, year);
-    logger.info({ tmdbId, resultCount: fzResults.length }, "[on-demand] FZBypass search complete");
+  // Fire and forget — response returns immediately with jobId
+  void runOnDemandJob(jobId, tmdbId, type, title, year);
 
-    // No results with year — retry without it to broaden the match
-    if (fzResults.length === 0 && year) {
-      logger.info({ tmdbId, title }, "[on-demand] no results with year, retrying without");
-      fzResults = await fzSearchAndBypass(title);
-      logger.info({ tmdbId, resultCount: fzResults.length }, "[on-demand] FZBypass retry (no year) complete");
-    }
-  } catch (err) {
-    logger.warn({ err: (err as Error).message, tmdbId }, "[on-demand] FZBypass search failed");
-  }
-
-  // 4. Resolve all site and mirror URLs to validated direct-media links.
-  const adapter = new DirectMediaAdapter();
-  const roots: BypassLink[] = [];
-
-  for (const result of fzResults) {
-    if (!result.ok) {
-      logger.warn({ site: result.site, error: result.error }, "[on-demand] site bypass failed");
-    } else {
-      logger.info({ site: result.site, linkCount: result.links.length }, "[on-demand] site bypass ok");
-    }
-
-    // Build url→label map from the structured link_labels field
-    const labelMap = new Map<string, string>();
-    if (result.link_labels) {
-      for (const ll of result.link_labels) labelMap.set(ll.url, ll.label ?? "");
-    }
-
-    for (const candidateUrl of result.ok ? result.links : []) {
-      if (!adapter.canResolve(candidateUrl)) continue;
-      const rawLabel = labelMap.get(candidateUrl) ?? "";
-      const size = rawLabel.match(/\b\d+(?:\.\d+)?\s*(?:bytes?|b|kib|kb|mib|mb|gib|gb|tib|tb)\b/i)?.[0];
-      roots.push({
-        url: candidateUrl,
-        name: rawLabel || result.title,
-        fileName: extractVideoContainer(rawLabel) ? rawLabel : undefined,
-        size,
-        quality: extractVideoQuality(rawLabel, result.title) ?? undefined,
-        sourcePageUrl: result.page_url,
-        sourceSite: result.site,
-        releaseSource: extractReleaseSource(rawLabel, result.title) ?? undefined,
-      });
-    }
-
-    if (result.page_url && adapter.canResolve(result.page_url)) {
-      roots.push({
-        url: result.page_url,
-        name: result.title,
-        quality: extractVideoQuality(result.title) ?? undefined,
-        sourcePageUrl: result.page_url,
-        sourceSite: result.site,
-        releaseSource: extractReleaseSource(result.title) ?? undefined,
-      });
-    }
-  }
-
-  const bypassResolution = await resolveBypassLinks(roots, {
-    bypass: (url) => bypassUrl(url),
-    ensurePublic: (url) => assertPublicDestination(url),
-    resolveDirect: async (url, quality) => {
-      const source = await adapter.resolve(url, quality);
-      return adapter.validate(source);
-    },
-    maxDepth: 5,
-    maxUrls: 120,
-  });
-  const allLinks = bypassResolution.resolved.map(({ link, validation }) => {
-    const filename = link.fileName ||
-      (link.name && extractVideoContainer(link.name) ? link.name : undefined);
-    const reportedSize = extractReportedFileSize(link.size, link.name, filename);
-    const validatedSize = Number(validation.source.metadata.fileSize);
-    return {
-      url: link.url,
-      pageUrl: link.sourcePageUrl || "",
-      site: link.sourceSite || "",
-      label: link.name || "",
-      quality: extractVideoQuality(link.quality, filename, link.name) ?? undefined,
-      language: extractLanguage(filename, link.name) ?? undefined,
-      fileSize: reportedSize ??
-        (Number.isSafeInteger(validatedSize) && validatedSize > 0 ? validatedSize : undefined),
-      originalFilename: filename,
-      container: extractVideoContainer(filename, link.name) ?? undefined,
-      releaseSource: link.releaseSource ||
-        extractReleaseSource(filename, link.name) || undefined,
-    };
-  });
-
-  logger.info({
-    tmdbId,
-    resolvedLinks: allLinks.length,
-    failedLinks: bypassResolution.failed.length,
-  }, "[on-demand] nested bypass resolution complete");
-
-  if (!allLinks.length) {
-    res.json({ status: "not_found", message: "No playable sources found." });
-    return;
-  }
-
-  // 6. Upsert mediaItem
-  let mediaItem = await getMediaItemByTmdbId(tmdbId, type);
-  if (!mediaItem) {
-    const tmdbData = await fetchTmdbMeta(tmdbId, type);
-    const resolvedTitle = String((tmdbData.title as string) ?? (tmdbData.name as string) ?? title);
-    const releaseYear = Number(String((tmdbData.release_date as string) ?? (tmdbData.first_air_date as string) ?? year ?? "").slice(0, 4)) || undefined;
-    const posterPath = tmdbData.poster_path ? `${IMG_BASE}${tmdbData.poster_path}` : null;
-    try {
-      mediaItem = await upsertMediaItem({
-        tmdbId, mediaType: type, title: resolvedTitle, releaseYear, posterPath,
-        metadata: { overview: (tmdbData.overview as string) ?? "", voteAverage: (tmdbData.vote_average as number) ?? null, genreIds: (tmdbData.genre_ids as number[]) ?? [], onDemandFetch: true, fetchedAt: new Date().toISOString() },
-      });
-    } catch (err) {
-      if (isDuplicateKeyError(err)) mediaItem = await getMediaItemByTmdbId(tmdbId, type);
-      else throw err;
-    }
-  }
-
-  if (!mediaItem?.id) { res.status(500).json({ error: "Failed to save media item." }); return; }
-  const mediaId = String(mediaItem.id);
-
-  // 7. Save sources
-  let savedCount = 0;
-  for (const link of allLinks) {
-    const existingSource = await findMediaSourceByReference("direct", link.url);
-    if (existingSource) {
-      if (String(existingSource.mediaId) === mediaId && existingSource.isResolvedDdl !== true) {
-        await updateMediaSource(String(existingSource.id), {
-          isResolvedDdl: true,
-          originUrl: link.pageUrl || existingSource.originUrl,
-          label: [link.releaseSource, link.site].filter(Boolean).join(" - ") || link.label || null,
-          quality: link.quality ?? existingSource.quality ?? null,
-          resolution: link.quality ?? existingSource.resolution ?? null,
-          language: link.language ?? existingSource.language ?? null,
-          fileSize: link.fileSize ?? existingSource.fileSize ?? null,
-          originalFilename: link.originalFilename ?? existingSource.originalFilename ?? null,
-          container: link.container ?? existingSource.container ?? null,
-          format: link.releaseSource ?? existingSource.format ?? null,
-        });
-      }
-      savedCount++;
-      continue;
-    }
-    try {
-      await createMediaSource({
-        mediaId, provider: "direct", sourceType: "direct_https", sourceReference: link.url,
-        originUrl: link.pageUrl, isResolvedDdl: true,
-        label: [link.releaseSource, link.site].filter(Boolean).join(" - ") || link.label || null,
-        quality: link.quality ?? null, language: link.language ?? null,
-        container: link.container ?? null, mimeType: null, fileSize: link.fileSize ?? null, duration: null,
-        originalFilename: link.originalFilename ?? null,
-        isActive: true, isAvailable: true, status: "available", supportsRange: false,
-        streamable: isStreamable(link.url), expiresAt: null,
-        audioLanguages: link.language ? [link.language] : [],
-        subtitleLanguages: [], format: link.releaseSource ?? null, resolution: link.quality ?? null,
-      });
-      savedCount++;
-    } catch (err) {
-      if (!isDuplicateKeyError(err)) logger.warn({ err: (err as Error).message }, "[on-demand] source save failed");
-    }
-  }
-
-  logger.info({ tmdbId, savedCount }, "[on-demand] done");
-
-  res.json({
-    status: savedCount > 0 ? "found" : "not_found",
-    media: { id: mediaId, tmdbId: mediaItem.tmdbId ?? tmdbId, mediaType: mediaItem.mediaType, title: mediaItem.title, posterPath: mediaItem.posterPath ?? null },
-    sourceCount: savedCount,
-    ...(savedCount === 0 && { message: "Sources were found but could not be saved." }),
-  });
+  res.json({ status: "searching", jobId });
 });
 
-// Keep the status endpoint for backward compatibility — always returns not_found
-// since jobs are now synchronous and don't use in-memory store
-router.get("/on-demand/status", (_req, res) => {
-  res.status(404).json({ error: "On-demand jobs are now synchronous. No status polling needed." });
+router.get("/on-demand/status", async (req, res) => {
+  const jobId = typeof req.query.jobId === "string" ? req.query.jobId : "";
+  if (!jobId) { res.status(400).json({ error: "jobId is required." }); return; }
+
+  const job = await getOnDemandJob(jobId);
+  if (!job) { res.status(404).json({ error: "Job not found or expired." }); return; }
+
+  res.json(job);
 });
 
 export default router;

@@ -115,3 +115,4 @@ export function revokeUserSessions(userId: string): Promise<number>;
 export function createPlaybackSession(input: Record<string, unknown>): Promise<Record<string, unknown> | null>;
 export function getPlaybackSession(tokenHash: string): Promise<Record<string, unknown> | null>;
 export function revokePlaybackSession(tokenHash: string): Promise<boolean>;
+export function createOnDemandJob(input: Record<string, unknown>): Promise<Record<string, unknown>>; export function getOnDemandJob(jobId: string): Promise<Record<string, unknown> | null>; export function updateOnDemandJob(jobId: string, update: Record<string, unknown>): Promise<Record<string, unknown> | null>;
