@@ -137,6 +137,40 @@ export async function ingestChannelLink(
   };
 }
 
+export async function refreshMediaSources(
+  target,
+  { apiBaseUrl, botIngestKey, fetchImpl = fetch } = {},
+) {
+  if (!botIngestKey) throw new Error("BOT_INGEST_KEY is required to refresh media sources.");
+  if (!apiBaseUrl) throw new Error("API_BASE_URL is required to refresh media sources.");
+
+  const body = {};
+  if (target?.mediaId) body.mediaId = String(target.mediaId);
+  else if (target?.tmdbId) body.tmdbId = Number(target.tmdbId);
+  else throw new Error("A mediaId or tmdbId is required to refresh media sources.");
+
+  const response = await fetchImpl(`${apiBaseUrl.replace(/\/+$/, "")}/bot/refresh-sources`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Bot-Key": botIngestKey,
+    },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(600_000),
+  });
+
+  let result;
+  try {
+    result = await response.json();
+  } catch {
+    throw new Error(`Media source refresh returned non-JSON response (HTTP ${response.status}).`);
+  }
+  if (!response.ok) {
+    throw new Error(result.error || `Media source refresh failed (HTTP ${response.status}).`);
+  }
+  return result;
+}
+
 export async function refreshProviderLinks(
   provider,
   { apiBaseUrl, botIngestKey, fetchImpl = fetch } = {},

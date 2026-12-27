@@ -18,6 +18,10 @@ import {
   cleanupOrphanedMediaReferences,
 } from "@workspace/db/mongo";
 import { logger } from "../lib/logger";
+import {
+  MediaSourceRefreshError,
+  refreshMediaSources,
+} from "../lib/mediaSourceRefresh";
 
 const router: IRouter = Router();
 
@@ -187,6 +191,35 @@ router.post("/owner/users/:id/sessions/revoke", requireAuth, requireOwner, async
   } catch (error) {
     logger.error({ err: error instanceof Error ? error.message : String(error) }, "owner session revocation failed");
     return res.status(502).json({ error: "Could not revoke sessions." });
+  }
+});
+
+const refreshSourcesSchema = z.object({
+  force: z.boolean().default(false),
+});
+
+router.post("/owner/media/:id/refresh-sources", requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
+  const parsed = refreshSourcesSchema.safeParse(req.body ?? {});
+  if (!parsed.success) return res.status(400).json({ error: "Invalid source refresh request." });
+  const id = String(req.params.id || "");
+  if (!id) return res.status(400).json({ error: "Provide a media item id or TMDB id." });
+  try {
+    const result = await refreshMediaSources({ identifier: id, force: parsed.data.force });
+    await createAdminAuditLog({
+      actorId: req.authUser?.id,
+      action: "media.sources.refresh",
+      targetType: "media",
+      targetId: result.media.id,
+      outcome: "success",
+      metadata: { added: result.added, skipped: result.skipped, failed: result.failed },
+    });
+    return res.json(result);
+  } catch (error) {
+    if (error instanceof MediaSourceRefreshError) {
+      return res.status(error.status).json({ error: error.message });
+    }
+    logger.error({ err: error instanceof Error ? error.message : String(error) }, "owner media source refresh failed");
+    return res.status(502).json({ error: "Could not refresh sources for this media item." });
   }
 });
 

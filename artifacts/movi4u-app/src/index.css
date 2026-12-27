@@ -852,6 +852,30 @@ button {
   border-color: var(--mov-accent);
 }
 
+.owner-user-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.owner-user-actions button:disabled {
+  cursor: default;
+  opacity: 0.7;
+}
+
+.owner-user-actions .owner-refresh-spinner {
+  width: 13px;
+  height: 13px;
+  border-width: 2px;
+  flex: none;
+}
+
+.owner-refresh-notice {
+  margin: 12px 0 0;
+  font-size: 13px;
+  color: var(--catalog-ink);
+}
+
 .owner-pagination {
   display: flex;
   justify-content: flex-end;

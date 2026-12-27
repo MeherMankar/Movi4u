@@ -26,16 +26,13 @@ import { bypassUrl, isSupportedBypassHostLabel } from "../lib/bypassClient";
 import { resolveBypassLinks } from "../lib/bypassResolution";
 import { refreshSourcesForProvider } from "../lib/bulkSourceRefresh";
 import {
-  extractVideoContainer,
-  extractVideoQuality,
-  parseReportedFileSize,
-} from "../lib/sourceMetadata";
+  MediaSourceRefreshError,
+  refreshMediaSources,
+  saveResolvedSources,
+} from "../lib/mediaSourceRefresh";
 import {
   upsertMediaItem,
-  createMediaSource,
   updateMediaSource,
-  findMediaSourceByReference,
-  findDuplicateMediaSource,
   getMediaItemByTmdbId,
   getMediaSourcesByOriginHost,
   isDuplicateKeyError,
@@ -43,11 +40,7 @@ import {
 import { assertPublicDestination, DirectMediaAdapter } from "../lib/sourceAdapters";
 import { findBestTmdbMatch } from "../lib/tmdbMatch";
 import { assessTheaterPrint } from "../lib/theaterPrintAssessment";
-import { createPlaybackToken, getPlaybackSessionTtlSeconds } from "../lib/playbackToken";
-import { createPlaybackSession } from "@workspace/db/mongo";
-import { createHash } from "node:crypto";
 import { logger } from "../lib/logger";
-import { persistRefreshedSourceReference } from "../lib/sourceReferenceUpdate";
 import { isImdbKitEnabled, searchImdbKitCandidates } from "@workspace/imdb-kit-client";
 import { cacheKeyFor, getOrSetCachedJson } from "../lib/redisCache";
 
@@ -116,6 +109,36 @@ router.post("/bot/download-links", requireBotKey, async (req, res) => {
       "bulk provider link refresh failed",
     );
     res.status(500).json({ error: "Could not refresh the provider's source links." });
+  }
+});
+
+// ── Catalog source refresh (bot key auth, same pipeline as owner refresh) ────
+const refreshSourcesSchema = z.object({
+  mediaId: z.string().trim().min(1).max(100).optional(),
+  tmdbId: z.number().int().positive().optional(),
+  force: z.boolean().default(false),
+}).refine((data) => Boolean(data.mediaId || data.tmdbId), {
+  message: "Provide a mediaId or tmdbId.",
+});
+
+router.post("/bot/refresh-sources", requireBotKey, async (req, res) => {
+  const parsed = refreshSourcesSchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid request.", details: parsed.error.flatten() });
+    return;
+  }
+  try {
+    res.json(await refreshMediaSources(parsed.data));
+  } catch (error) {
+    if (error instanceof MediaSourceRefreshError) {
+      res.status(error.status).json({ error: error.message });
+      return;
+    }
+    logger.error(
+      { err: error instanceof Error ? error.message : String(error) },
+      "bot catalog source refresh failed",
+    );
+    res.status(502).json({ error: "Could not refresh sources for this media item." });
   }
 });
 
@@ -458,9 +481,6 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
     ...bypassResult,
     links: bypassResolution.resolved.map(({ link }) => link),
   };
-  const resolvedSourcesByUrl = new Map(
-    bypassResolution.resolved.map(({ link, validation }) => [link.url, validation.source]),
-  );
 
   const releaseMetadata = [
     bypassResult.fileName,
@@ -643,180 +663,19 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
 
   const mediaId = String(mediaItem.id);
 
-  async function createSourceStreamUrl(sourceId: string) {
-    const ttlSeconds = getPlaybackSessionTtlSeconds();
-    const expiresAt = new Date(Date.now() + ttlSeconds * 1000);
-    const token = createPlaybackToken(mediaId, sourceId, "anonymous", ttlSeconds);
-    await createPlaybackSession({
-      tokenHash: createHash("sha256").update(token).digest("hex"),
-      userId: "anonymous",
-      mediaId,
-      sourceId,
-      expiresAt,
-    });
-    return {
-      playbackToken: token,
-      streamUrl: `/api/playback/${encodeURIComponent(mediaId)}/stream/${encodeURIComponent(sourceId)}?token=${encodeURIComponent(token)}`,
-    };
-  }
-
-  // ── 5. Save each resolved link as a mediaSource ───────────────────────────
-  const savedSources: Record<string, unknown>[] = [];
-  const skippedSources: { url: string; reason: string }[] = bypassResolution.failed;
-
-  for (const link of bypassResult.links) {
-    // Validate the URL is a real public HTTP(S) link
-    if (!adapter.canResolve(link.url)) {
-      skippedSources.push({ url: link.url, reason: "not a valid public HTTP(S) URL" });
-      continue;
-    }
-
-    const existing = await findMediaSourceByReference("direct", link.url);
-    const resolution = extractVideoQuality(link.quality, link.fileName, link.name, bypassResult.fileName);
-    const qualityLabel = link.quality || resolution || hintQuality || null;
-    const fileSize =
-      parseReportedFileSize(link.size) ??
-      parseReportedFileSize(bypassResult.fileSize);
-    const originalFilename = link.fileName ||
-      (link.name && extractVideoContainer(link.name) ? link.name : undefined) ||
-      (bypassResult.fileName && extractVideoContainer(bypassResult.fileName) ? bypassResult.fileName : undefined) ||
-      null;
-    const container = extractVideoContainer(originalFilename ?? undefined, link.name);
-    const checkedSource = resolvedSourcesByUrl.get(link.url);
-    if (!checkedSource) {
-      skippedSources.push({ url: link.url, reason: "Direct media validation result is missing." });
-      continue;
-    }
-    const streamCheck = {
-      status: "available",
-      supportsStreaming: true,
-      mimeType: checkedSource.mimeType ?? null,
-      supportsRange: checkedSource.supportsRange,
-    };
-
-    // Avoid duplicate sources
-    if (existing) {
-      const changes: Record<string, unknown> = {};
-      if (!existing.originUrl && url) changes.originUrl = url;
-      if (qualityLabel && existing.quality !== qualityLabel) changes.quality = qualityLabel;
-      if (resolution && existing.resolution !== resolution) changes.resolution = resolution;
-      if (fileSize && Number(existing.fileSize) !== fileSize) changes.fileSize = fileSize;
-      if (container && existing.container !== container) changes.container = container;
-      if (originalFilename && existing.originalFilename !== originalFilename) changes.originalFilename = originalFilename;
-      if (!existing.label && link.name) changes.label = link.name;
-      if (streamCheck.supportsStreaming !== null) {
-        changes.supportsStreaming = streamCheck.supportsStreaming;
-        changes.status = streamCheck.status;
-        changes.supportsRange = streamCheck.supportsRange;
-        if (streamCheck.supportsStreaming) {
-          changes.isAvailable = true;
-          changes.expiresAt = null;
-        }
-      }
-      if (streamCheck.mimeType) changes.mimeType = streamCheck.mimeType;
-      if (Object.keys(changes).length) await updateMediaSource(String(existing.id), changes);
-      const stream = streamCheck.supportsStreaming
-        ? await createSourceStreamUrl(String(existing.id)).catch(() => null)
-        : null;
-      skippedSources.push({ url: link.url, reason: "already saved" });
-      savedSources.push({
-        id: existing.id,
-        url: link.url,
-        supportsStreaming: streamCheck.supportsStreaming,
-        ...stream,
-        duplicate: true,
-      });
-      continue;
-    }
-
-    const equivalent = await findDuplicateMediaSource({
-      mediaId,
-      provider: "direct",
-      quality: qualityLabel,
-      resolution,
-      language: language ?? null,
-      fileSize,
-      container,
-      originalFilename,
-      isSeries: resolvedType === "tv",
-    });
-    if (equivalent) {
-      if (streamCheck.supportsStreaming === true) {
-        const referencePersisted = await persistRefreshedSourceReference(
-          String(equivalent.id),
-          link.url,
-          {
-            originUrl: equivalent.originUrl || url,
-            isAvailable: true,
-            supportsStreaming: true,
-            supportsRange: streamCheck.supportsRange,
-            mimeType: streamCheck.mimeType,
-            status: "available",
-            expiresAt: null,
-            lastCheckedAt: new Date(),
-          },
-          updateMediaSource,
-        );
-        if (!referencePersisted) {
-          logger.warn({ sourceId: equivalent.id }, "refreshed source URL is already assigned to another source");
-        }
-      }
-      skippedSources.push({ url: link.url, reason: "matching media metadata already indexed" });
-      savedSources.push({
-        id: equivalent.id,
-        url: link.url,
-        supportsStreaming: equivalent.supportsStreaming ?? null,
-        duplicate: true,
-      });
-      continue;
-    }
-
-    try {
-      const source = await createMediaSource({
-        mediaId,
-        provider: "direct",
-        sourceType: "direct_https",
-        sourceReference: link.url,
-        originUrl: url,                               // original bypass page URL for auto-refresh
-        label: link.name ?? qualityLabel ?? null,
-        quality: qualityLabel,
-        resolution,
-        language: language ?? null,
-        container,
-        originalFilename,
-        mimeType: streamCheck.mimeType,
-        fileSize,
-        duration: null,
-        isActive: true,
-        isAvailable: true,
-        status: streamCheck.status,
-        supportsRange: streamCheck.supportsRange,
-        supportsStreaming: streamCheck.supportsStreaming,
-        expiresAt: null,
-        audioLanguages: [],
-        subtitleLanguages: [],
-        format: null,
-      });
-      if (source) {
-        const stream = streamCheck.supportsStreaming
-          ? await createSourceStreamUrl(String(source.id)).catch(() => null)
-          : null;
-        savedSources.push({
-          id: source.id,
-          url: link.url,
-          quality: qualityLabel,
-          resolution,
-          container,
-          originalFilename,
-          fileSize,
-          supportsStreaming: streamCheck.supportsStreaming,
-          ...stream,
-        });
-      }
-    } catch (err) {
-      skippedSources.push({ url: link.url, reason: err instanceof Error ? err.message : "db error" });
-    }
-  }
+  // ── 5. Save each resolved link as a mediaSource (shared helper) ───────────
+  const { saved: savedSources, skipped: skippedSources } = await saveResolvedSources({
+    mediaId,
+    originUrl: url,
+    links: bypassResolution.resolved.map(({ link }) => link),
+    resolved: bypassResolution.resolved,
+    failedLinks: bypassResolution.failed,
+    fileName: bypassResult.fileName ?? null,
+    fileSizeHint: bypassResult.fileSize ?? null,
+    qualityHint: hintQuality ?? null,
+    language,
+    isSeries: resolvedType === "tv",
+  });
 
   // ── 6. Respond ────────────────────────────────────────────────────────────
   res.status(201).json({

@@ -12,6 +12,7 @@ import { parseChannelInput } from './channelInput.mjs';
 import {
   extractMessageUrls,
   ingestMessageLinks,
+  refreshMediaSources,
   refreshProviderLinks,
   resolveBotIngestApiBaseUrl,
 } from './channelLinks.mjs';
@@ -1053,6 +1054,7 @@ bot.command('help', async (ctx) => {
     `${OWNER_ID ? '/removeunknown — Preview and confirm removal of catalog items without a valid TMDB ID (owner)\n\n' : ''}` +
     `${OWNER_ID ? '/removecam — Preview and confirm removal of CAM/theatrical-print sources (owner)\n\n' : ''}` +
     `${OWNER_ID ? '/dl &lt;provider&gt; — Refresh all catalog links for a provider to direct links while retaining the original URLs (owner)\n\n' : ''}` +
+    `${OWNER_ID ? '/refreshsources &lt;tmdbId&gt; — Re-fetch fresh DDL links for an existing catalog movie or series; reply to a catalog post to target it (owner)\n\n' : ''}` +
     `${OWNER_ID ? '/delete &lt;title|id|all&gt; — Preview and confirm deletion of a catalog item or the whole media catalog (owner)\n\n' : ''}` +
     `<i>Telegram file delivery is limited to active approved channels and private chats.</i>`,
     { parse_mode: 'HTML' }
@@ -1599,6 +1601,59 @@ bot.command('dl', async (ctx) => {
   } catch (error) {
     console.error('[provider link refresh]', error?.message || error);
     await ctx.reply(`Could not refresh ${provider} links: ${error?.message || 'Unknown error'}`);
+  }
+});
+
+async function resolveRefreshSourcesTarget(ctx) {
+  const argument = (ctx.match || '').trim();
+  if (/^\d+$/.test(argument)) return { tmdbId: Number(argument) };
+  if (/^[a-f\d]{24}$/i.test(argument)) return { mediaId: argument };
+  const reply = ctx.message?.reply_to_message;
+  if (!reply) return null;
+  try {
+    const reference = await findByTelegramMessage(String(reply.chat?.id), Number(reply.message_id));
+    const sourceId = reference?.sourceId ? String(reference.sourceId) : '';
+    const source = sourceId ? await getMediaSourceById(sourceId) : null;
+    const mediaId = source?.mediaId ? String(source.mediaId) : '';
+    const item = mediaId ? await getMediaItemById(mediaId) : null;
+    if (item?.tmdbId) return { tmdbId: Number(item.tmdbId) };
+    if (mediaId) return { mediaId };
+  } catch (error) {
+    console.error('[refresh target lookup]', error?.message || error);
+  }
+  const text = String(reply.text ?? reply.caption ?? '');
+  const embedded = text.match(/(?:tmdb(?:%3D|=|\/(?:movie|tv)\/|[#:\s-])|themoviedb\.org\/(?:movie|tv)\/)(\d{2,12})/i);
+  return embedded ? { tmdbId: Number(embedded[1]) } : null;
+}
+
+bot.command(['refreshsources', 'refreshsource'], async (ctx) => {
+  if (!OWNER_ID || String(ctx.from?.id) !== OWNER_ID || ctx.chat.type !== 'private') {
+    return ctx.reply('This command is only available to the configured bot owner in a private chat.');
+  }
+  if (!BOT_INGEST_KEY || !BOT_INGEST_API_BASE_URL) {
+    return ctx.reply('Source refresh is not configured. Check BOT_INGEST_KEY and the bot ingest API URL.');
+  }
+  const target = await resolveRefreshSourcesTarget(ctx);
+  if (!target) {
+    return ctx.reply(
+      'Usage: /refreshsources <tmdbId> — for example /refreshsources 1562642. ' +
+      'You can also reply to a catalog post with /refreshsources to target that item.',
+    );
+  }
+  await ctx.reply('Searching DDL index sites for fresh links. This can take a few minutes.');
+  try {
+    const result = await refreshMediaSources(target, {
+      apiBaseUrl: BOT_INGEST_API_BASE_URL,
+      botIngestKey: BOT_INGEST_KEY,
+    });
+    const title = String(result?.media?.title || 'unknown title').replace(/[\r\n]+/g, ' ').slice(0, 120);
+    await ctx.reply(
+      `Source refresh complete for "${title}": ${result.added || 0} added, ` +
+      `${result.skipped || 0} skipped, ${result.failed || 0} failed.`,
+    );
+  } catch (error) {
+    console.error('[media source refresh]', error?.message || error);
+    await ctx.reply(`Could not refresh sources: ${error?.message || 'Unknown error'}`);
   }
 });
 

@@ -7,6 +7,7 @@ import {
   Cpu,
   Play,
   Radio,
+  RefreshCw,
   Search,
   ShieldCheck,
 } from "lucide-react";
@@ -67,6 +68,8 @@ export default function OwnerDashboard() {
   const [analytics, setAnalytics] = useState<Record<string, unknown>>({});
   const [auditFilters, setAuditFilters] = useState({ action: "", actorId: "", targetType: "", from: "", to: "" });
   const [auditPage, setAuditPage] = useState(1);
+  const [refreshingMediaId, setRefreshingMediaId] = useState("");
+  const [refreshNotice, setRefreshNotice] = useState("");
 
   async function loadAudit(nextPage = auditPage) {
     const params = new URLSearchParams({ page: String(nextPage), limit: "20" });
@@ -124,6 +127,31 @@ export default function OwnerDashboard() {
       }
     })();
   }, []);
+
+  async function refreshSources(item: Record<string, unknown>) {
+    const id = String(item.id);
+    setRefreshingMediaId(id);
+    setRefreshNotice("");
+    try {
+      const response = await api(`/owner/media/${encodeURIComponent(id)}/refresh-sources`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(String(result.error || "Source refresh failed."));
+      setRefreshNotice(
+        `${String(item.title || "Media")}: Added ${Number(result.added) || 0} sources, ` +
+        `${Number(result.skipped) || 0} skipped, ${Number(result.failed) || 0} failed.`,
+      );
+      const mediaResponse = await api("/owner/media?page=1&limit=20");
+      if (mediaResponse.ok) setMedia(await mediaResponse.json());
+    } catch (caught) {
+      setRefreshNotice(caught instanceof Error ? caught.message : "Source refresh failed.");
+    } finally {
+      setRefreshingMediaId("");
+    }
+  }
 
   async function userAction(id: string, action: "suspend" | "reactivate" | "sessions/revoke") {
     const response = await api(`/owner/users/${encodeURIComponent(id)}${action === "sessions/revoke" ? "/sessions/revoke" : `/${action}`}`, {
@@ -406,6 +434,7 @@ export default function OwnerDashboard() {
                     <th>Year</th>
                     <th>Type</th>
                     <th>Sources</th>
+                    <th>Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -415,11 +444,28 @@ export default function OwnerDashboard() {
                       <td>{String(item.releaseYear ?? "—")}</td>
                       <td><span className="owner-status-pill">{String(item.mediaType || "")}</span></td>
                       <td className="owner-cell-mono">{String(item.availableSourceCount ?? 0)} / {String(item.sourceCount ?? 0)}</td>
+                      <td>
+                        <div className="owner-user-actions">
+                          <button
+                            type="button"
+                            disabled={Boolean(refreshingMediaId)}
+                            onClick={() => void refreshSources(item)}
+                          >
+                            {refreshingMediaId === String(item.id) ? (
+                              <span className="cine-spinner owner-refresh-spinner" aria-hidden="true" />
+                            ) : (
+                              <RefreshCw size={13} aria-hidden="true" />
+                            )}
+                            <span>{refreshingMediaId === String(item.id) ? "Refreshing…" : "Refresh Sources"}</span>
+                          </button>
+                        </div>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
+            {refreshNotice ? <p className="owner-refresh-notice" role="status">{refreshNotice}</p> : null}
           </section>
 
           <section id="sources" className="owner-dashboard-section">
