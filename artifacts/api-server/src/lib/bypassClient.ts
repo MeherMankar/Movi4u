@@ -104,6 +104,7 @@ const BYPASS_SERVICE_HOST_LABELS = new Set([
   "multiup2",
   "nexdrive",
   "multicloudlinks",
+  "dudux",
   "oladrive",
   "pressbee",
   "sharespark",
@@ -470,7 +471,7 @@ const FZ_PRIMARY_HOST_LABELS = new Set([
   "skymovieshd", "toonworld4all", "vegamoviez", "hdhub4u",
   "hdwebmovies", "bollyflix", "filmyfly", "4khdhub",
   "nexdrive", "gdflix", "hubcloud", "uploadhub",
-  "movies4u",
+  "movies4u", "dudux",
 ]);
 
 function isFzPrimaryUrl(rawUrl: string): boolean {

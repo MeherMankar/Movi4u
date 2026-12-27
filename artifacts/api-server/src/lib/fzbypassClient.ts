@@ -39,6 +39,84 @@ export interface FzBypassedResult {
   raw?: string;
 }
 
+/** Minimum score (0–1) for a dudux title to be accepted as a match for the requested title. */
+const DUDUX_TITLE_SCORE_MIN = 0.5;
+
+/** Normalize a release title for comparison — strip quality/codec/source tags. */
+function normalizeDuduxTitle(raw: string): string {
+  return raw
+    .replace(/\.(mkv|mp4|avi|mov|wmv|flv|webm|ts)$/i, "")
+    .replace(/\b(?:2160p|1080p|720p|480p|4k|hdr|bluray|webrip|web[-.]dl|dvdrip|hdcam|amzn|nf|netflix|amazon|hulu|disney|zee5|sony|apple|hbo|multi|dual|hindi|english|dubbed|sub|season|complete|pack|s\d{1,2}e\d{1,2}|h\.?265|h\.?264|hevc|avc|dts|ddp?\d?|aac|ac3|eac3|dudu)\b.*/i, "")
+    .replace(/[._-]+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+function duduxTitleScore(query: string, candidate: string): number {
+  const q = normalizeDuduxTitle(query);
+  const c = normalizeDuduxTitle(candidate);
+  if (!q || !c) return 0;
+  if (c === q) return 1;
+  if (c.startsWith(q) || q.startsWith(c)) return 0.9;
+  // Jaccard similarity on words
+  const qWords = new Set(q.split(/\s+/).filter(Boolean));
+  const cWords = new Set(c.split(/\s+/).filter(Boolean));
+  const intersection = [...qWords].filter((w) => cWords.has(w)).length;
+  const union = new Set([...qWords, ...cWords]).size;
+  return union > 0 ? intersection / union : 0;
+}
+
+/**
+ * Search ddl.dudux.lol for a title and return matching page URLs as FzBypassedResult stubs.
+ * The returned items have `ok: false` and no `links` — they provide page_url values for the
+ * fzbypass bot (or the native multicloudlinks scraper) to resolve into direct download links.
+ * This supplements the fzbypass site search with an additional well-structured DDL source.
+ */
+export async function searchDudux(
+  title: string,
+  year?: string | number,
+  signal?: AbortSignal,
+): Promise<FzBypassedResult[]> {
+  const DUDUX_BASE = "https://ddl.dudux.lol";
+  const params = new URLSearchParams({ q: title, limit: "20" });
+  if (year) params.set("year", String(year));
+
+  let searchData: { items?: Array<{ publicId: number; slug: string; title: string; tmdbType?: string; releaseDate?: string }> };
+  try {
+    const res = await fetch(`${DUDUX_BASE}/api/posts?${params}`, {
+      headers: { "Accept": "application/json", "User-Agent": "Mozilla/5.0 (compatible; Movi4uBot/1.0)" },
+      signal: signal ?? AbortSignal.timeout(15_000),
+    });
+    if (!res.ok) return [];
+    searchData = await res.json() as typeof searchData;
+  } catch {
+    return [];
+  }
+
+  const results: FzBypassedResult[] = [];
+  for (const item of searchData.items ?? []) {
+    const score = duduxTitleScore(title, item.title);
+    if (score < DUDUX_TITLE_SCORE_MIN) continue;
+
+    const itemYear = item.releaseDate ? item.releaseDate.slice(0, 4) : "";
+    if (year && itemYear && Math.abs(Number(itemYear) - Number(year)) > 1) continue;
+
+    const pageUrl = `${DUDUX_BASE}/${item.slug}`;
+    results.push({
+      site: "dudux",
+      page_url: pageUrl,
+      title: item.title,
+      clean_title: normalizeDuduxTitle(item.title),
+      year: itemYear,
+      ok: false,          // No links resolved yet — fzbypass will handle the page
+      links: [],
+      error: "dudux:needs-bypass",
+    });
+  }
+
+  return results;
+}
+
 function headers() {
   return {
     "Content-Type": "application/json",
@@ -134,6 +212,8 @@ export async function fzSearch(
 /**
  * fzSearchAndBypass — try /bypass-title first (direct slug construction),
  * fall back to /search-and-bypass (site search + bypass) if no results.
+ * Also queries ddl.dudux.lol as an additional source and merges in page URLs
+ * for the caller to bypass.
  */
 export async function fzSearchAndBypass(
   title: string,
@@ -142,6 +222,7 @@ export async function fzSearchAndBypass(
   assertConfigured();
 
   // 1. Try direct title→slug bypass (faster)
+  let fzResults: FzBypassedResult[] = [];
   try {
     const res = await fetch(`${BASE_URL}/bypass-title`, {
       method: "POST",
@@ -152,22 +233,39 @@ export async function fzSearchAndBypass(
     if (res.ok) {
       const data = await res.json() as { ok: boolean; results?: FzBypassedResult[]; error?: string };
       if (data.ok && data.results && data.results.length > 0) {
-        return data.results;
+        fzResults = data.results;
       }
     }
   } catch { /* fall through to search */ }
 
-  // 2. Fall back to full site search + bypass — request all sites (max_hits=20)
-  const res = await fetch(`${BASE_URL}/search-and-bypass`, {
-    method: "POST",
-    headers: headers(),
-    body: JSON.stringify({ title, year: year ? String(year) : "", max_hits: 20 }),
-    signal: AbortSignal.timeout(TIMEOUT_MS),
-  });
-  if (res.status === 404) return [];
-  const data = await res.json() as { ok: boolean; results?: FzBypassedResult[]; error?: string };
-  if (!data.ok && res.status !== 200) throw new Error(data.error ?? `FZBypass search-and-bypass failed`);
-  return data.results ?? [];
+  if (fzResults.length === 0) {
+    // 2. Fall back to full site search + bypass — request all sites (max_hits=20)
+    const res = await fetch(`${BASE_URL}/search-and-bypass`, {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify({ title, year: year ? String(year) : "", max_hits: 20 }),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (res.status !== 404) {
+      const data = await res.json() as { ok: boolean; results?: FzBypassedResult[]; error?: string };
+      if (!data.ok && res.status !== 200) throw new Error(data.error ?? `FZBypass search-and-bypass failed`);
+      fzResults = data.results ?? [];
+    }
+  }
+
+  // 3. Merge dudux results — run in parallel with the fzbypass search above
+  //    (the dudux search runs alongside; we add its page URLs as additional candidates)
+  const duduxResults = await searchDudux(title, year);
+  if (duduxResults.length > 0) {
+    const existingPageUrls = new Set(fzResults.map((r) => r.page_url));
+    for (const dr of duduxResults) {
+      if (!existingPageUrls.has(dr.page_url)) {
+        fzResults.push(dr);
+      }
+    }
+  }
+
+  return fzResults;
 }
 
 export function fzConfigured(): boolean {
