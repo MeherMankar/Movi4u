@@ -287,6 +287,7 @@ async function runSearchJob(query: string, year: string, type: "movie" | "tv", j
       if (tmdb) mediaItem = await getMediaItemByTmdbId(tmdb.tmdbId, type);
 
       // Delete any stale item that was saved with the raw site title (before clean_title fix)
+      // Only delete if it has NO tmdbId — never delete canonical TMDB-matched items
       if (!mediaItem && group.siteTitle !== group.cleanTitle) {
         try {
           const db = await (await import("@workspace/db/mongo")).getMongoDb();
@@ -294,7 +295,10 @@ async function runSearchJob(query: string, year: string, type: "movie" | "tv", j
             .collection("mediaItems").findOne({ title: group.siteTitle, mediaType: type, tmdbId: null });
           if (stale) {
             const staleId = String((stale as Record<string, unknown>)._id ?? (stale as Record<string, unknown>).id ?? "");
-            if (staleId) {
+            // Extra safety: never delete if it has sources
+            const srcCount = await (db as unknown as { collection: (n: string) => { countDocuments: (q: unknown) => Promise<number> } })
+              .collection("mediaSources").countDocuments({ mediaId: staleId });
+            if (staleId && srcCount === 0) {
               await deleteMediaItem(staleId);
               logger.info({ staleTitle: group.siteTitle }, "[fzsearch] deleted stale site-title item");
             }
