@@ -1,42 +1,7 @@
 import { Router, type IRouter } from "express";
 import { findSourceAdapter } from "../lib/sourceResolver";
 import { isBypassResolverUrl } from "../lib/bypassClient";
-
-/** Returns true if a URL contains an AWS-style signed-URL that has already expired. */
-function isSignedUrlExpired(rawUrl: string): boolean {
-  try {
-    const url = new URL(rawUrl);
-    const date = url.searchParams.get("X-Amz-Date");
-    const expires = url.searchParams.get("X-Amz-Expires");
-    if (!date || !expires) return false;
-    // X-Amz-Date format: 20261227T101312Z
-    const issued = Date.parse(
-      `${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6, 8)}T${date.slice(9, 11)}:${date.slice(11, 13)}:${date.slice(13, 15)}Z`,
-    );
-    return Number.isFinite(issued) && Date.now() > issued + Number(expires) * 1000;
-  } catch {
-    return false;
-  }
-}
-
-/** Returns true if a fuckingfast.net URL's signed token has expired (ttl embedded as `v=` param). */
-function isFuckingfastExpired(rawUrl: string): boolean {
-  try {
-    const url = new URL(rawUrl);
-    if (!url.hostname.includes("fuckingfast")) return false;
-    // The fuckingfast CDN tokens have a known TTL of ~1 hour from the bypass time.
-    // We can't decode the token server-side, but sources older than 2 hours are very
-    // likely expired — use the lastCheckedAt/createdAt heuristic where available.
-    return false; // can't determine without decoding the token; skip to live probe
-  } catch {
-    return false;
-  }
-}
-
-/** Returns true if the URL is a signed CDN link that is known to have expired. */
-function isCdnUrlExpired(rawUrl: string): boolean {
-  return isSignedUrlExpired(rawUrl);
-}
+import { isCdnUrlExpired, parseCdnExpiresAt } from "../lib/cdnExpiry";
 import {
   savePlaybackProgress,
   getPlaybackHistory,
@@ -521,7 +486,7 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
                 status: "available",
                 isAvailable: true,
                 lastCheckedAt: new Date(),
-                expiresAt: null,
+                expiresAt: parseCdnExpiresAt(reference) ?? null,
               };
               const referencePersisted = await persistRefreshedSourceReference(
                 sourceId,

@@ -20,19 +20,21 @@ import { fetchPinnedPublicUrl } from "./sourceAdapters";
 // Only known public media hosts are allowed for direct play. Private infra,
 // auth-gated CDNs, and page-redirect hosts are intentionally excluded.
 const ALLOWED_CDN_PATTERNS: Array<string | RegExp> = [
-  // Cloudflare R2 public buckets and R2 CDN
+  // Cloudflare R2 public buckets only (pub-<hex>.r2.dev) — NOT private .r2.cloudflarestorage.com buckets.
+  // Private R2 signed URLs always 403 from the browser (no CORS, bucket-level block).
+  // The proxy stream (directStream.ts) handles those fine server-side.
   /\.r2\.dev$/,
-  /\.r2\.cloudflarestorage\.com$/,
+  /^pub-[a-f0-9]+\.r2\.dev$/,
   // Cloudflare Workers CDN
   /\.workers\.dev$/,
-  // Pixeldrain CDN (not the page host)
+  // Pixeldrain CDN (not the page host) — sends CORS: * and correct content-type
   /^cdn\d*\.pixeldrain\./,
   // Fuckingfast CDN
   /^(?:ts\.|dl\.)?fuckingfast\.net$/,
   // Buzzheavier CDN stream subdomain
   /^ts\.buzzheavier\.com$/,
-  // Cloudflare R2 public buckets via pub- prefix
-  /^pub-[a-f0-9]+\.r2\.dev$/,
+  // dzhq-bypass CDN (confirmed CORS: *)
+  /^(?:dl|gofile)\.dzhq-bypass\.cv$/,
 ];
 
 function isAllowedCdnHost(hostname: string): boolean {

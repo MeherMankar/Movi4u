@@ -7,6 +7,9 @@ process.env.BYPASS_API_KEY = "test-key";
 // configure it so that routing path is exercised, with betafiles as fallback.
 const previousFzUrl = process.env.FZBYPASS_API_URL;
 const previousFzKey = process.env.FZBYPASS_API_KEY;
+// Suppress Redis connection attempts — they create 1.5s timers that block tests.
+const previousRedisUrl = process.env.REDIS_URL;
+process.env.REDIS_URL = "";
 process.env.FZBYPASS_API_URL = "https://fzbot.example/api";
 process.env.FZBYPASS_API_KEY = "fz-test-key";
 const { bypassUrl, isSupportedBypassHostLabel, isBypassResolverUrl } = await import("./bypassClient");
@@ -16,6 +19,8 @@ if (previousFzKey === undefined) delete process.env.FZBYPASS_API_KEY;
 else process.env.FZBYPASS_API_KEY = previousFzKey;
 if (previousBypassKey === undefined) delete process.env.BYPASS_API_KEY;
 else process.env.BYPASS_API_KEY = previousBypassKey;
+if (previousRedisUrl === undefined) delete process.env.REDIS_URL;
+else process.env.REDIS_URL = previousRedisUrl;
 
 test("normalizes bypass file name, size, per-link quality and size", async () => {
   const originalFetch = globalThis.fetch;

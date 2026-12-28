@@ -15,6 +15,7 @@ import { logger } from "../lib/logger";
 import { bypassUrl } from "../lib/bypassClient";
 import { parseByteRange } from "../lib/httpRange";
 import { createRateLimiter } from "../lib/rateLimit";
+import { parseCdnExpiresAt } from "../lib/cdnExpiry";
 
 const router: IRouter = Router();
 const activeStreams = new Set<string>();
@@ -241,7 +242,7 @@ async function refreshSourceReference(
         supportsStreaming: true,
         supportsRange: response.status === 206 || response.headers.get("accept-ranges")?.toLowerCase() === "bytes",
         mimeType: contentType || null,
-        expiresAt: null,
+        expiresAt: parseCdnExpiresAt(url) ?? null,
         lastCheckedAt: new Date(),
       };
       const referencePersisted = await persistRefreshedSourceReference(

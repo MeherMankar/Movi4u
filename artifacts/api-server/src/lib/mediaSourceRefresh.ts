@@ -13,6 +13,7 @@ import { bypassUrl, type BypassLink } from "./bypassClient";
 import { resolveBypassLinks, type ResolvedBypassLink } from "./bypassResolution";
 import { fzConfigured, fzSearchAndBypass } from "./fzbypassClient";
 import { assertPublicDestination, DirectMediaAdapter } from "./sourceAdapters";
+import { parseCdnExpiresAt, isCdnUrlExpired } from "./cdnExpiry";
 import {
   extractVideoContainer,
   extractVideoQuality,
@@ -173,7 +174,8 @@ export async function saveResolvedSources({
         changes.supportsRange = streamCheck.supportsRange;
         if (streamCheck.supportsStreaming) {
           changes.isAvailable = true;
-          changes.expiresAt = null;
+          // Set real expiry for signed URLs instead of null so the player knows when to skip them
+          changes.expiresAt = parseCdnExpiresAt(link.url) ?? null;
         }
       }
       if (streamCheck.mimeType) changes.mimeType = streamCheck.mimeType;
@@ -215,7 +217,7 @@ export async function saveResolvedSources({
             supportsRange: streamCheck.supportsRange,
             mimeType: streamCheck.mimeType,
             status: "available",
-            expiresAt: null,
+            expiresAt: parseCdnExpiresAt(link.url) ?? null,
             lastCheckedAt: new Date(),
           },
           updateMediaSource,
@@ -255,7 +257,7 @@ export async function saveResolvedSources({
         status: streamCheck.status,
         supportsRange: streamCheck.supportsRange,
         supportsStreaming: streamCheck.supportsStreaming,
-        expiresAt: null,
+        expiresAt: parseCdnExpiresAt(link.url),
         audioLanguages: [],
         subtitleLanguages: [],
         format: null,
@@ -448,7 +450,7 @@ export async function refreshMediaSources({
           s.status !== "expired" &&
           s.isAvailable !== false &&
           typeof s.sourceReference === "string" &&
-          isSignedUrlExpired(s.sourceReference),
+          isCdnUrlExpired(s.sourceReference),
         )
         .map((s) =>
           updateMediaSource(String(s.id), {
