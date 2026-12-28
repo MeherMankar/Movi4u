@@ -287,12 +287,18 @@ export default function DiscoverHome() {
                   const resolvedType = type || (hit.name && !hit.title ? "tv" : "movie");
                   const year = hit.releaseDate?.slice(0, 4) ?? "";
                   const hitTitle = hit.title ?? hit.name ?? query;
+                  // Fire /api/on-demand (existing)
                   const onDemandRes = await fetch(
                     `/api/on-demand?tmdbId=${hit.id}&type=${resolvedType}&title=${encodeURIComponent(hitTitle)}&year=${year}`,
                     { signal: controller.signal },
                   );
                   const odData = await onDemandRes.json() as { status: string };
                   if (odData.status === "found") anyFound = true;
+                  // Also fire /api/fzsearch (new — runs the full runSearchJob with inline scrapers)
+                  void fetch(
+                    `/api/fzsearch?query=${encodeURIComponent(hitTitle)}&year=${year}&type=${resolvedType}`,
+                    { signal: controller.signal },
+                  ).catch(() => {});
                 }));
                 return anyFound ? "found" : null;
               })();

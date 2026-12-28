@@ -101,8 +101,8 @@ const LANGUAGE_TOKENS: Array<[RegExp, string]> = [
   [new RegExp(`\\bhindi${SEP}telugu\\b`, "i"),               "Hindi-Telugu"],
   [new RegExp(`\\bhindi${SEP}korean\\b`, "i"),               "Hindi-Korean"],
   [new RegExp(`\\bhindi${SEP}dubbed\\b`, "i"),               "Hindi Dubbed"],
-  [/\bmulti[.\- ]?audio\b/i,                                 "Multi-Audio"],
-  [/\bdual[.\- ]?audio\b/i,                                  "Dual Audio"],
+  [/\bmulti[.\-\s]?audio\b/i,                                "Multi-Audio"],
+  [/\bdual[.\-\s]?audio\b/i,                                 "Dual Audio"],
   [/\bhindi\b/i,                                             "Hindi"],
   [/\benglish\b/i,                                           "English"],
   [/\btamil\b/i,                                             "Tamil"],
@@ -117,11 +117,19 @@ const LANGUAGE_TOKENS: Array<[RegExp, string]> = [
   [/\bchinese\b/i,                                           "Chinese"],
 ];
 
+function scanLanguageTokens(text: string): string | null {
+  for (const [pattern, label] of LANGUAGE_TOKENS) {
+    if (pattern.test(text)) return label;
+  }
+  return null;
+}
+
 /**
  * Extract the primary audio language from a site filename or page title.
  *
- * Checks bracketed tags first ("[Hindi-English]"), then dot/space-separated
- * tokens (e.g. "Movie.Title.1080p.Hindi.WEB-DL").
+ * Checks bracketed/braced tags first ("[Hindi-English]", "{Hindi-English}"),
+ * normalising the inner text through LANGUAGE_TOKENS. Then falls back to a
+ * token scan on the full value (e.g. "Movie.Title.1080p.Hindi.WEB-DL").
  *
  * Pass multiple strings in priority order — first match wins.
  */
@@ -129,20 +137,25 @@ export function extractLanguage(...values: Array<string | undefined>): string | 
   for (const value of values) {
     if (!value) continue;
 
-    // 1. Bracketed tag: [Hindi-English], [Hindi], [Multi-Audio]
-    const bracketMatch = value.match(/\[([^\]]+)\]/);
-    if (bracketMatch) {
-      const inner = bracketMatch[1].trim();
-      // Verify it looks like a language tag, not a year or resolution
-      if (!/^\d+$/.test(inner) && !/^(hd|fhd|uhd|4k|2160p|1080p|720p|480p)$/i.test(inner)) {
-        return inner;
+    // 1. Bracketed / braced tag: [Hindi-English], {Hindi-English}, [Hindi DD5.1-English]
+    const bracketMatches = value.match(/[{\[]([^}\]]+)[}\]]/g);
+    if (bracketMatches) {
+      for (const bracketMatch of bracketMatches) {
+        const inner = bracketMatch.slice(1, -1).trim();
+        // Skip pure numbers and resolution tokens
+        if (/^\d+$/.test(inner) || /^(hd|fhd|uhd|4k|2160p|1080p|720p|480p)$/i.test(inner)) continue;
+        // Run the inner text through LANGUAGE_TOKENS to normalize
+        const tokenMatch = scanLanguageTokens(inner);
+        if (tokenMatch) return tokenMatch;
+        // If no token matched, only return the raw inner if it looks like a pure language
+        // name (no digits, no resolution tokens) — avoids returning "Hindi DD5.1-English" raw
+        if (!/\d/.test(inner)) return inner;
       }
     }
 
     // 2. Token scan on the full value
-    for (const [pattern, label] of LANGUAGE_TOKENS) {
-      if (pattern.test(value)) return label;
-    }
+    const tokenMatch = scanLanguageTokens(value);
+    if (tokenMatch) return tokenMatch;
   }
   return null;
 }

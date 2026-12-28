@@ -16,6 +16,7 @@
 import { Router, type IRouter } from "express";
 import { z } from "zod";
 import { fzSearchAndBypass, fzConfigured } from "../lib/fzbypassClient";
+import { searchInlineSites } from "../lib/inlineScraper";
 import { bypassUrl, type BypassLink } from "../lib/bypassClient";
 import { resolveBypassLinks } from "../lib/bypassResolution";
 import {
@@ -23,7 +24,6 @@ import {
   createMediaSource,
   findMediaSourceByReference,
   updateMediaSource,
-  getMediaSourcesByMediaId,
   getMediaItemByTmdbId,
   deleteMediaItem,
   isDuplicateKeyError,
@@ -111,6 +111,7 @@ interface LinkEntry {
   container?: string;
   releaseSource?: string;
   originUrl?: string;
+  mimeType?: string;
 }
 
 interface Group {
@@ -128,16 +129,44 @@ async function runSearchJob(query: string, year: string, type: "movie" | "tv", j
   const adapter = new DirectMediaAdapter();
 
   try {
-    // 1. VexoraBypassBot /search-and-bypass — all supported sites, max 10 hits
+    // 1. VexoraBypassBot /search-and-bypass — all supported sites, max 10 hits,
+    //    plus inline site searches (vegamoviez, hblinks, filmyfly) run in parallel.
     let fzResults: Awaited<ReturnType<typeof fzSearchAndBypass>> = [];
     try {
-      fzResults = await fzSearchAndBypass(query, year);
-      if (fzResults.length === 0 && year) {
-        fzResults = await fzSearchAndBypass(query);
+      const [fzSettled, inlineSettled] = await Promise.allSettled([
+        (async () => {
+          let results = await fzSearchAndBypass(query, year);
+          if (results.length === 0 && year) results = await fzSearchAndBypass(query);
+          return results;
+        })(),
+        searchInlineSites(query, year || undefined),
+      ]);
+
+      if (fzSettled.status === "fulfilled") fzResults = fzSettled.value;
+      else logger.warn({ err: (fzSettled as PromiseRejectedResult).reason }, "[fzsearch] VexoraBypassBot failed");
+
+      if (inlineSettled.status === "fulfilled") {
+        const existingPageUrls = new Set(fzResults.map((r) => r.page_url));
+        for (const hit of inlineSettled.value) {
+          if (existingPageUrls.has(hit.url)) continue;
+          existingPageUrls.add(hit.url);
+          fzResults.push({
+            site: hit.site,
+            page_url: hit.url,
+            title: hit.title,
+            clean_title: hit.clean_title,
+            year: hit.year,
+            ok: false,
+            links: [],
+          });
+        }
+      } else {
+        logger.warn({ err: (inlineSettled as PromiseRejectedResult).reason }, "[fzsearch] inline search failed");
       }
-      logger.info({ query, resultCount: fzResults.length }, "[fzsearch] VexoraBypassBot complete");
+
+      logger.info({ query, resultCount: fzResults.length }, "[fzsearch] search complete");
     } catch (err) {
-      logger.warn({ err: (err as Error).message }, "[fzsearch] VexoraBypassBot failed");
+      logger.warn({ err: (err as Error).message }, "[fzsearch] search failed");
       return;
     }
 
@@ -223,7 +252,10 @@ async function runSearchJob(query: string, year: string, type: "movie" | "tv", j
       const validatedSize = Number(validation.source.metadata.fileSize);
       const fileSize = reportedSize ??
         (Number.isSafeInteger(validatedSize) && validatedSize > 0 ? validatedSize : undefined);
-      const container = extractVideoContainer(filename, link.name) ?? undefined;
+      const container = extractVideoContainer(filename, link.name)
+        ?? filename?.match(/\.([a-z0-9]{2,5})$/i)?.[1]?.toLowerCase()
+        ?? undefined;
+      const mimeType = typeof validation.source.mimeType === "string" ? validation.source.mimeType : undefined;
       const label = [releaseSource, link.sourceSite || group.site]
         .filter((part, index, parts) => Boolean(part) && parts.indexOf(part) === index)
         .join(" - ");
@@ -238,6 +270,7 @@ async function runSearchJob(query: string, year: string, type: "movie" | "tv", j
         container,
         releaseSource,
         originUrl: link.sourcePageUrl || group.pageUrl,
+        mimeType,
       });
     }
 
@@ -259,7 +292,7 @@ async function runSearchJob(query: string, year: string, type: "movie" | "tv", j
     const noTmdbEntries: Array<{ group: Group; tmdb: null }> = [];
 
     for (const { group, tmdb } of tmdbResults) {
-      if (!group.links.length) continue;
+      // NOTE: do NOT skip empty-link groups here — they may merge with groups that have links.
       if (tmdb) {
         if (!tmdbIdToEntry.has(tmdb.tmdbId)) {
           tmdbIdToEntry.set(tmdb.tmdbId, { group, tmdb });
@@ -283,6 +316,7 @@ async function runSearchJob(query: string, year: string, type: "movie" | "tv", j
 
     // 6. Upsert + save sources for each entry
     for (const { group, tmdb } of allEntries) {
+      if (!group.links.length) continue; // skip entries with no resolved links
       let mediaItem: Record<string, unknown> | null = null;
       if (tmdb) mediaItem = await getMediaItemByTmdbId(tmdb.tmdbId, type);
 
@@ -353,7 +387,7 @@ async function runSearchJob(query: string, year: string, type: "movie" | "tv", j
             label: link.label || group.site || null,
             quality: link.quality ?? null,
             language: link.language ?? null,
-            container: link.container ?? null, mimeType: null, fileSize: link.fileSize ?? null, duration: null,
+            container: link.container ?? null, mimeType: link.mimeType ?? null, fileSize: link.fileSize ?? null, duration: null,
             originalFilename: link.originalFilename ?? null,
             isActive: true, isAvailable: true, status: "available", supportsRange: false,
             streamable: isStreamable(link.url), expiresAt: null,
