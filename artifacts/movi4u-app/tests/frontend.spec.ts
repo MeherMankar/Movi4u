@@ -800,16 +800,17 @@ test("player exposes distinct codec variants with bitrate labels", async ({ page
   await expect(qualityLabels).toHaveCount(5);
   await expect(qualityLabels.filter({ hasText: "1080p HQ H.264" })).toHaveCount(1);
   await expect(qualityLabels.filter({ hasText: "1080p HEVC" })).toHaveCount(1);
-  await expect(qualityLabels.filter({ hasText: "3.0 Mbps" })).toHaveCount(1);
+  await expect(qualityLabels.filter({ hasText: /^1080p · 3\.0 Mbps$/ })).toHaveCount(1);
   const hevcOption = player.locator(".movi-quality-item").filter({ hasText: "1080p HEVC" });
+  const hevcTrackId = await hevcOption.getAttribute("data-track-id");
   await player.evaluate((element) => {
     element.addEventListener("qualitychange", (event) => {
-      const label = (event as CustomEvent<{ label?: string }>).detail?.label || "";
-      element.setAttribute("data-last-quality-change", label);
+      const trackId = (event as CustomEvent<{ trackId?: string }>).detail?.trackId || "";
+      element.setAttribute("data-last-quality-change", trackId);
     }, { once: true });
   });
   await hevcOption.click();
-  await expect(player).toHaveAttribute("data-last-quality-change", "1080p HEVC · 2.0 Mbps");
+  await expect(player).toHaveAttribute("data-last-quality-change", hevcTrackId || "");
 });
 
 test("player exposes one rendition per unique variant plus adaptive Auto", async ({ page }) => {
@@ -1386,7 +1387,11 @@ test("registered playback prefers H.264 and recovers from player error displays"
     contentType: "application/json",
     body: JSON.stringify({ tracks: [] }),
   }));
-  await page.route("**/api/playback/media-453395/stream/**", (route) => route.abort("blockedbyclient"));
+  await page.route("**/api/playback/media-453395/stream/**", (route) => route.fulfill({
+    status: 200,
+    contentType: "video/mp4",
+    body: Buffer.from([0, 1, 2, 3]),
+  }));
 
   await page.goto("/?type=movie&id=453395&title=Codec%20test");
   const player = page.locator("movi-player");
@@ -1394,6 +1399,7 @@ test("registered playback prefers H.264 and recovers from player error displays"
   await expect.poll(() => playbackSourceIds.length).toBeGreaterThanOrEqual(1);
   expect(playbackSourceIds[0]).toBe("source-h264");
 
+  const playbackRequestsBeforeSoftwareFallback = playbackSourceIds.length;
   await player.evaluate((element) => {
     Object.defineProperty(element, "enableSoftwareDecoding", {
       configurable: true,
@@ -1413,7 +1419,7 @@ test("registered playback prefers H.264 and recovers from player error displays"
     }));
   });
   await expect(player).toHaveAttribute("data-software-fallback", "true");
-  expect(playbackSourceIds).toHaveLength(1);
+  expect(playbackSourceIds).toHaveLength(playbackRequestsBeforeSoftwareFallback);
 
   await player.evaluate((element) => {
     element.dispatchEvent(new CustomEvent("errordisplay", {
@@ -1428,6 +1434,8 @@ test("registered playback prefers H.264 and recovers from player error displays"
   });
   await expect.poll(() => playbackSourceIds.length).toBeGreaterThanOrEqual(2);
   expect(playbackSourceIds[1]).toBe("source-hevc");
+  await expect.poll(() => player.locator(":scope > source[data-default]").getAttribute("src"))
+    .toContain("source-hevc");
 
   await player.evaluate((element) => {
     element.dispatchEvent(new CustomEvent("errordisplay", {

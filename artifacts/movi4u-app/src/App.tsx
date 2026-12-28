@@ -1423,6 +1423,7 @@ function CinePlayer(props: PlayerProps) {
       }
 
       sourceFallbackInProgressRef.current = true;
+      expiredLinkRefreshAttemptedRef.current.add(fallback.id);
       void Promise.resolve(onRegisteredSourceSelect(fallback))
         .then((selected) => {
           if (selected === false) setPlaybackError(true);
@@ -1433,7 +1434,10 @@ function CinePlayer(props: PlayerProps) {
         });
     };
 
-    if (!expiredLinkRefreshAttemptedRef.current.has(activeRegisteredSource.id)) {
+    if (
+      !expiredLinkRefreshAttemptedRef.current.has(activeRegisteredSource.id) &&
+      softwareAttemptedSourceIdRef.current !== activeRegisteredSource.id
+    ) {
       expiredLinkRefreshAttemptedRef.current.add(activeRegisteredSource.id);
       sourceFallbackInProgressRef.current = true;
       void Promise.resolve(onRegisteredSourceSelect(activeRegisteredSource))
@@ -1460,20 +1464,21 @@ function CinePlayer(props: PlayerProps) {
   }) => {
     const activeSourceId = activeRegisteredSource?.id || "";
     if (
-      activeRegisteredSource &&
-      !expiredLinkRefreshAttemptedRef.current.has(activeRegisteredSource.id)
-    ) {
-      handleSourcePlaybackError();
-      return;
-    }
-
-    if (
       info.canTrySoftware &&
       playerRef.current &&
       softwareAttemptedSourceIdRef.current !== activeSourceId
     ) {
       softwareAttemptedSourceIdRef.current = activeSourceId;
       void playerRef.current.enableSoftwareDecoding().catch(() => setPlaybackError(true));
+      return;
+    }
+
+    if (
+      activeRegisteredSource &&
+      !expiredLinkRefreshAttemptedRef.current.has(activeRegisteredSource.id) &&
+      softwareAttemptedSourceIdRef.current !== activeRegisteredSource.id
+    ) {
+      handleSourcePlaybackError();
       return;
     }
 
