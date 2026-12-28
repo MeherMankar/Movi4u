@@ -938,7 +938,8 @@ function CinePlayer(props: PlayerProps) {
   const [selectedSubtitle, setSelectedSubtitle] = useState<string | "off">("off");
   const controlsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastSavedPositionRef = useRef(0);
-  const lastPlaybackPositionRef = useRef(0);
+  const lastPlaybackPositionRef = useRef<number | null>(null);
+  const resumePendingRef = useRef(false);
 
   useEffect(() => {
     setSubtitleTracks([]);
@@ -1524,7 +1525,9 @@ function CinePlayer(props: PlayerProps) {
     if (!Number.isFinite(duration) || duration <= 0) return;
     const position = completed ? duration : player.currentTime;
     if (!Number.isFinite(position)) return;
-    if (position > 0) lastPlaybackPositionRef.current = position;
+    if (position > 0 || lastPlaybackPositionRef.current !== null) {
+      lastPlaybackPositionRef.current = position;
+    }
     if (!completed && position - lastSavedPositionRef.current < 5 && position < duration - 2) return;
     lastSavedPositionRef.current = position;
     onPlaybackUpdate(position, duration);
@@ -1534,18 +1537,21 @@ function CinePlayer(props: PlayerProps) {
     lastSavedPositionRef.current = 0;
     const player = p2pActive ? p2pVideoRef.current : playerRef.current;
     if (!player) return;
-    const onTimeUpdate = () => reportPlaybackProgress();
+    resumePendingRef.current = true;
+    const onTimeUpdate = () => {
+      if (!resumePendingRef.current) reportPlaybackProgress();
+    };
     const onEnded = () => reportPlaybackProgress(true);
     const resume = () => {
-      // A source retry reloads the player; resume at its last position, not the startup checkpoint.
-      const position = lastPlaybackPositionRef.current > 5
-        ? lastPlaybackPositionRef.current
-        : initialPosition;
+      const position = lastPlaybackPositionRef.current ?? initialPosition;
       if (position > 5 && Number.isFinite(position) &&
           player.currentTime === 0 && player.duration > position) {
         player.currentTime = position;
         lastPlaybackPositionRef.current = position;
+      } else if (lastPlaybackPositionRef.current === null) {
+        lastPlaybackPositionRef.current = position;
       }
+      resumePendingRef.current = false;
     };
     player.addEventListener('timeupdate', onTimeUpdate);
     player.addEventListener('ended', onEnded);

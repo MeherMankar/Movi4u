@@ -409,6 +409,7 @@ test("player resumes saved progress and preserves its current position after sou
       sources: [
         { id: "source-1", provider: "telegram", sourceType: "telegram", quality: "1080p", resolution: "1080p", container: "mp4", supportsStreaming: true },
         { id: "source-2", provider: "telegram", sourceType: "telegram", quality: "1080p", resolution: "1080p", container: "mp4", supportsStreaming: true },
+        { id: "source-3", provider: "telegram", sourceType: "telegram", quality: "1080p", resolution: "1080p", container: "mp4", supportsStreaming: true },
       ],
     }),
   }));
@@ -419,6 +420,7 @@ test("player resumes saved progress and preserves its current position after sou
       sources: [
         { id: "source-1", provider: "telegram", sourceType: "telegram", quality: "1080p", resolution: "1080p", container: "mp4", supportsStreaming: true },
         { id: "source-2", provider: "telegram", sourceType: "telegram", quality: "1080p", resolution: "1080p", container: "mp4", supportsStreaming: true },
+        { id: "source-3", provider: "telegram", sourceType: "telegram", quality: "1080p", resolution: "1080p", container: "mp4", supportsStreaming: true },
       ],
     }),
   }));
@@ -525,6 +527,18 @@ test("player resumes saved progress and preserves its current position after sou
   await expect(player).toHaveAttribute("data-software-fallback-attempted", "true");
   await expect.poll(() => requestedSources.includes("source-2")).toBe(true);
   await expect.poll(() => player.evaluate((element) => (element as HTMLElement & { currentTime: number }).currentTime)).toBe(2580);
+  await player.evaluate((element) => {
+    const video = element as HTMLElement & { currentTime: number };
+    video.currentTime = 0;
+    video.dispatchEvent(new Event("timeupdate"));
+    video.dispatchEvent(new CustomEvent("errordisplay", {
+      bubbles: true,
+      composed: true,
+      detail: { canRetry: false, canTrySoftware: false, message: "backup source failed", title: "Playback error" },
+    }));
+  });
+  await expect.poll(() => requestedSources.includes("source-3")).toBe(true);
+  await expect.poll(() => player.evaluate((element) => (element as HTMLElement & { currentTime: number }).currentTime)).toBe(0);
 });
 
 test("unavailable registered source does not fall back to external providers", async ({ page }) => {
