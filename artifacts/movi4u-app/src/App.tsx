@@ -970,16 +970,19 @@ function CinePlayer(props: PlayerProps) {
     const player = p2pActive ? p2pVideoRef.current : playerRef.current;
     if (!player || event.altKey || event.ctrlKey || event.metaKey) return;
 
-    const target = event.target;
-    const unlockTarget = target instanceof Element &&
-      Boolean(target.closest('.movi-player-lock-btn, .watch-player-lock-btn'));
+    const path = event.composedPath();
+    const unlockTarget = path.some((node) =>
+      node instanceof Element && node.matches('.movi-player-lock-btn, .watch-player-lock-btn'),
+    );
     if (controlsLocked && !unlockTarget) {
       event.preventDefault();
       event.stopPropagation();
       return;
     }
-    if (target instanceof HTMLElement &&
-      target.closest('input, textarea, select, [contenteditable="true"]')) return;
+    if (unlockTarget || path.some((node) =>
+      node instanceof Element &&
+      node.matches('button, a[href], input, textarea, select, [role="button"], [role="slider"], [contenteditable="true"]'),
+    )) return;
 
     const key = event.key.toLowerCase();
     let handled = true;
@@ -1528,7 +1531,7 @@ function CinePlayer(props: PlayerProps) {
     if (position > 0 || lastPlaybackPositionRef.current !== null) {
       lastPlaybackPositionRef.current = position;
     }
-    if (!completed && position - lastSavedPositionRef.current < 5 && position < duration - 2) return;
+    if (!completed && Math.abs(position - lastSavedPositionRef.current) < 5 && position < duration - 2) return;
     lastSavedPositionRef.current = position;
     onPlaybackUpdate(position, duration);
   }, [p2pActive, p2pVideoRef, onPlaybackUpdate]);
@@ -1544,12 +1547,17 @@ function CinePlayer(props: PlayerProps) {
     const onEnded = () => reportPlaybackProgress(true);
     const resume = () => {
       const position = lastPlaybackPositionRef.current ?? initialPosition;
-      if (position > 5 && Number.isFinite(position) &&
-          player.currentTime === 0 && player.duration > position) {
-        player.currentTime = position;
-        lastPlaybackPositionRef.current = position;
+      if (position > 5 && Number.isFinite(position)) {
+        if (player.currentTime === 0 && player.duration > position) {
+          player.currentTime = position;
+        }
+        lastSavedPositionRef.current = position;
+        if (lastPlaybackPositionRef.current === null) {
+          lastPlaybackPositionRef.current = position;
+        }
       } else if (lastPlaybackPositionRef.current === null) {
         lastPlaybackPositionRef.current = position;
+        lastSavedPositionRef.current = position;
       }
       resumePendingRef.current = false;
     };
@@ -1679,6 +1687,11 @@ function CinePlayer(props: PlayerProps) {
           className="movi-player-lock-btn"
           aria-label={controlsLocked ? 'Unlock player controls' : 'Lock player controls'}
           title={controlsLocked ? 'Unlock controls' : 'Lock controls'}
+          onKeyDown={(event) => {
+            if (event.key !== ' ' && event.key !== 'Enter') return;
+            event.preventDefault();
+            setControlsLocked((value) => !value);
+          }}
         >
           {controlsLocked ? <Unlock size={15} /> : <Lock size={15} />}
         </button>,

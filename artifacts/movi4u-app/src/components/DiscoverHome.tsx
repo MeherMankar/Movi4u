@@ -228,19 +228,25 @@ export default function DiscoverHome() {
         const data = await response.json() as IndexedResponse;
         setCatalog(data);
 
-        // ── On-demand fetch ───────────────────────────────────────────────────
-        // Fire when the user searched for something but the catalog results
-        // don't confidently contain the title they're looking for.
-        // This handles both zero results AND results that don't match the query.
+        // On-demand fetch: fire when catalog results don't cover the full scope
+        // of the query. This handles:
+        //   1. Zero catalog results — obvious miss
+        //   2. Partial results — e.g. "avengers" finds only the 2026 film but
+        //      the 2012/2015/2018/2019 films haven't been ingested yet
         if (query && page === 1 && !controller.signal.aborted) {
-          // Check if any catalog result title matches the query well enough
           const qWords = query.toLowerCase().split(/\s+/).filter(w => w.length > 2);
-          const catalogHasMatch = (data.results ?? []).some(item => {
+          const matchingResults = (data.results ?? []).filter(item => {
             const t = item.title.toLowerCase();
             return qWords.length > 0 && qWords.filter(w => t.includes(w)).length / qWords.length >= 0.6;
           });
+          const catalogHasMatch = matchingResults.length > 0;
+          // Also trigger enrichment when results look incomplete:
+          // - Short query (1-2 words) that could be a franchise: always enrich
+          // - Catalog has results but fewer than 3 for a broad query
+          const looksIncomplete = qWords.length <= 2 && matchingResults.length < 3;
+          const shouldEnrich = !catalogHasMatch || looksIncomplete;
 
-          if (!catalogHasMatch) {
+          if (shouldEnrich) {
             setOnDemandStatus("searching");
             setOnDemandTitle(query);
             try {
@@ -249,7 +255,8 @@ export default function DiscoverHome() {
               const resolvedMediaType = type || "movie";
               const yearParam = filters.year ? `&year=${filters.year}` : "";
 
-              // Path A: TMDB → tmdbId → /on-demand → fzSearchAndBypass
+              // Path A: TMDB → tmdbId → /on-demand for ALL matching results (not just the first)
+              // This handles franchise searches like "avengers" — enqueue each film separately
               const tmdbPath = (async () => {
                 const tmdbRes = await fetch(
                   `/api/catalog?query=${encodeURIComponent(query)}&type=${resolvedMediaType}&page=1`,
@@ -257,27 +264,37 @@ export default function DiscoverHome() {
                 );
                 if (!tmdbRes.ok) return null;
                 const tmdbData = await tmdbRes.json() as { results?: Array<{ id: number; title?: string; name?: string; releaseDate?: string }> };
-                let hit = tmdbData.results?.[0];
-                if (!hit && !type) {
+                let hits = tmdbData.results ?? [];
+                if (hits.length === 0 && !type) {
                   const tvRes = await fetch(
                     `/api/catalog?query=${encodeURIComponent(query)}&type=tv&page=1`,
                     { signal: controller.signal },
                   );
                   if (tvRes.ok) {
                     const tvData = await tvRes.json() as { results?: Array<{ id: number; title?: string; name?: string; releaseDate?: string }> };
-                    hit = tvData.results?.[0];
+                    hits = tvData.results ?? [];
                   }
                 }
-                if (!hit?.id) return null;
-                const resolvedType = type || (hit.name && !hit.title ? "tv" : "movie");
-                const year = hit.releaseDate?.slice(0, 4) ?? "";
-                const hitTitle = hit.title ?? hit.name ?? query;
-                const onDemandRes = await fetch(
-                  `/api/on-demand?tmdbId=${hit.id}&type=${resolvedType}&title=${encodeURIComponent(hitTitle)}&year=${year}`,
-                  { signal: controller.signal },
-                );
-                const data = await onDemandRes.json() as { status: string };
-                return data.status === "found" ? "found" : null;
+                if (!hits.length) return null;
+                // Filter to hits not already in catalog
+                const catalogIds = new Set((data.results ?? []).map(r => r.tmdbId));
+                const missing = hits.filter(h => h.id && !catalogIds.has(h.id)).slice(0, 8);
+                if (!missing.length) return null;
+                // Fire on-demand for all missing results in parallel (fire-and-forget)
+                let anyFound = false;
+                await Promise.allSettled(missing.map(async (hit) => {
+                  if (controller.signal.aborted) return;
+                  const resolvedType = type || (hit.name && !hit.title ? "tv" : "movie");
+                  const year = hit.releaseDate?.slice(0, 4) ?? "";
+                  const hitTitle = hit.title ?? hit.name ?? query;
+                  const onDemandRes = await fetch(
+                    `/api/on-demand?tmdbId=${hit.id}&type=${resolvedType}&title=${encodeURIComponent(hitTitle)}&year=${year}`,
+                    { signal: controller.signal },
+                  );
+                  const odData = await onDemandRes.json() as { status: string };
+                  if (odData.status === "found") anyFound = true;
+                }));
+                return anyFound ? "found" : null;
               })();
 
               // Path B: VexoraBypassBot /search direct — fires immediately,

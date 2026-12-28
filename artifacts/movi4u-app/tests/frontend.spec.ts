@@ -537,6 +537,10 @@ test("player resumes saved progress and preserves its current position after sou
       detail: { canRetry: false, canTrySoftware: false, message: "backup source failed", title: "Playback error" },
     }));
   });
+  await expect.poll(() => page.evaluate(() => {
+    const entries = JSON.parse(localStorage.getItem("movi4u:library:v1") || "[]");
+    return entries.find((entry: { key: string }) => entry.key === "movie:453395")?.position;
+  })).toBe(0);
   await expect.poll(() => requestedSources.includes("source-3")).toBe(true);
   await expect.poll(() => player.evaluate((element) => (element as HTMLElement & { currentTime: number }).currentTime)).toBe(0);
 });
@@ -1058,7 +1062,7 @@ test("player exposes one rendition per unique variant plus adaptive Auto", async
       },
     });
   });
-  await lockButton.click();
+  await lockButton.press("Space");
   await expect(page.getByRole("button", { name: "Unlock player controls" })).toBeVisible();
   await expect(player).toHaveAttribute("data-controls-locked", "true");
   await page.locator(".cine-player-shell").focus();
@@ -1066,7 +1070,8 @@ test("player exposes one rendition per unique variant plus adaptive Auto", async
   await page.keyboard.press("k");
   await expect.poll(() => player.evaluate((element) => element.currentTime)).toBe(42);
   await expect.poll(() => player.evaluate((element) => element.paused)).toBe(true);
-  await page.getByRole("button", { name: "Unlock player controls" }).click();
+  const unlockButton = page.getByRole("button", { name: "Unlock player controls" });
+  await unlockButton.press("Space");
   await expect(player).not.toHaveAttribute("data-controls-locked");
 
   await player.evaluate((element) => {
