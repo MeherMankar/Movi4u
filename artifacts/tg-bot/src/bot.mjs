@@ -2022,6 +2022,96 @@ const BYPASS_FAILURE_CACHE_MS = Number(process.env.BYPASS_FAILURE_CACHE_MS || 30
 const BYPASS_CIRCUIT_FAILURES = Math.max(2, Number(process.env.BYPASS_CIRCUIT_FAILURES || 3));
 const BYPASS_CIRCUIT_COOLDOWN_MS = Math.max(1000, Number(process.env.BYPASS_CIRCUIT_COOLDOWN_MS || 30 * 1000));
 
+const FZBOT_API_BASE = (process.env.FZBYPASS_API_URL || '').replace(/\/$/, '');
+const FZBOT_API_KEY = process.env.FZBYPASS_API_KEY || '';
+const FZBOT_TIMEOUT_MS = Math.min(Math.max(Number(process.env.FZBYPASS_TIMEOUT_MS) || 45_000, 5_000), 120_000);
+
+/**
+ * Host labels that betafiles doesn't handle — route through fzbypass first,
+ * matching the same set as FZ_PRIMARY_HOST_LABELS in bypassClient.ts.
+ */
+const FZ_PRIMARY_HOST_LABELS = new Set([
+  'drivehub', 'extraflix', 'hubdrive', 'extralink',
+  'linkshub', 'katlinks', 'hblinks', 'sharespark',
+  'skymovieshd', 'toonworld4all', 'vegamoviez', 'hdhub4u',
+  'hdwebmovies', 'bollyflix', 'filmyfly', '4khdhub',
+  'nexdrive', 'gdflix', 'hubcloud', 'uploadhub',
+  'movies4u', 'dudux',
+]);
+
+function isFzPrimaryUrl(rawUrl) {
+  try {
+    const labels = new URL(rawUrl).hostname.toLowerCase().replace(/\.$/, '').split('.');
+    return labels.length >= 2 && FZ_PRIMARY_HOST_LABELS.has(labels[labels.length - 2]);
+  } catch { return false; }
+}
+
+/**
+ * Call fzbypass /bypass endpoint, normalise the result into the same shape as
+ * callBypassApi's return value. Returns null on configuration missing.
+ */
+async function callFzBypassApi(url) {
+  if (!FZBOT_API_BASE || !FZBOT_API_KEY) return null;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error('FZBypass request timed out.')), FZBOT_TIMEOUT_MS);
+  if (typeof timer.unref === 'function') timer.unref();
+
+  let response;
+  try {
+    response = await fetch(`${FZBOT_API_BASE}/bypass`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-API-Key': FZBOT_API_KEY },
+      body: JSON.stringify({ url }),
+      signal: controller.signal,
+    });
+  } catch (err) {
+    clearTimeout(timer);
+    console.warn(`[callFzBypassApi] fetch error: ${err?.message}`);
+    return null;
+  }
+  clearTimeout(timer);
+
+  let raw;
+  try { raw = await response.json(); } catch { return null; }
+
+  if (!response.ok || raw.ok !== true) return null;
+
+  const resultRaw = typeof raw.result === 'string' ? raw.result : '';
+  if (resultRaw.includes('No direct download links could be resolved')) return null;
+
+  // Extract links — bare URLs on lines, then <a href="..."> anchors
+  const urlSet = new Set();
+  const links = [];
+
+  for (const line of resultRaw.split('\n')) {
+    const t = line.trim();
+    if (t.startsWith('http')) urlSet.add(t);
+  }
+
+  const hrefRe = /<a\b[^>]*href=["'](https?:\/\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+  let hm;
+  while ((hm = hrefRe.exec(resultRaw)) !== null) {
+    const u = hm[1];
+    if (urlSet.has(u)) continue;
+    urlSet.add(u);
+    const preceding = resultRaw.slice(Math.max(0, hm.index - 400), hm.index);
+    const boldLabels = [...preceding.matchAll(/<b\b[^>]*>([^<]{2,200})<\/b>/gi)];
+    const boldLabel = boldLabels[boldLabels.length - 1]?.[1]?.replace(/&amp;/gi, '&').trim();
+    const anchorLabel = hm[2].replace(/<[^>]*>/g, ' ').replace(/&amp;/gi, '&').replace(/\s+/g, ' ').trim();
+    links.push({
+      url: u,
+      name: boldLabel || anchorLabel || undefined,
+      quality: (boldLabel || anchorLabel || '').match(/\b(?:2160p|4k|1440p|1080p|720p|480p|360p)\b/i)?.[0],
+    });
+  }
+
+  if (links.length === 0 && urlSet.size === 0) return null;
+  if (links.length === 0) links.push(...[...urlSet].map((u) => ({ url: u })));
+
+  return { success: true, service: 'fzbypassbot', title: undefined, fileName: undefined, fileSize: undefined, links, executionTime: '' };
+}
+
 /**
  * Call the bypass API and return resolved links.
  */
@@ -2043,6 +2133,20 @@ async function callBypassApi(url, force = false) {
   if (pending) return pending;
 
   const request = (async () => {
+    // ── FZBypass first for DDL sites that betafiles doesn't handle ──────────
+    if (isFzPrimaryUrl(normalizedUrl) && FZBOT_API_BASE && FZBOT_API_KEY) {
+      try {
+        const fzResult = await callFzBypassApi(normalizedUrl);
+        if (fzResult?.success) {
+          if (!force) bypassResponseCache.set(normalizedUrl, { expiresAt: Date.now() + BYPASS_CACHE_MS, value: fzResult });
+          return fzResult;
+        }
+        // fzbypass failed — fall through to betafiles below
+      } catch (err) {
+        console.warn(`[callBypassApi] fzbypass failed for ${normalizedUrl}: ${err?.message}`);
+      }
+    }
+
     const res = await fetch(`${BYPASS_API_URL}/bypass`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-API-Key': BYPASS_API_KEY },
