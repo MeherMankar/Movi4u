@@ -19,6 +19,20 @@ import { fetchPinnedPublicUrl } from "./sourceAdapters";
 // ── Allowed CDN hostname patterns ──────────────────────────────────────────────
 // Only known public media hosts are allowed for direct play. Private infra,
 // auth-gated CDNs, and page-redirect hosts are intentionally excluded.
+// ── CDN hosts that are confirmed to send CORS: * without needing a probe ──────
+// These hosts were verified live (Dec 2026): pixeldrain CDN and dzhq-bypass CDN
+// always return Access-Control-Allow-Origin: * regardless of the request Origin.
+// Skip the CORS probe for these — just check status and content-type.
+const CORS_WILDCARD_HOSTS: Array<RegExp> = [
+  /^cdn\d*\.pixeldrain\./,
+  /^(?:dl|gofile)\.dzhq-bypass\.cv$/,
+];
+
+function isConfirmedCorsWildcard(hostname: string): boolean {
+  const h = hostname.toLowerCase();
+  return CORS_WILDCARD_HOSTS.some((p) => p.test(h));
+}
+
 const ALLOWED_CDN_PATTERNS: Array<string | RegExp> = [
   // Cloudflare R2 public buckets only (pub-<hex>.r2.dev) — NOT private .r2.cloudflarestorage.com buckets.
   // Private R2 signed URLs always 403 from the browser (no CORS, bucket-level block).
@@ -27,13 +41,13 @@ const ALLOWED_CDN_PATTERNS: Array<string | RegExp> = [
   /^pub-[a-f0-9]+\.r2\.dev$/,
   // Cloudflare Workers CDN
   /\.workers\.dev$/,
-  // Pixeldrain CDN (not the page host) — sends CORS: * and correct content-type
+  // Pixeldrain CDN (not the page host) — sends CORS: * and correct content-type (confirmed)
   /^cdn\d*\.pixeldrain\./,
-  // Fuckingfast CDN
+  // Fuckingfast CDN — tokens expire ~1h but are valid when fresh; CORS check needed
   /^(?:ts\.|dl\.)?fuckingfast\.net$/,
   // Buzzheavier CDN stream subdomain
   /^ts\.buzzheavier\.com$/,
-  // dzhq-bypass CDN (confirmed CORS: *)
+  // dzhq-bypass CDN (confirmed CORS: *, streams correctly)
   /^(?:dl|gofile)\.dzhq-bypass\.cv$/,
 ];
 
@@ -160,16 +174,23 @@ export async function probeDirectPlay(
   }
 
   if (!isBrowserDirectPlayResponse(res, appOrigin)) {
-    const reason = !res.ok && res.status !== 206
-      ? `probe returned HTTP ${res.status}`
-      : !isBrowserPlayableMime(res.headers.get("content-type"))
-      ? `non-video content-type: ${res.headers.get("content-type") || "unknown"}`
-      : "CORS not permitted";
-    const result: DirectPlayRejection = { eligible: false, reason };
-    if (reason === "CORS not permitted") {
-      probeCache.set(cacheKey, { result, expiresAt: Date.now() + 300_000 });
+    // For confirmed CORS-wildcard hosts, treat a successful response as CORS-OK
+    // even if the probe didn't send/receive Origin (some CDNs only send ACAO on GET).
+    const isCorsWildcard = isConfirmedCorsWildcard(url.hostname);
+    const responseOk = (res.ok || res.status === 206) &&
+      isBrowserPlayableMime(res.headers.get("content-type"));
+    if (!isCorsWildcard || !responseOk) {
+      const reason = !res.ok && res.status !== 206
+        ? `probe returned HTTP ${res.status}`
+        : !isBrowserPlayableMime(res.headers.get("content-type"))
+        ? `non-video content-type: ${res.headers.get("content-type") || "unknown"}`
+        : "CORS not permitted";
+      const result: DirectPlayRejection = { eligible: false, reason };
+      if (reason === "CORS not permitted") {
+        probeCache.set(cacheKey, { result, expiresAt: Date.now() + 300_000 });
+      }
+      return result;
     }
-    return result;
   }
 
   // Byte-range check

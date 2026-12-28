@@ -2,6 +2,41 @@ import { Router, type IRouter } from "express";
 import { findSourceAdapter } from "../lib/sourceResolver";
 import { isBypassResolverUrl } from "../lib/bypassClient";
 import { isCdnUrlExpired, parseCdnExpiresAt } from "../lib/cdnExpiry";
+
+/**
+ * Normalize CDN-reported mime types so the browser <video> element
+ * receives a codec hint it understands.
+ *
+ * Many CDNs (R2, fuckingfast, dzhq-bypass) return application/octet-stream
+ * for .mkv files. We use the stored container/filename to infer the real type.
+ */
+function normalizeMimeType(
+  mime: string | null | undefined,
+  container: unknown,
+  filename: unknown,
+): string {
+  const ct = typeof mime === "string" ? mime.split(";")[0].trim().toLowerCase() : "";
+  if (ct && ct !== "application/octet-stream" && ct !== "binary/octet-stream") return ct;
+
+  // Infer from stored container field
+  const c = typeof container === "string" ? container.toLowerCase() : "";
+  if (c === "mkv" || c === "matroska") return "video/x-matroska";
+  if (c === "mp4") return "video/mp4";
+  if (c === "webm") return "video/webm";
+  if (c === "avi") return "video/x-msvideo";
+  if (c === "mov") return "video/quicktime";
+
+  // Infer from stored filename extension
+  const fn = typeof filename === "string" ? filename.toLowerCase() : "";
+  if (fn.endsWith(".mkv")) return "video/x-matroska";
+  if (fn.endsWith(".mp4")) return "video/mp4";
+  if (fn.endsWith(".webm")) return "video/webm";
+  if (fn.endsWith(".avi")) return "video/x-msvideo";
+  if (fn.endsWith(".mov")) return "video/quicktime";
+
+  // Default: most content is .mkv
+  return "video/x-matroska";
+}
 import {
   savePlaybackProgress,
   getPlaybackHistory,
@@ -206,6 +241,24 @@ router.get("/media/by-tmdb/:tmdbId/:mediaType", async (req, res) => {
   const sources = await getMediaSourcesByMediaId(String(media.id));
 
   function streamableScore(s: Record<string, unknown>): number {
+    // Tier 1 — direct-play capable (confirmed CORS *, known video mime)
+    // Pixeldrain CDN and dzhq-bypass serve CORS * and correct content-type natively.
+    // These play directly in the browser without proxying through Heroku.
+    const ref = typeof s.sourceReference === "string" ? s.sourceReference : "";
+    const host = (() => { try { return new URL(ref).hostname.toLowerCase(); } catch { return ""; } })();
+    const isDirectPlayHost =
+      /^cdn\d*\.pixeldrain\./.test(host) ||
+      host === "dl.dzhq-bypass.cv" ||
+      host === "gofile.dzhq-bypass.cv" ||
+      /\.r2\.dev$/.test(host) ||         // public R2 (not private .r2.cloudflarestorage.com)
+      /\.workers\.dev$/.test(host);
+
+    if (isDirectPlayHost) {
+      if (s.supportsStreaming === true || s.streamable === true) return 4;
+      return 3;
+    }
+
+    // Tier 2 — streamable via server proxy (R2 private, fuckingfast, etc.)
     if (s.streamable === true) return 2;
     if (s.streamable === false) return 0;
     if (s.supportsStreaming === true) return 2;
@@ -699,7 +752,9 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
       // The browser must fall back to streamUrl if directPlay fails at load time.
       directPlay,
       url: result.source.provider === "direct" ? null : undefined,
-      mimeType: directPlay?.mimeType ?? result.source.mimeType,
+      // Normalize application/octet-stream to video/x-matroska for .mkv files
+      // so the browser <video> element knows the codec without sniffing.
+      mimeType: normalizeMimeType(directPlay?.mimeType ?? result.source.mimeType, source.container, source.originalFilename),
       supportsRange: directPlay?.supportsRange ?? result.source.supportsRange,
       metadata: {},
     });
