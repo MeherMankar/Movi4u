@@ -398,7 +398,7 @@ async function resolveRegisteredSources(tmdbId: string, type: string, sourceId?:
       ? preferredSources.filter((item) => sourceQuality(item).key === sourceQuality(defaultSource).key)
       : [];
     const source = sourceId
-      ? preferredSources.find((item) => item.id === sourceId)
+      ? streamSources.find((item) => item.id === sourceId)
       : pickRandomSource(defaultQualitySources);
     if (!resolvedMediaId || !source?.id) return null;
 
@@ -1430,12 +1430,13 @@ function CinePlayer(props: PlayerProps) {
     const tryAlternateSource = () => {
       failedSourceIdsRef.current.add(activeRegisteredSource.id);
       const qualityGroup = qualityGroups.find((group) => group.key === qualityKey);
-      const fallback = qualityGroup
-        ? pickRandomSource(qualityGroup.sources.filter((source) =>
-          source.provider === activeRegisteredSource.provider &&
-          !failedSourceIdsRef.current.has(source.id)
-        ))
-        : null;
+      const availableSources = qualityGroup?.sources.filter((source) =>
+        !failedSourceIdsRef.current.has(source.id)
+      ) || [];
+      const sameProviderSources = availableSources.filter(
+        (source) => source.provider === activeRegisteredSource.provider,
+      );
+      const fallback = pickRandomSource(sameProviderSources.length ? sameProviderSources : availableSources);
       if (!fallback) {
         setPlaybackError(true);
         return;

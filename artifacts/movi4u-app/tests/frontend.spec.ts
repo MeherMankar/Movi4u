@@ -1553,6 +1553,15 @@ test("registered playback prefers H.264 and recovers from player error displays"
           container: "mp4",
           supportsStreaming: true,
         },
+        {
+          id: "source-telegram",
+          provider: "telegram",
+          sourceType: "telegram",
+          quality: "1080p",
+          resolution: "1080p",
+          container: "mp4",
+          supportsStreaming: true,
+        },
       ],
     }),
   }));
@@ -1635,6 +1644,9 @@ test("registered playback prefers H.264 and recovers from player error displays"
       },
     }));
   });
-  await expect(page.locator(".cine-playback-error")).toBeVisible();
-  await expect(page.getByText("A backup authorized source is being used.")).toHaveCount(0);
+  await expect.poll(() => playbackSourceIds.length).toBeGreaterThanOrEqual(3);
+  expect(playbackSourceIds[2]).toBe("source-telegram");
+  await expect.poll(() => player.locator(":scope > source[data-default]").getAttribute("src"))
+    .toContain("source-telegram");
+  await expect(page.locator(".cine-playback-error")).toHaveCount(0);
 });
