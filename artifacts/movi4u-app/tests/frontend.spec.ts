@@ -1005,6 +1005,7 @@ test("player exposes one rendition per unique variant plus adaptive Auto", async
   const artworkQueries: string[] = [];
   const artworkRequests: string[] = [];
   const playbackSourceIds: string[] = [];
+  const telemetrySourceIds: string[] = [];
   page.on("request", (request) => {
     if (request.url().includes("/api/catalog")) artworkRequests.push(request.url());
   });
@@ -1123,6 +1124,11 @@ test("player exposes one rendition per unique variant plus adaptive Auto", async
     contentType: "video/mp4",
     body: Buffer.from([0, 1, 2, 3]),
   }));
+  await page.route("**/api/playback/telemetry", async (route) => {
+    const sourceId = route.request().postDataJSON()?.sourceId;
+    if (typeof sourceId === "string") telemetrySourceIds.push(sourceId);
+    await route.fulfill({ status: 204 });
+  });
   await page.route("**/api/media/media-453395/subtitles?*", (route) => route.fulfill({
     contentType: "application/json",
     body: JSON.stringify({ tracks: [] }),
@@ -1514,6 +1520,10 @@ test("player exposes one rendition per unique variant plus adaptive Auto", async
 
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.getByRole("combobox", { name: "Download source" }).selectOption("source-1080");
+  await page.getByRole("button", { name: "Play source" }).click();
+  await expect.poll(() => playbackSourceIds.includes("source-1080")).toBe(true);
+  await expect.poll(() => telemetrySourceIds.includes("source-1080")).toBe(true);
+
   const downloadEvent = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download" }).click();
   const download = await downloadEvent;

@@ -101,6 +101,7 @@ interface WatchDetailsSectionProps {
   activeSource: SourceSummary | null;
   availableSources?: SourceSummary[];
   onDownloadSource?: (source: SourceSummary) => Promise<void>;
+  onPlaySource?: (source: SourceSummary) => Promise<boolean | undefined> | boolean | undefined;
   onOpenEpisodes?: () => void;
   onSwitchPlayer?: () => void;
   canSwitchPlayer?: boolean;
@@ -193,6 +194,7 @@ export default function WatchDetailsSection({
   activeSource,
   availableSources = [],
   onDownloadSource,
+  onPlaySource,
   onOpenEpisodes,
   onSwitchPlayer,
   canSwitchPlayer,
@@ -201,6 +203,8 @@ export default function WatchDetailsSection({
   const [downloadSourceId, setDownloadSourceId] = useState("");
   const [downloadPending, setDownloadPending] = useState(false);
   const [downloadError, setDownloadError] = useState("");
+  const [playPending, setPlayPending] = useState(false);
+  const [playError, setPlayError] = useState("");
 
   useEffect(() => {
     setTrailerOpen(false);
@@ -264,6 +268,22 @@ export default function WatchDetailsSection({
       setDownloadError(error instanceof Error ? error.message : "Could not prepare this download.");
     } finally {
       setDownloadPending(false);
+    }
+  };
+
+  const handlePlaySource = async () => {
+    if (!downloadSource || !onPlaySource) return;
+    setPlayPending(true);
+    setPlayError("");
+    try {
+      const selected = await onPlaySource(downloadSource);
+      if (selected === false) {
+        setPlayError("This link could not be played. Try another source or download it.");
+      }
+    } catch (error) {
+      setPlayError(error instanceof Error ? error.message : "Could not start this source.");
+    } finally {
+      setPlayPending(false);
     }
   };
 
@@ -414,8 +434,20 @@ export default function WatchDetailsSection({
                 <span>{downloadPending ? "Preparing download" : downloadSource.provider === "direct" && downloadSource.telegramUrl ? "Open in Telegram" : "Download"}</span>
               </button>
             ) : null}
+            {downloadSource && onPlaySource ? (
+              <button
+                type="button"
+                className="m4u-btn-primary is-compact"
+                onClick={() => void handlePlaySource()}
+                disabled={playPending}
+              >
+                <Play size={14} fill="currentColor" aria-hidden="true" />
+                <span>{playPending ? "Starting playback" : "Play source"}</span>
+              </button>
+            ) : null}
           </div>
 
+          {playError ? <p className="library-inline-error" role="alert">{playError}</p> : null}
           {downloadError ? <p className="library-inline-error" role="alert">{downloadError}</p> : null}
           {libraryError ? (
             <p className="library-inline-error" role="alert">

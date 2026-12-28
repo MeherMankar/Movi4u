@@ -398,7 +398,7 @@ async function resolveRegisteredSources(tmdbId: string, type: string, sourceId?:
       ? preferredSources.filter((item) => sourceQuality(item).key === sourceQuality(defaultSource).key)
       : [];
     const source = sourceId
-      ? streamSources.find((item) => item.id === sourceId)
+      ? sources.find((item) => item.id === sourceId)
       : pickRandomSource(defaultQualitySources);
     if (!resolvedMediaId || !source?.id) return null;
 
@@ -2329,6 +2329,7 @@ export default function App() {
     setHlsSrc('');
     setIframeSrc('');
     setPlayerMode('movi');
+    setRegisteredSources(registered.sources || []);
     setActiveRegisteredSource(registered.activeSource || source);
     if (registered.rendition) {
       setQualityRenditions((current) => {
@@ -2607,6 +2608,7 @@ export default function App() {
             activeSource={activeRegisteredSource}
             availableSources={registeredSources}
             onDownloadSource={downloadRegisteredSource}
+            onPlaySource={selectRegisteredSource}
             onOpenEpisodes={isTV ? () => setShowEpisodePanel(true) : undefined}
             onSwitchPlayer={() => switchPlayer(currentSeason, currentEpisode)}
             canSwitchPlayer={playerMode === 'iframe'}

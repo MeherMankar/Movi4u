@@ -438,6 +438,10 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
   }
   if (
     source.supportsStreaming === false &&
+    !(
+      source.provider === "direct" &&
+      new DirectMediaAdapter().canResolve(String(source.sourceReference))
+    ) &&
     !(source.provider === "direct" && requiresProviderPageResolution(String(source.sourceReference))) &&
     !(source.provider === "direct" && canRefreshSourceReference(source)) &&
     !(source.provider === "telegram" && canStreamTelegramSource(source))
