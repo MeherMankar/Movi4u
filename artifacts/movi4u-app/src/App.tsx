@@ -667,19 +667,29 @@ function EpisodePanel({ tmdbId, currentSeason, currentEpisode, onSelect, onClose
   const [viewSeason, setViewSeason] = useState<number | null>(null);
   const [loadingSeasons, setLoadingSeasons] = useState(true);
   const [loadingEps, setLoadingEps] = useState(false);
+  const episodeRequestIdRef = useRef(0);
 
   useEffect(() => {
+    let active = true;
     setLoadingSeasons(true);
     fetchSeriesInfo(tmdbId).then(s => {
+      if (!active) return;
       setSeasons(s);
       setLoadingSeasons(false);
     });
+    return () => {
+      active = false;
+      episodeRequestIdRef.current += 1;
+    };
   }, [tmdbId]);
 
   const openSeason = useCallback((sn: number) => {
+    const requestId = ++episodeRequestIdRef.current;
     setViewSeason(sn);
+    setEpisodes([]);
     setLoadingEps(true);
     fetchSeasonEpisodes(tmdbId, sn).then(eps => {
+      if (episodeRequestIdRef.current !== requestId) return;
       setEpisodes(eps);
       setLoadingEps(false);
     });
@@ -901,7 +911,7 @@ interface PlayerProps {
   runtimeMinutes: number | null;
   onRegisteredRenditionActive: (rendition: RegisteredQualityRendition) => void;
   onRegisteredSourceRelayFallback: (sourceIds: string[], activeFallbackSrc: string) => void;
-  onRegisteredSourceSelect: (source: RegisteredSourceOption) => Promise<boolean> | boolean | void;
+  onRegisteredSourceSelect: (source: RegisteredSourceOption) => Promise<boolean | undefined> | boolean | undefined;
 }
 
 function CinePlayer(props: PlayerProps) {
@@ -942,18 +952,23 @@ function CinePlayer(props: PlayerProps) {
   const resumePendingRef = useRef(false);
 
   useEffect(() => {
+    let active = true;
     setSubtitleTracks([]);
     setSelectedSubtitle("off");
-    if (!mediaId) return;
+    if (!mediaId) return () => { active = false; };
     fetch(`${API_BASE}/media/${encodeURIComponent(mediaId)}/subtitles?token=${encodeURIComponent(playbackToken || "")}`, { credentials: "include" })
       .then((response) => response.ok ? response.json() : { tracks: [] })
       .then((data) => {
+        if (!active) return;
         const tracks = Array.isArray(data.tracks) ? data.tracks : [];
         setSubtitleTracks(tracks);
         const defaultTrack = tracks.find((track: { default?: boolean }) => track.default) || tracks[0];
         setSelectedSubtitle(defaultTrack?.id || "off");
       })
-      .catch(() => setSubtitleTracks([]));
+      .catch(() => {
+        if (active) setSubtitleTracks([]);
+      });
+    return () => { active = false; };
   }, [mediaId, playbackToken]);
 
   useEffect(() => { setPlaybackError(false); }, [hlsSrc, directSrc]);
@@ -1448,7 +1463,7 @@ function CinePlayer(props: PlayerProps) {
         .then((selected) => {
           sourceFallbackInProgressRef.current = false;
           if (selected === false) tryAlternateSource();
-          else setPlaybackError(false);
+          else if (selected === true) setPlaybackError(false);
         })
         .catch(() => {
           sourceFallbackInProgressRef.current = false;
@@ -1631,7 +1646,10 @@ function CinePlayer(props: PlayerProps) {
           controls={!controlsLocked}
           autoPlay
           playsInline
-          onError={() => setPlaybackError(true)}
+          onError={() => {
+            if (onP2P) onP2P();
+            else setPlaybackError(true);
+          }}
         />
       ) : src ? (
         <MoviPlayer
@@ -2012,6 +2030,7 @@ export default function App() {
   const [autoFs, setAutoFs] = useState(false);
   const vidlinkUrlRef = useRef<string>('');
   const playbackLoadIdRef = useRef(0);
+  const sourceSelectionIdRef = useRef(0);
   const p2pLoadIdRef = useRef(0);
   const p2pProgressIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const p2pMessageTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -2055,12 +2074,14 @@ export default function App() {
 
   useEffect(() => {
     if (!isTV || !tmdbId) return;
+    let active = true;
     fetchSeriesInfo(tmdbId).then(seasons => {
-      if (!seasons.length) return;
+      if (!active) return;
       setTotalSeasons(seasons.length);
       const cur = seasons.find(s => s.season_number === currentSeason);
-      if (cur) setTotalEpisodes(cur.episode_count);
+      setTotalEpisodes(cur?.episode_count ?? 0);
     });
+    return () => { active = false; };
   }, [isTV, tmdbId, currentSeason]);
 
   const buildIframeSrc = useCallback((season: number, episode: number): string | null => {
@@ -2073,6 +2094,7 @@ export default function App() {
 
   const switchToMoviPlayer = useCallback(async (season: number, episode: number) => {
     const playbackLoadId = ++playbackLoadIdRef.current;
+    sourceSelectionIdRef.current += 1;
     destroyP2PClient();
     setPlayerMode('movi');
     setIframeSrc('');
@@ -2117,6 +2139,7 @@ export default function App() {
 
   const load = useCallback(async (season: number, episode: number) => {
     const playbackLoadId = ++playbackLoadIdRef.current;
+    sourceSelectionIdRef.current += 1;
     destroyP2PClient();
     setAppMode('loading');
     setIframeSrc('');
@@ -2290,7 +2313,13 @@ export default function App() {
   }, []);
 
   const selectRegisteredSource = useCallback(async (source: RegisteredSourceOption) => {
+    const requestId = ++sourceSelectionIdRef.current;
+    const playbackLoadId = playbackLoadIdRef.current;
     const registered = await resolveRegisteredSources(tmdbId, type, source.id, mediaId);
+    if (
+      sourceSelectionIdRef.current !== requestId ||
+      playbackLoadIdRef.current !== playbackLoadId
+    ) return undefined;
     if (!registered) return false;
     setResolvedMediaId(registered.resolvedMediaId || mediaId);
     setPlaybackToken(registered.playbackToken || '');
@@ -2344,9 +2373,12 @@ export default function App() {
   }, [resolvedMediaId]);
 
   const retryPlayback = useCallback(async () => {
-    if (!activeRegisteredSource) return;
-    await selectRegisteredSource(activeRegisteredSource);
-  }, [activeRegisteredSource, selectRegisteredSource]);
+    if (activeRegisteredSource) {
+      await selectRegisteredSource(activeRegisteredSource);
+      return;
+    }
+    await load(currentSeason, currentEpisode);
+  }, [activeRegisteredSource, selectRegisteredSource, load, currentSeason, currentEpisode]);
 
   useEffect(() => {
     if (hasMedia) void load(initSeason, initEpisode);
@@ -2358,13 +2390,7 @@ export default function App() {
     setShowEpisodePanel(false);
     setAutoFs(!!document.fullscreenElement);
     void load(season, episode);
-
-    fetchSeriesInfo(tmdbId).then(seasons => {
-      const s = seasons.find(x => x.season_number === season);
-      if (s) setTotalEpisodes(s.episode_count);
-      setTotalSeasons(seasons.length);
-    });
-  }, [load, tmdbId]);
+  }, [load]);
 
   const goNextEpisode = useCallback(() => {
     if (currentEpisode < totalEpisodes) {

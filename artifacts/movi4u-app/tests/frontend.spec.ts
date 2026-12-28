@@ -279,6 +279,76 @@ test("tv detail and season episodes render cleanly", async ({ page }) => {
   await expect(page.getByText("Winter Is Coming")).toBeVisible();
 });
 
+test("episode panel ignores stale season responses", async ({ page }) => {
+  await page.route("**/api/auth/me", (route) => route.fulfill({
+    status: 401,
+    contentType: "application/json",
+    body: JSON.stringify({ error: "Authentication required." }),
+  }));
+  const sources = [{
+    id: "tv-source",
+    provider: "telegram",
+    sourceType: "telegram",
+    supportsStreaming: true,
+  }];
+  await page.route("**/api/media/by-tmdb/1399/tv", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ media: { id: "tv-media" }, sources }),
+  }));
+  await page.route("**/api/media/tv-media/playback", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({
+      playbackToken: "test-token",
+      playbackType: "telegram",
+      sourceId: "tv-source",
+      streamUrl: "/api/telegram/stream/tv-source?token=test-token&mediaId=tv-media",
+      mimeType: "video/mp4",
+    }),
+  }));
+  await page.route("**/api/telegram/stream/**", (route) => route.fulfill({
+    status: 200,
+    contentType: "video/mp4",
+    body: Buffer.from([0, 1, 2, 3]),
+  }));
+  await page.route("**/api/series-info?tmdbId=1399", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({
+      seasons: [
+        { season_number: 1, name: "Season 1", episode_count: 2 },
+        { season_number: 2, name: "Season 2", episode_count: 2 },
+      ],
+    }),
+  }));
+  await page.route("**/api/season-episodes?*", async (route) => {
+    const season = new URL(route.request().url()).searchParams.get("season");
+    if (season === "1") await new Promise((resolve) => setTimeout(resolve, 300));
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        episodes: [{
+          episode_number: 1,
+          name: season === "1" ? "Old season response" : "Current season response",
+          overview: "",
+          still_path: null,
+          runtime: 40,
+          air_date: "2020-01-01",
+        }],
+      }),
+    });
+  });
+
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto("/?type=tv&id=1399&title=Game%20of%20Thrones");
+  await page.getByRole("button", { name: "Episodes" }).click();
+  await page.getByRole("button", { name: /Season 1/ }).click();
+  await page.getByRole("button", { name: "Back to seasons" }).click();
+  await page.getByRole("button", { name: /Season 2/ }).click();
+  await expect(page.getByText("Current season response")).toBeVisible();
+  await page.waitForTimeout(350);
+  await expect(page.getByText("Old season response")).toHaveCount(0);
+  await expect(page.getByText("Current season response")).toBeVisible();
+});
+
 test("library view renders cleanly", async ({ page }) => {
   await page.route("**/api/auth/me", (route) => route.fulfill({
     contentType: "application/json",
@@ -390,9 +460,20 @@ test("P2P boost can be stopped and destroys its torrent client", async ({ page }
   await expect(page.locator("video.cine-p2p-player")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Try VidLink Player" })).toBeVisible();
   await expect.poll(() => page.evaluate(() => (window as Window & { p2pDestroyCount: number }).p2pDestroyCount)).toBe(1);
+
+  await page.getByRole("button", { name: "Try VidLink Player" }).click();
+  await expect(p2pToggle).toBeVisible();
+  await p2pToggle.click();
+  await expect(page.locator("video.cine-p2p-player")).toBeVisible();
+  await page.locator("video.cine-p2p-player").evaluate((video) => {
+    video.dispatchEvent(new Event("error"));
+  });
+  await expect(page.getByRole("button", { name: "Try VidLink Player" })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => (window as Window & { p2pDestroyCount: number }).p2pDestroyCount)).toBe(2);
 });
 
 test("HLS playback selects an adaptive engine for segmented streams", async ({ page }) => {
+  let vidlinkRequests = 0;
   await page.route("**/api/auth/me", (route) => route.fulfill({
     status: 401,
     contentType: "application/json",
@@ -403,10 +484,13 @@ test("HLS playback selects an adaptive engine for segmented streams", async ({ p
     contentType: "application/json",
     body: JSON.stringify({ error: "No registered sources." }),
   }));
-  await page.route("**/api/vidlink-stream?*", (route) => route.fulfill({
-    contentType: "application/json",
-    body: JSON.stringify({ url: "/api/hls-proxy?url=https%3A%2F%2Fcdn.example%2Fmovie.m3u8" }),
-  }));
+  await page.route("**/api/vidlink-stream?*", (route) => {
+    vidlinkRequests += 1;
+    return route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({ url: "/api/hls-proxy?url=https%3A%2F%2Fcdn.example%2Fmovie.m3u8" }),
+    });
+  });
   await page.route("**/api/hls-proxy?*", (route) => route.fulfill({
     contentType: "application/vnd.apple.mpegurl",
     body: "#EXTM3U\n#EXT-X-ENDLIST\n",
@@ -419,6 +503,21 @@ test("HLS playback selects an adaptive engine for segmented streams", async ({ p
   await expect(player).toBeVisible();
   await expect(player).toHaveAttribute("engine", "shaka hlsjs native wasm");
   await expect(player.locator("source")).toHaveAttribute("type", "application/vnd.apple.mpegurl");
+  await player.evaluate((element) => {
+    element.dispatchEvent(new CustomEvent("errordisplay", {
+      bubbles: true,
+      detail: {
+        title: "Network Error",
+        message: "Could not load this source.",
+        canRetry: true,
+        canTrySoftware: false,
+      },
+    }));
+  });
+  await expect(page.locator(".cine-playback-error")).toBeVisible();
+  await page.getByRole("button", { name: "Retry playback" }).click();
+  await expect.poll(() => vidlinkRequests).toBe(2);
+  await expect(page.locator(".cine-playback-error")).toHaveCount(0);
 });
 
 test("player resumes saved progress and preserves its current position after source fallback", async ({ page }) => {
