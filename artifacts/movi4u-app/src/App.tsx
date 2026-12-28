@@ -2331,14 +2331,16 @@ export default function App() {
     setPlayerMode('movi');
     setActiveRegisteredSource(registered.activeSource || source);
     if (registered.rendition) {
-      setQualityRenditions((current) => current.length < 2
-        ? []
-        : current.map((rendition) => {
-          const sameVariant = registeredSourceVariantKey(rendition.source) === registeredSourceVariantKey(registered.rendition.source);
-          const sameLabel = registeredSourceRenditionLabel(rendition.source, null) ===
+      setQualityRenditions((current) => {
+        if (current.length < 2) return [];
+        const sameRendition = (rendition: RegisteredQualityRendition) =>
+          registeredSourceVariantKey(rendition.source) === registeredSourceVariantKey(registered.rendition.source) &&
+          registeredSourceRenditionLabel(rendition.source, null) ===
             registeredSourceRenditionLabel(registered.rendition.source, null);
-          return sameVariant && sameLabel ? registered.rendition : rendition;
-        }));
+        const matchingIndex = current.findIndex(sameRendition);
+        if (matchingIndex < 0) return [...current, registered.rendition];
+        return current.map((rendition, index) => index === matchingIndex ? registered.rendition : rendition);
+      });
     }
     return true;
   }, [tmdbId, type, mediaId]);

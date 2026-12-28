@@ -1523,6 +1523,7 @@ test("player exposes one rendition per unique variant plus adaptive Auto", async
 
 test("registered playback prefers H.264 and recovers from player error displays", async ({ page }) => {
   const playbackSourceIds: string[] = [];
+  let telegramAuthorizationAttempts = 0;
   await page.route("**/api/auth/me", (route) => route.fulfill({
     status: 401,
     contentType: "application/json",
@@ -1568,6 +1569,17 @@ test("registered playback prefers H.264 and recovers from player error displays"
   await page.route("**/api/media/media-453395/playback", async (route) => {
     const sourceId = route.request().postDataJSON()?.sourceId;
     if (typeof sourceId === "string") playbackSourceIds.push(sourceId);
+    if (sourceId === "source-telegram") {
+      telegramAuthorizationAttempts += 1;
+      if (telegramAuthorizationAttempts === 1) {
+        await route.fulfill({
+          status: 503,
+          contentType: "application/json",
+          body: JSON.stringify({ error: "Temporary source authorization failure." }),
+        });
+        return;
+      }
+    }
     await route.fulfill({
       contentType: "application/json",
       body: JSON.stringify({
