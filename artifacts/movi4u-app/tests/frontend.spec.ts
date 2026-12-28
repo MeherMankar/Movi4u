@@ -323,6 +323,75 @@ test("unauthenticated player can use a signed anonymous playback session", async
   await expect(page.getByRole("heading", { name: "Sign in to play this title" })).toHaveCount(0);
 });
 
+test("P2P boost can be stopped and destroys its torrent client", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.assign(window, {
+      p2pDestroyCount: 0,
+      WebTorrent: class {
+        on() {}
+        add(_magnet: string, ready: (torrent: unknown) => void) {
+          setTimeout(() => ready({
+            files: [{
+              name: "mock-video.mp4",
+              renderTo: (_video: HTMLVideoElement, done?: (error?: Error | null) => void) => done?.(null),
+            }],
+            progress: 0.5,
+            downloadSpeed: 2048,
+          }), 0);
+        }
+        destroy() {
+          (window as Window & { p2pDestroyCount: number }).p2pDestroyCount += 1;
+        }
+      },
+    });
+  });
+  await page.route("**/api/auth/me", (route) => route.fulfill({
+    status: 401,
+    contentType: "application/json",
+    body: JSON.stringify({ error: "Authentication required." }),
+  }));
+  await page.route("**/api/media/by-tmdb/453395/movie", (route) => route.fulfill({
+    status: 404,
+    contentType: "application/json",
+    body: JSON.stringify({ error: "No registered sources." }),
+  }));
+  await page.route("**/api/on-demand?*", (route) => route.fulfill({
+    status: 404,
+    contentType: "application/json",
+    body: JSON.stringify({ error: "No sources found." }),
+  }));
+  await page.route("**/api/vidlink-stream?*", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ url: "/api/hls-proxy?url=https%3A%2F%2Fcdn.example%2Fmovie.m3u8" }),
+  }));
+  await page.route("**/api/hls-proxy?*", (route) => route.fulfill({
+    contentType: "application/vnd.apple.mpegurl",
+    body: "#EXTM3U\n#EXT-X-ENDLIST\n",
+  }));
+  await page.route("**/yts.mx/api/v2/movie_details.json*", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({
+      status: "ok",
+      data: { movie: { torrents: [{ quality: "1080p", hash: "test-hash" }] } },
+    }),
+  }));
+
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto("/?type=movie&id=453395&imdb=tt1234567&title=Doctor%20Strange");
+  await expect(page.getByRole("button", { name: "Try VidLink Player" })).toBeVisible();
+  await page.getByRole("button", { name: "Try VidLink Player" }).click();
+  const p2pToggle = page.getByRole("button", { name: "Toggle P2P boost" });
+  await expect(p2pToggle).toBeVisible();
+  await p2pToggle.click();
+  await expect(p2pToggle).toHaveClass(/is-p2p/);
+  await expect(page.locator("video.cine-p2p-player")).toBeVisible();
+
+  await p2pToggle.click();
+  await expect(page.locator("video.cine-p2p-player")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Try VidLink Player" })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => (window as Window & { p2pDestroyCount: number }).p2pDestroyCount)).toBe(1);
+});
+
 test("HLS playback selects an adaptive engine for segmented streams", async ({ page }) => {
   await page.route("**/api/auth/me", (route) => route.fulfill({
     status: 401,

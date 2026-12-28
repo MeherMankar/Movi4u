@@ -2012,6 +2012,9 @@ export default function App() {
   const [autoFs, setAutoFs] = useState(false);
   const vidlinkUrlRef = useRef<string>('');
   const playbackLoadIdRef = useRef(0);
+  const p2pLoadIdRef = useRef(0);
+  const p2pProgressIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const p2pMessageTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [canP2P, setCanP2P] = useState(false);
   const [p2pActive, setP2pActive] = useState(false);
@@ -2026,6 +2029,29 @@ export default function App() {
   const [totalEpisodes, setTotalEpisodes] = useState<number>(0);
   const [totalSeasons, setTotalSeasons] = useState<number>(0);
   const [showEpisodePanel, setShowEpisodePanel] = useState(false);
+
+  const destroyP2PClient = useCallback(() => {
+    p2pLoadIdRef.current += 1;
+    if (p2pProgressIntervalRef.current) {
+      clearInterval(p2pProgressIntervalRef.current);
+      p2pProgressIntervalRef.current = null;
+    }
+    if (p2pMessageTimeoutRef.current) {
+      clearTimeout(p2pMessageTimeoutRef.current);
+      p2pMessageTimeoutRef.current = null;
+    }
+    const client = wtRef.current;
+    wtRef.current = null;
+    if (client) {
+      try {
+        client.destroy();
+      } catch (error) {
+        console.error('[peer-to-peer] Could not stop the client.', error);
+      }
+    }
+  }, []);
+
+  useEffect(() => () => destroyP2PClient(), [destroyP2PClient]);
 
   useEffect(() => {
     if (!isTV || !tmdbId) return;
@@ -2046,12 +2072,15 @@ export default function App() {
   }, [imdbId, isTV]);
 
   const switchToMoviPlayer = useCallback(async (season: number, episode: number) => {
+    const playbackLoadId = ++playbackLoadIdRef.current;
+    destroyP2PClient();
     setPlayerMode('movi');
     setIframeSrc('');
     setHlsSrc('');
     setDirectSrc('');
     setQualityRenditions([]);
     setP2pActive(false);
+    setP2pMessage('');
 
     if (vidlinkUrlRef.current) {
       setHlsSrc(vidlinkUrlRef.current);
@@ -2063,6 +2092,7 @@ export default function App() {
       season: isTV ? season : undefined,
       episode: isTV ? episode : undefined,
     });
+    if (playbackLoadIdRef.current !== playbackLoadId) return;
     if (scraperUrl) {
       setHlsSrc(scraperUrl);
       return;
@@ -2073,12 +2103,13 @@ export default function App() {
       season: isTV ? season : undefined,
       episode: isTV ? episode : undefined,
     });
+    if (playbackLoadIdRef.current !== playbackLoadId) return;
     if (url) {
       setHlsSrc(url);
     } else {
       setAppMode('error');
     }
-  }, [tmdbId, type, isTV]);
+  }, [destroyP2PClient, tmdbId, type, isTV]);
 
   const switchPlayer = useCallback((season: number, episode: number) => {
     void switchToMoviPlayer(season, episode);
@@ -2086,12 +2117,14 @@ export default function App() {
 
   const load = useCallback(async (season: number, episode: number) => {
     const playbackLoadId = ++playbackLoadIdRef.current;
+    destroyP2PClient();
     setAppMode('loading');
     setIframeSrc('');
     setHlsSrc('');
     setDirectSrc('');
     setQualityRenditions([]);
     setP2pActive(false);
+    setP2pMessage('');
     vidlinkUrlRef.current = '';
     setPlayerMode('iframe');
 
@@ -2113,6 +2146,7 @@ export default function App() {
     }
 
     const registered = await resolveRegisteredSources(tmdbId, type, undefined, mediaId);
+    if (playbackLoadIdRef.current !== playbackLoadId) return;
     if (!registered && tmdbId && type) {
       // No playable sources found — try on-demand fetch to get fresh sources
       try {
@@ -2140,6 +2174,7 @@ export default function App() {
           }
         }
       } catch { /* fall through to iframe/error */ }
+      if (playbackLoadIdRef.current !== playbackLoadId) return;
     }
     if (registered) {
       setResolvedMediaId(registered.resolvedMediaId || mediaId);
@@ -2171,8 +2206,10 @@ export default function App() {
         : `${API_BASE}/media/by-tmdb/${encodeURIComponent(tmdbId)}/${encodeURIComponent(type === 'tv' ? 'tv' : 'movie')}`,
       { credentials: 'include', signal: AbortSignal.timeout(10000) },
     ).catch(() => null);
+    if (playbackLoadIdRef.current !== playbackLoadId) return;
     if (registeredLookup?.ok) {
       const registeredData = await registeredLookup.json().catch(() => null);
+      if (playbackLoadIdRef.current !== playbackLoadId) return;
       if (Array.isArray(registeredData?.sources) && (registeredData.media?.id || mediaId)) {
         setResolvedMediaId(String(registeredData.media?.id || mediaId));
         setRegisteredSources(registeredData.sources);
@@ -2192,7 +2229,7 @@ export default function App() {
         season: isTV ? season : undefined,
         episode: isTV ? episode : undefined,
       }).then(url => {
-        if (url) vidlinkUrlRef.current = url;
+        if (url && playbackLoadIdRef.current === playbackLoadId) vidlinkUrlRef.current = url;
       }).catch(() => {});
     } else {
       const url = await resolveVidLink({
@@ -2200,6 +2237,7 @@ export default function App() {
         season: isTV ? season : undefined,
         episode: isTV ? episode : undefined,
       });
+      if (playbackLoadIdRef.current !== playbackLoadId) return;
       if (url) {
         setHlsSrc(url);
         setPlayerMode('movi');
@@ -2214,6 +2252,7 @@ export default function App() {
       season: isTV ? season : undefined,
       episode: isTV ? episode : undefined,
     }).then(rd => {
+      if (playbackLoadIdRef.current !== playbackLoadId) return;
       if (rd) {
         setDirectMimeType('video/mp4');
         setDirectSrc(videoProxyUrl(rd.url));
@@ -2225,6 +2264,7 @@ export default function App() {
 
     if (type === 'movie' && imdbId) {
       fetchYTSTorrents(imdbId).then(movie => {
+        if (playbackLoadIdRef.current !== playbackLoadId) return;
         const list: Torrent[] = (movie.torrents || []).sort((a: Torrent, b: Torrent) => {
           const o: Record<string, number> = { '2160p': 0, '1080p': 1, '720p': 2, '480p': 3 };
           return (o[a.quality] ?? 9) - (o[b.quality] ?? 9);
@@ -2234,7 +2274,7 @@ export default function App() {
         setCanP2P(true);
       }).catch(() => {});
     }
-  }, [sourceId, tmdbId, type, imdbId, isTV, mediaId, buildIframeSrc]);
+  }, [destroyP2PClient, sourceId, tmdbId, type, imdbId, isTV, mediaId, buildIframeSrc]);
 
   const fallbackRegisteredSourcesThroughRelay = useCallback((
     sourceIds: string[],
@@ -2337,44 +2377,102 @@ export default function App() {
   const hasNextEpisode = isTV && (currentEpisode < totalEpisodes || currentSeason < totalSeasons);
 
   const startP2P = useCallback(async (torrent: Torrent) => {
+    const requestId = ++p2pLoadIdRef.current;
+    if (p2pMessageTimeoutRef.current) {
+      clearTimeout(p2pMessageTimeoutRef.current);
+      p2pMessageTimeoutRef.current = null;
+    }
     setP2pMessage('Loading peer-to-peer support…');
     let WT;
     try {
       WT = await loadWebTorrent();
     } catch (error) {
+      if (p2pLoadIdRef.current !== requestId) return;
       console.error('[peer-to-peer]', error);
       setP2pMessage('Peer-to-peer support could not load. Please try again.');
+      p2pMessageTimeoutRef.current = setTimeout(() => setP2pMessage(''), 5000);
       return;
     }
+    if (p2pLoadIdRef.current !== requestId) return;
     setP2pMessage('');
-    if (wtRef.current) { try { wtRef.current.destroy(); } catch (_) {} }
+    destroyP2PClient();
+    const sessionId = p2pLoadIdRef.current;
     setP2pActive(true);
     setP2pProg(0);
     setP2pSpeed(0);
     setHlsSrc('');
     setDirectSrc('');
 
-    const client = new WT();
+    let client: any;
+    try {
+      client = new WT();
+    } catch (error) {
+      console.error('[peer-to-peer]', error);
+      setP2pActive(false);
+      void load(currentSeason, currentEpisode);
+      setP2pMessage('Peer-to-peer playback failed. Returning to regular playback.');
+      p2pMessageTimeoutRef.current = setTimeout(() => setP2pMessage(''), 5000);
+      return;
+    }
     wtRef.current = client;
-    client.add(buildMagnet(torrent.hash, title), (t: any) => {
-      const file = t.files.find((f: any) => /\.(mp4|mkv|avi|mov|webm)$/i.test(f.name));
-      if (!file) return;
-      if (videoRef.current) {
-        file.renderTo(videoRef.current, (err: any) => { if (err) console.error(err); });
-      }
-      const iv = setInterval(() => {
-        if (!wtRef.current) { clearInterval(iv); return; }
-        setP2pProg(Math.round(t.progress * 100));
-        setP2pSpeed(Math.round(t.downloadSpeed / 1024));
-      }, 1000);
-    });
-    client.on('error', () => {});
-  }, [title]);
+    const handleP2PFailure = (error: unknown) => {
+      if (wtRef.current !== client) return;
+      console.error('[peer-to-peer]', error);
+      destroyP2PClient();
+      void load(currentSeason, currentEpisode);
+      setP2pMessage('Peer-to-peer playback failed. Returning to regular playback.');
+      p2pMessageTimeoutRef.current = setTimeout(() => setP2pMessage(''), 5000);
+    };
+    try {
+      client.on('error', handleP2PFailure);
+      client.add(buildMagnet(torrent.hash, title), (t: any) => {
+        if (wtRef.current !== client || p2pLoadIdRef.current !== sessionId) return;
+        const files = Array.isArray(t?.files) ? t.files : [];
+        const file = files.find((f: any) => /\.(mp4|mkv|avi|mov|webm)$/i.test(f.name));
+        if (!file) {
+          handleP2PFailure(new Error('Torrent did not contain a supported video file.'));
+          return;
+        }
+        const video = videoRef.current;
+        if (!video) {
+          handleP2PFailure(new Error('The peer-to-peer video element is unavailable.'));
+          return;
+        }
+        try {
+          file.renderTo(video, (error: any) => {
+            if (error) handleP2PFailure(error);
+          });
+        } catch (error) {
+          handleP2PFailure(error);
+          return;
+        }
+        if (p2pProgressIntervalRef.current) clearInterval(p2pProgressIntervalRef.current);
+        const progressInterval = setInterval(() => {
+          if (wtRef.current !== client) {
+            clearInterval(progressInterval);
+            if (p2pProgressIntervalRef.current === progressInterval) {
+              p2pProgressIntervalRef.current = null;
+            }
+            return;
+          }
+          setP2pProg(Math.round((t.progress || 0) * 100));
+          setP2pSpeed(Math.round((t.downloadSpeed || 0) / 1024));
+        }, 1000);
+        p2pProgressIntervalRef.current = progressInterval;
+      });
+    } catch (error) {
+      handleP2PFailure(error);
+    }
+  }, [currentEpisode, currentSeason, destroyP2PClient, load, title]);
 
   const triggerP2P = useCallback(() => {
+    if (p2pActive) {
+      void load(currentSeason, currentEpisode);
+      return;
+    }
     const t = qualities.find(q => q.quality === activeQ) ?? qualities[0];
     if (t) startP2P(t);
-  }, [qualities, activeQ, startP2P]);
+  }, [p2pActive, load, currentSeason, currentEpisode, qualities, activeQ, startP2P]);
 
   const switchQuality = useCallback((q: string) => {
     const t = qualities.find(x => x.quality === q);
