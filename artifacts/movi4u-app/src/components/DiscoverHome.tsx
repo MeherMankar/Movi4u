@@ -314,24 +314,38 @@ export default function DiscoverHome() {
                 const fzData = await fzRes.json() as { status: string };
                 if (fzData.status === "not_configured") return null;
 
-                // Poll indexed-media every 5s for up to 150s while the background job runs
+                // Poll indexed-media every 4s for up to 120s while the background job runs.
+                // Keep polling for a few extra rounds after the first match so parallel
+                // ingest jobs for other films in the same franchise finish too.
+                let matchCount = 0;
+                let lastMatchTotal = 0;
+                let stableRounds = 0;
                 for (let attempt = 0; attempt < 30; attempt++) {
-                  await new Promise<void>(resolve => setTimeout(resolve, 5000));
+                  await new Promise<void>(resolve => setTimeout(resolve, 4000));
                   if (controller.signal.aborted) return null;
                   const pollRes = await fetch(`/api/indexed-media?${params.toString()}`, { signal: controller.signal });
                   if (!pollRes.ok) continue;
                   const pollData = await pollRes.json() as IndexedResponse;
                   const qWords = query.toLowerCase().split(/\s+/).filter(w => w.length > 2);
-                  const hasMatch = (pollData.results ?? []).some(item => {
+                  const matchingCount = (pollData.results ?? []).filter(item => {
                     const t = item.title.toLowerCase();
                     return qWords.length > 0 && qWords.filter(w => t.includes(w)).length / qWords.length >= 0.6;
-                  });
-                  if (hasMatch) {
+                  }).length;
+                  if (matchingCount > 0) {
+                    // Found at least one match — update the UI immediately
                     setCatalog(pollData);
-                    return "found";
+                    matchCount = matchingCount;
+                    // Keep polling until count stabilises (no new films added for 2 consecutive rounds)
+                    if (matchingCount === lastMatchTotal) {
+                      stableRounds++;
+                      if (stableRounds >= 2) return "found";
+                    } else {
+                      stableRounds = 0;
+                      lastMatchTotal = matchingCount;
+                    }
                   }
                 }
-                return null;
+                return matchCount > 0 ? "found" : null;
               })();
 
               // Wait for both; show found if either succeeds
@@ -342,9 +356,19 @@ export default function DiscoverHome() {
 
               if (tmdbResult === "found" || fzResult === "found") {
                 setOnDemandStatus("found");
+                // Do a final refresh after a short delay to catch any late-finishing jobs
                 if (!controller.signal.aborted) {
-                  const refreshRes = await fetch(`/api/indexed-media?${params.toString()}`, { signal: controller.signal });
-                  if (refreshRes.ok) setCatalog(await refreshRes.json());
+                  await new Promise<void>(resolve => setTimeout(resolve, 3000));
+                  if (!controller.signal.aborted) {
+                    const refreshRes = await fetch(`/api/indexed-media?${params.toString()}`, { signal: controller.signal });
+                    if (refreshRes.ok) setCatalog(await refreshRes.json());
+                  }
+                  // One more refresh 8s later for slow ingest jobs
+                  await new Promise<void>(resolve => setTimeout(resolve, 8000));
+                  if (!controller.signal.aborted) {
+                    const refreshRes2 = await fetch(`/api/indexed-media?${params.toString()}`, { signal: controller.signal });
+                    if (refreshRes2.ok) setCatalog(await refreshRes2.json());
+                  }
                 }
               } else {
                 setOnDemandStatus("not_found");
