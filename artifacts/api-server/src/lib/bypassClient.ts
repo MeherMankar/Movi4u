@@ -427,7 +427,7 @@ async function _primaryBypass(url: string, opts: BypassOptions = {}): Promise<By
     throw new Error(`Bypass API returned non-JSON response (HTTP ${response.status})${detail ? `: ${detail}` : ""}.`);
   }
 
-  if (!response.ok || raw.success === false) {
+  if (!response.ok || raw.success === false || raw.ok === false) {
     return {
       success: false,
       error: typeof raw.error === "string" ? raw.error : `HTTP ${response.status}`,
@@ -470,7 +470,7 @@ const FZ_PRIMARY_HOST_LABELS = new Set([
   "linkshub", "katlinks", "hblinks", "sharespark",
   "skymovieshd", "toonworld4all", "vegamoviez", "hdhub4u",
   "hdwebmovies", "bollyflix", "filmyfly", "4khdhub",
-  "nexdrive", "gdflix", "hubcloud", "uploadhub",
+  "nexdrive", "gdflix", "hubcloud",
   "movies4u", "dudux",
 ]);
 
@@ -598,7 +598,10 @@ async function bypassUrlUncached(url: string, opts: BypassOptions = {}): Promise
   if (primaryAvailable) {
     try {
       const result = await _primaryBypass(url, opts);
-      return result;
+      if (result.success) return result;
+      // Primary answered but could not resolve — fall back to FZBypassBot if configured
+      if (!fzBypassConfigured()) return result;
+      console.warn(`[bypassClient] primary could not resolve, trying FZBypassBot: ${result.error}`);
     } catch (primaryErr) {
       // Primary threw (network error, non-JSON 502 etc.) — fall through to FZBot
       if (!fzBypassConfigured()) throw primaryErr;

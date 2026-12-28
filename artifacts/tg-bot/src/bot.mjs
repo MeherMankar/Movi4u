@@ -2035,7 +2035,7 @@ const FZ_PRIMARY_HOST_LABELS = new Set([
   'linkshub', 'katlinks', 'hblinks', 'sharespark',
   'skymovieshd', 'toonworld4all', 'vegamoviez', 'hdhub4u',
   'hdwebmovies', 'bollyflix', 'filmyfly', '4khdhub',
-  'nexdrive', 'gdflix', 'hubcloud', 'uploadhub',
+  'nexdrive', 'gdflix', 'hubcloud',
   'movies4u', 'dudux',
 ]);
 
@@ -2160,7 +2160,7 @@ async function callBypassApi(url, force = false) {
       throw error;
     });
     const raw = await res.json().catch(() => ({}));
-    if (!res.ok || raw.success === false) {
+    if (!res.ok || raw.success === false || raw.ok === false) {
       bypassFailureCount += 1;
       if (bypassFailureCount >= BYPASS_CIRCUIT_FAILURES) {
         bypassCircuitOpenUntil = Date.now() + BYPASS_CIRCUIT_COOLDOWN_MS;

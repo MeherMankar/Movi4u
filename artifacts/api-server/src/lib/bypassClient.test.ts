@@ -3,7 +3,17 @@ import assert from "node:assert/strict";
 
 const previousBypassKey = process.env.BYPASS_API_KEY;
 process.env.BYPASS_API_KEY = "test-key";
+// FZ_PRIMARY hosts (gdflix, drivehub, …) route through FZBypassBot first —
+// configure it so that routing path is exercised, with betafiles as fallback.
+const previousFzUrl = process.env.FZBYPASS_API_URL;
+const previousFzKey = process.env.FZBYPASS_API_KEY;
+process.env.FZBYPASS_API_URL = "https://fzbot.example/api";
+process.env.FZBYPASS_API_KEY = "fz-test-key";
 const { bypassUrl, isSupportedBypassHostLabel, isBypassResolverUrl } = await import("./bypassClient");
+if (previousFzUrl === undefined) delete process.env.FZBYPASS_API_URL;
+else process.env.FZBYPASS_API_URL = previousFzUrl;
+if (previousFzKey === undefined) delete process.env.FZBYPASS_API_KEY;
+else process.env.FZBYPASS_API_KEY = previousFzKey;
 if (previousBypassKey === undefined) delete process.env.BYPASS_API_KEY;
 else process.env.BYPASS_API_KEY = previousBypassKey;
 
@@ -189,7 +199,7 @@ test("allows FileSDL and DriveHub links to reach the configured bypass API", asy
   globalThis.fetch = (async (input) => {
     requestedUrls.push(String(input));
     // fzbypass ok:false → fall through to betafiles for drivehub
-    if (String(input).includes("fzbypass") || String(input).includes("onrender")) {
+    if (String(input).includes("fzbypass") || String(input).includes("onrender") || String(input).includes("fzbot.example")) {
       return new Response(JSON.stringify({ ok: false, error: "not found" }), {
         status: 200, headers: { "Content-Type": "application/json" },
       });
