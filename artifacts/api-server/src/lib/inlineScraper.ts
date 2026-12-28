@@ -30,11 +30,18 @@ export function getInlineScraper(url: string): ((url: string) => Promise<BypassR
 /** Normalize a release title for search hit comparison — strip quality/codec/source tags. */
 function normalizeInlineTitle(raw: string): string {
   return (raw ?? "")
+    .replace(/^(?:download|watch|stream)\s+/i, "")  // strip leading "Download " prefix
     .replace(/\.(mkv|mp4|avi|mov|wmv|flv|webm|ts)$/i, "")
     .replace(/\b(?:2160p|1080p|720p|480p|4k|hdr|bluray|webrip|web[-.]dl|dvdrip|hdcam|amzn|nf|netflix|amazon|hulu|disney|zee5|sony|apple|hbo|multi|dual|hindi|english|dubbed|sub|season|complete|pack|s\d{1,2}e\d{1,2}|h\.?265|h\.?264|hevc|avc|dts|ddp?\d?|aac|ac3|eac3)\b.*/i, "")
     .replace(/[._-]+/g, " ")
     .trim()
     .toLowerCase();
+}
+
+/** Extract the movie/series year from a title string like "Avengers (2018)" or "Film.2018.1080p" */
+function extractYearFromTitle(raw: string): string {
+  const m = raw.match(/\b(19\d{2}|20[012]\d)\b/);
+  return m ? m[1] : "";
 }
 
 /**
@@ -60,7 +67,8 @@ export async function searchInlineSites(title: string, year?: string): Promise<F
           const url = hit.document.permalink ?? hit.document.url ?? "";
           if (!url) return null;
           const rawTitle = hit.document.post_title ?? hit.document.title ?? "";
-          const hitYear = hit.document.date ? hit.document.date.slice(0, 4) : "";
+          // Use year from the title string (movie year), not the publish date
+          const hitYear = extractYearFromTitle(rawTitle);
           return { url, title: rawTitle, clean_title: normalizeInlineTitle(rawTitle), site: "vegamoviez", year: hitYear } satisfies FzSearchHit;
         })
         .filter((h): h is FzSearchHit => h !== null);
@@ -72,7 +80,7 @@ export async function searchInlineSites(title: string, year?: string): Promise<F
   const hblinksSearch = (async (): Promise<FzSearchHit[]> => {
     try {
       const res = await fetch(
-        `https://hblinks.lol/wp-json/wp/v2/posts?search=${encodedTitle}&per_page=10`,
+        `https://hblinks.lol/wp-json/wp/v2/posts?search=${encodedTitle}&per_page=20`,
         { signal: AbortSignal.timeout(12_000) },
       );
       if (!res.ok) return [];
@@ -82,7 +90,8 @@ export async function searchInlineSites(title: string, year?: string): Promise<F
         .map((item) => {
           if (!item.link) return null;
           const rawTitle = item.title?.rendered ?? "";
-          const hitYear = item.date ? item.date.slice(0, 4) : "";
+          // Use year from title string (movie year), not WordPress publish date
+          const hitYear = extractYearFromTitle(rawTitle);
           return { url: item.link, title: rawTitle, clean_title: normalizeInlineTitle(rawTitle), site: "hblinks", year: hitYear } satisfies FzSearchHit;
         })
         .filter((h): h is FzSearchHit => h !== null);
@@ -104,7 +113,8 @@ export async function searchInlineSites(title: string, year?: string): Promise<F
           const url = item.url ?? item.link ?? "";
           if (!url) return null;
           const rawTitle = item.title ?? "";
-          const hitYear = item.date ? item.date.slice(0, 4) : "";
+          // Use year from title string (movie year)
+          const hitYear = extractYearFromTitle(rawTitle);
           return { url, title: rawTitle, clean_title: normalizeInlineTitle(rawTitle), site: "filmyfly", year: hitYear } satisfies FzSearchHit;
         })
         .filter((h): h is FzSearchHit => h !== null);

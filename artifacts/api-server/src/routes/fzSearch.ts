@@ -82,23 +82,46 @@ interface TmdbMeta {
 async function fetchTmdbMatch(title: string, year: string, mediaType: "movie" | "tv"): Promise<TmdbMeta | null> {
   const key = process.env.TMDB_API_KEY ?? "";
   if (!key) return null;
-  try {
-    const params = new URLSearchParams({ api_key: key, query: title, language: "en-US", page: "1", include_adult: "false" });
-    if (year) params.set("year", year);
-    const res = await fetch(`https://api.themoviedb.org/3/search/${mediaType}?${params}`, { signal: AbortSignal.timeout(8_000) });
-    if (!res.ok) return null;
-    const data = await res.json() as { results?: Array<Record<string, unknown>> };
-    const hit = data.results?.[0];
-    if (!hit || !Number.isSafeInteger(hit.id as number)) return null;
-    const rawDate = String((hit.release_date ?? hit.first_air_date) ?? "");
-    return {
-      tmdbId: hit.id as number,
-      resolvedTitle: String((hit.title ?? hit.name) ?? title),
-      releaseYear: rawDate ? Number(rawDate.slice(0, 4)) || undefined : undefined,
-      posterPath: hit.poster_path ? `${IMG_BASE}${hit.poster_path}` : null,
-      overview: String(hit.overview ?? ""),
-    };
-  } catch { return null; }
+
+  // Strip year from title if it's embedded (e.g. "avengers doomsday 2026" → "avengers doomsday")
+  const cleanedTitle = title.replace(/\b(19|20)\d{2}\b/g, "").replace(/\s+/g, " ").trim();
+
+  async function search(queryTitle: string, queryYear: string): Promise<TmdbMeta | null> {
+    try {
+      const params = new URLSearchParams({ api_key: key, query: queryTitle, language: "en-US", page: "1", include_adult: "false" });
+      if (queryYear) params.set("year", queryYear);
+      const res = await fetch(`https://api.themoviedb.org/3/search/${mediaType}?${params}`, { signal: AbortSignal.timeout(8_000) });
+      if (!res.ok) return null;
+      const data = await res.json() as { results?: Array<Record<string, unknown>> };
+      const hit = data.results?.[0];
+      if (!hit || !Number.isSafeInteger(hit.id as number)) return null;
+      const rawDate = String((hit.release_date ?? hit.first_air_date) ?? "");
+      return {
+        tmdbId: hit.id as number,
+        resolvedTitle: String((hit.title ?? hit.name) ?? queryTitle),
+        releaseYear: rawDate ? Number(rawDate.slice(0, 4)) || undefined : undefined,
+        posterPath: hit.poster_path ? `${IMG_BASE}${hit.poster_path}` : null,
+        overview: String(hit.overview ?? ""),
+      };
+    } catch { return null; }
+  }
+
+  // 1. Try cleaned title with year
+  const result = await search(cleanedTitle, year);
+  if (result) return result;
+
+  // 2. If year-filtered search fails, try without year (TMDB year is strict exact match)
+  if (year) {
+    const noYearResult = await search(cleanedTitle, "");
+    if (noYearResult) return noYearResult;
+  }
+
+  // 3. Try original title without year as last resort
+  if (cleanedTitle !== title) {
+    return search(title.replace(/\b(19|20)\d{2}\b/g, "").replace(/\s+/g, " ").trim(), "");
+  }
+
+  return null;
 }
 
 interface LinkEntry {
@@ -311,7 +334,8 @@ async function runSearchJob(query: string, year: string, type: "movie" | "tv", j
 
     const allEntries: Array<{ group: Group; tmdb: TmdbMeta | null }> = [
       ...tmdbIdToEntry.values(),
-      ...noTmdbEntries,
+      // Only include no-tmdb entries if they have links — never create titleOnly stubs
+      ...noTmdbEntries.filter(e => e.group.links.length > 0),
     ];
 
     // 6. Upsert + save sources for each entry
