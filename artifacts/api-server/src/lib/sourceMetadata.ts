@@ -144,11 +144,24 @@ export function extractLanguage(...values: Array<string | undefined>): string | 
         const inner = bracketMatch.slice(1, -1).trim();
         // Skip pure numbers and resolution tokens
         if (/^\d+$/.test(inner) || /^(hd|fhd|uhd|4k|2160p|1080p|720p|480p)$/i.test(inner)) continue;
-        // Run the inner text through LANGUAGE_TOKENS to normalize
-        const tokenMatch = scanLanguageTokens(inner);
+        // Strip codec/audio tokens (DDP5.1, DD2.0, x264, AAC, etc.) from the inner text
+        // so "[Hindi DD5.1-English]" normalises to "Hindi-English" before token scanning.
+        const stripped = inner
+          .replace(/\b(?:dd(?:p?)[\s.]?\d+(?:\.\d+)?|dts(?:[\s._-]?hd)?|aac[\s.]?\d*(?:\.\d+)?|ac3|eac3|atmos|truehd|opus)\b/gi, "")
+          .replace(/\b(?:x264|x265|hevc|avc|h\.?264|h\.?265|av1|xvid)\b/gi, "")
+          .replace(/\b(?:2160p|1080p|720p|480p|360p|4k|hdr|sdr|hd)\b/gi, "")
+          .replace(/\b(?:web[\s._-]?dl|webrip|bluray|bdrip|dvdrip|hdrip|hdcam)\b/gi, "")
+          .replace(/[-.\s]+/g, "-")  // normalize remaining separators
+          .replace(/^-+|-+$/g, "")   // trim leading/trailing dashes
+          .trim();
+        if (stripped.length < 2) continue;
+        // Run the stripped text through LANGUAGE_TOKENS to normalize
+        const tokenMatch = scanLanguageTokens(stripped);
         if (tokenMatch) return tokenMatch;
-        // If no token matched, only return the raw inner if it looks like a pure language
-        // name (no digits, no resolution tokens) — avoids returning "Hindi DD5.1-English" raw
+        // Also try the original inner text
+        const rawTokenMatch = scanLanguageTokens(inner);
+        if (rawTokenMatch) return rawTokenMatch;
+        // Only return raw inner if it looks like a pure language name (no digits)
         if (!/\d/.test(inner)) return inner;
       }
     }
