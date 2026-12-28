@@ -1,4 +1,5 @@
 import { cacheKeyFor, getCachedJson, setCachedJson, withBypassConcurrencyLimit } from "./redisCache";
+import { getInlineScraper } from "./inlineScraper";
 
 /**
  * Client for the N2-Bot Bypass API (api.betafiles.qzz.io).
@@ -466,13 +467,17 @@ async function _primaryBypass(url: string, opts: BypassOptions = {}): Promise<By
 // Hosts that betafiles doesn't support but VexoraBypassBot does natively.
 // These bypass VexoraBypassBot's `/bypass` endpoint directly, skipping betafiles.
 const FZ_PRIMARY_HOST_LABELS = new Set([
-  "drivehub", "extraflix", "hubdrive", "extralink",
-  "linkshub", "katlinks", "hblinks", "sharespark",
-  "skymovieshd", "toonworld4all", "vegamoviez", "hdhub4u",
-  "hdwebmovies", "bollyflix", "filmyfly", "4khdhub",
-  "nexdrive", "gdflix", "hubcloud",
+  "drivehub", "extraflix", "extralink",
+  "linkshub", "katlinks", "sharespark",
+  "skymovieshd", "toonworld4all", "hdhub4u",
+  "hdwebmovies", "bollyflix", "4khdhub",
+  "nexdrive",
   "movies4u", "dudux",
 ]);
+// Note: vegamoviez, hblinks, hubcloud, hubdrive, gdflix, filmyfly, filmyfiy
+// are now handled by inline scrapers first (see bypassUrlUncached).
+// They remain in BYPASS_SERVICE_HOST_LABELS so the host is still considered
+// supported, and fall through to fzbypass if the inline scraper fails.
 
 function isFzPrimaryUrl(rawUrl: string): boolean {
   try {
@@ -573,6 +578,19 @@ async function bypassUrlUncached(url: string, opts: BypassOptions = {}): Promise
   // ── MultiCloudLinks native scraper (not supported by betafiles or fzbypass) ─
   if (isMultiCloudLinksUrl(url)) {
     return bypassMultiCloudLinks(url, opts);
+  }
+
+  // ── Inline scrapers (vegamoviez, hblinks, hubcloud, gdflix, filmyfly) ────────
+  const inlineScraper = getInlineScraper(url);
+  if (inlineScraper) {
+    try {
+      const result = await inlineScraper(url);
+      if (result.success) return result;
+      // Inline scraper failed — fall through to fzbypass
+      console.warn(`[bypassClient] inline scraper failed, falling through: ${result.error}`);
+    } catch (inlineErr) {
+      console.warn(`[bypassClient] inline scraper threw, falling through: ${(inlineErr as Error).message}`);
+    }
   }
 
   // ── VexoraBypassBot primary for DDL sites betafiles doesn't handle ────────
