@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { selectPreferredSources } from "./sources";
+import { isUnresolvedBypassSource } from "./sources";
 
 function source(id: string, site: string, quality: string, filename: string) {
   return {
@@ -65,4 +66,17 @@ test("keeps a multi-language 480p site while using a complete site for other qua
     selected.map((item) => item.id).sort(),
     ["site1-480", "site3-720", "site3-1080", "site3-2160"].sort(),
   );
+});
+
+test("treats a bypass page URL as unresolved even when isResolvedDdl is stale", () => {
+  assert.equal(isUnresolvedBypassSource({
+    provider: "direct",
+    sourceReference: "https://hblinks.lol/archives/121048",
+    isResolvedDdl: true,
+  }), true);
+  assert.equal(isUnresolvedBypassSource({
+    provider: "direct",
+    sourceReference: "https://cdn.example/movie.mp4",
+    isResolvedDdl: true,
+  }), false);
 });

@@ -312,6 +312,7 @@ router.get("/on-demand", async (req, res) => {
     const sources = await getMediaSourcesByMediaId(String(existing.id));
     const active = sources.filter(s =>
       s.isActive !== false && s.isAvailable !== false && s.isResolvedDdl === true &&
+      !isBypassResolverUrl(String(s.sourceReference || "")) &&
       (!s.expiresAt || new Date(String(s.expiresAt)).getTime() > Date.now())
     );
     if (active.length > 0) {
