@@ -407,13 +407,13 @@ export default function DiscoverHome() {
                 const fzData = await fzRes.json() as { status: string };
                 if (fzData.status === "not_configured") return null;
 
-                // Poll indexed-media every 4s for up to 120s while the background job runs.
+                // Poll indexed-media every 4s for up to 300s while the background job runs.
                 // Keep polling for a few extra rounds after the first match so parallel
                 // ingest jobs for other films in the same franchise finish too.
                 let matchCount = 0;
                 let lastMatchTotal = 0;
                 let stableRounds = 0;
-                for (let attempt = 0; attempt < 30; attempt++) {
+                for (let attempt = 0; attempt < 75; attempt++) {
                   await new Promise<void>(resolve => setTimeout(resolve, 4000));
                   if (controller.signal.aborted) return null;
                   const pollRes = await fetch(`/api/indexed-media?${params.toString()}`, { signal: controller.signal });
