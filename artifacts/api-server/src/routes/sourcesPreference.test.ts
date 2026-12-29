@@ -80,3 +80,27 @@ test("treats a bypass page URL as unresolved even when isResolvedDdl is stale", 
     isResolvedDdl: true,
   }), false);
 });
+
+test("deduplicates identical quality/site/language/file-size variants", () => {
+  const selected = selectPreferredSources([
+    {
+      ...source("site1-1080-a", "site1", "1080p", "Movie.1080p.English.mkv"),
+      fileSize: 2_600_000_000,
+      container: "mkv",
+    },
+    {
+      ...source("site1-1080-b", "site1", "1080p", "Movie.1080p.English.mkv"),
+      fileSize: 2_600_000_000,
+      container: "mkv",
+    },
+    {
+      ...source("site1-720-a", "site1", "720p", "Movie.720p.English.mkv"),
+      fileSize: 1_200_000_000,
+      container: "mkv",
+    },
+  ]);
+  assert.deepEqual(
+    selected.map((item) => item.id).sort(),
+    ["site1-1080-a", "site1-720-a"].sort(),
+  );
+});

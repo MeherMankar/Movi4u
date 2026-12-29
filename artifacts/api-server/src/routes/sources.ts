@@ -224,6 +224,41 @@ export function isUnresolvedBypassSource(source: Record<string, unknown>): boole
     return languages.size;
   }
 
+  function sourceLanguageKey(source: Record<string, unknown>): string {
+    const languages = new Set<string>();
+    if (Array.isArray(source.audioLanguages)) {
+      for (const language of source.audioLanguages) {
+        if (typeof language === "string" && language.trim()) languages.add(language.trim().toLowerCase());
+      }
+    }
+    if (typeof source.language === "string" && source.language.trim()) {
+      languages.add(source.language.trim().toLowerCase());
+    }
+    for (const language of extractLanguages(
+      typeof source.originalFilename === "string" ? source.originalFilename : undefined,
+      typeof source.label === "string" ? source.label : undefined,
+    )) {
+      languages.add(language.toLowerCase());
+    }
+    return [...languages].sort().join("+");
+  }
+
+  function sourceDedupKey(source: Record<string, unknown>): string {
+    const container = typeof source.container === "string"
+      ? source.container.toLowerCase()
+      : typeof source.originalFilename === "string"
+        ? source.originalFilename.split(".").pop()?.toLowerCase() || ""
+        : "";
+    const fileSize = typeof source.fileSize === "number" ? String(source.fileSize) : "unknown";
+    return [
+      sourceQualityKey(source),
+      sourceSiteKey(source),
+      sourceLanguageKey(source),
+      fileSize,
+      container,
+    ].join("|");
+  }
+
   function sourceStreamableScore(source: Record<string, unknown>): number {
     const ref = typeof source.sourceReference === "string" ? source.sourceReference : "";
     let host = "";
@@ -260,6 +295,7 @@ export function isUnresolvedBypassSource(source: Record<string, unknown>): boole
     }
 
     const selectedIds = new Set<string>();
+    const selectedDedupKeys = new Set<string>();
     for (const group of qualityGroups.values()) {
       const siteRanks = new Map<string, { language: number; coverage: number; streamable: number; count: number }>();
       for (const source of group) {
@@ -278,7 +314,11 @@ export function isUnresolvedBypassSource(source: Record<string, unknown>): boole
         .filter(([, rank]) => rankValue(rank) === bestValue)
         .map(([site]) => site);
       for (const source of group) {
-        if (bestSites.includes(sourceSiteKey(source))) selectedIds.add(String(source.id));
+        if (!bestSites.includes(sourceSiteKey(source))) continue;
+        const dedupKey = sourceDedupKey(source);
+        if (selectedDedupKeys.has(dedupKey)) continue;
+        selectedDedupKeys.add(dedupKey);
+        selectedIds.add(String(source.id));
       }
     }
     return sources.filter((source) => selectedIds.has(String(source.id)));
