@@ -3,6 +3,7 @@ import { logger } from "./lib/logger";
 import { initializeMongoDatabase, disconnectMongo } from "@workspace/db/mongo";
 import { bootstrapOwner } from "./lib/auth";
 import { validateProductionConfig } from "./lib/config";
+import { releaseTelegramUserbotLease } from "./lib/telegramStream";
 import type { Server } from "node:http";
 
 const rawPort = process.env["PORT"] || "8080";
@@ -73,6 +74,7 @@ async function shutdown(signal: string) {
       });
     });
   }
+  await releaseTelegramUserbotLease();
   await disconnectMongo();
   process.exit(0);
 }

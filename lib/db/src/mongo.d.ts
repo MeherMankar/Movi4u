@@ -12,6 +12,10 @@ export function disconnectMongo(): Promise<void>;
 export function getEncryptedUserbotSession(): Promise<string>;
 export function saveEncryptedUserbotSession(encryptedSession: string): Promise<void>;
 export function deleteEncryptedUserbotSession(): Promise<boolean>;
+export function acquireTelegramUserbotSessionLease(owner: string, ttlMs?: number): Promise<boolean>;
+export function renewTelegramUserbotSessionLease(owner: string, ttlMs?: number): Promise<boolean>;
+export function releaseTelegramUserbotSessionLease(owner: string): Promise<boolean>;
+export function waitForTelegramUserbotSessionLease(owner: string, timeoutMs?: number, intervalMs?: number): Promise<boolean>;
 
 export function createMediaItem(input: Record<string, unknown>): Promise<Record<string, unknown> | null>;
 export function getMediaItemById(id: string): Promise<Record<string, unknown> | null>;

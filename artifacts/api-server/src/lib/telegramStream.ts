@@ -1,11 +1,40 @@
 import bigInt from "big-integer";
+import { randomUUID } from "node:crypto";
 import { Api, TelegramClient } from "telegram";
 import { StringSession } from "telegram/sessions/index.js";
-import { deleteEncryptedUserbotSession, getEncryptedUserbotSession } from "@workspace/db/mongo";
+import {
+  deleteEncryptedUserbotSession,
+  getEncryptedUserbotSession,
+  renewTelegramUserbotSessionLease,
+  releaseTelegramUserbotSessionLease,
+  waitForTelegramUserbotSessionLease,
+} from "@workspace/db/mongo";
 import { decryptUserbotSession } from "@workspace/db/telegramSessionCrypto";
 
 let userbotClientPromise: Promise<TelegramClient> | null = null;
 let botClientPromise: Promise<TelegramClient> | null = null;
+const telegramUserbotLeaseOwner = `api-${randomUUID()}`;
+let telegramUserbotLeaseRenewInterval: NodeJS.Timeout | null = null;
+let telegramUserbotLeaseHeld = false;
+
+async function acquireTelegramUserbotLease() {
+  await waitForTelegramUserbotSessionLease(telegramUserbotLeaseOwner, 45_000, 500);
+  telegramUserbotLeaseHeld = true;
+  telegramUserbotLeaseRenewInterval = setInterval(() => {
+    void renewTelegramUserbotSessionLease(telegramUserbotLeaseOwner, 30_000).catch(() => undefined);
+  }, 20_000);
+  telegramUserbotLeaseRenewInterval.unref();
+}
+
+export async function releaseTelegramUserbotLease() {
+  if (telegramUserbotLeaseRenewInterval) {
+    clearInterval(telegramUserbotLeaseRenewInterval);
+    telegramUserbotLeaseRenewInterval = null;
+  }
+  if (!telegramUserbotLeaseHeld) return;
+  telegramUserbotLeaseHeld = false;
+  await releaseTelegramUserbotSessionLease(telegramUserbotLeaseOwner).catch(() => undefined);
+}
 
 export function hasTelegramBotMtprotoCredentials(
   env: NodeJS.ProcessEnv = process.env,
@@ -118,6 +147,20 @@ export function isTelegramAuthError(error: unknown): boolean {
   return /AUTH_KEY_UNREGISTERED|AUTH_KEY_DUPLICATED|AUTH_KEY_INVALID|AUTH_KEY_PERM_EMPTY|SESSION_REVOKED|USER_DEACTIVATED|SESSION_PASSWORD_NEEDED/i.test(value);
 }
 
+export function isTelegramDuplicateSessionError(error: unknown): boolean {
+  const value = error instanceof Error
+    ? `${error.message} ${(error as Error & { errorMessage?: string }).errorMessage || ""}`
+    : String(error || "");
+  return /AUTH_KEY_DUPLICATED/i.test(value);
+}
+
+export function isTelegramSessionInvalidError(error: unknown): boolean {
+  const value = error instanceof Error
+    ? `${error.message} ${(error as Error & { errorMessage?: string }).errorMessage || ""}`
+    : String(error || "");
+  return /AUTH_KEY_UNREGISTERED|AUTH_KEY_INVALID|AUTH_KEY_PERM_EMPTY|SESSION_REVOKED|USER_DEACTIVATED|SESSION_PASSWORD_NEEDED/i.test(value);
+}
+
 export async function getTelegramClient(authMode: "userbot" | "bot" = "userbot"): Promise<TelegramClient> {
   if (authMode === "bot") {
     if (!hasTelegramBotMtprotoCredentials()) {
@@ -150,6 +193,7 @@ export async function getTelegramClient(authMode: "userbot" | "bot" = "userbot")
   }
   if (!userbotClientPromise) {
     userbotClientPromise = (async () => {
+      await acquireTelegramUserbotLease();
       const apiId = Number(process.env.TELEGRAM_API_ID);
       const apiHash = process.env.TELEGRAM_API_HASH || "";
       const candidates = await resolveTelegramSessionCandidates();
@@ -157,28 +201,50 @@ export async function getTelegramClient(authMode: "userbot" | "bot" = "userbot")
         throw new Error("Authorized Telegram API credentials and session are not configured.");
       }
       let lastError: unknown = null;
-      for (const candidate of candidates) {
-        const client = new TelegramClient(new StringSession(candidate.session), apiId, apiHash, {
-          connectionRetries: 5,
-          retryDelay: 1000,
-        });
-        try {
-          await client.connect();
-          await client.getMe();
-          return client;
-        } catch (error) {
-          lastError = error;
-          if (!isTelegramAuthError(error)) throw error;
-          if (candidate.source === "saved") {
-            await deleteEncryptedUserbotSession().catch(() => undefined);
+      let lastDuplicateError: unknown = null;
+      for (let candidateIndex = 0; candidateIndex < candidates.length; candidateIndex++) {
+        const candidate = candidates[candidateIndex];
+        let duplicateAttempts = 0;
+        while (true) {
+          const client = new TelegramClient(new StringSession(candidate.session), apiId, apiHash, {
+            connectionRetries: 5,
+            retryDelay: 1000,
+          });
+          try {
+            await client.connect();
+            await client.getMe();
+            return client;
+          } catch (error) {
+            lastError = error;
+            if (isTelegramDuplicateSessionError(error)) {
+              lastDuplicateError = error;
+              await client.disconnect().catch(() => undefined);
+              if (candidateIndex < candidates.length - 1) break;
+              if (duplicateAttempts >= 12) break;
+              duplicateAttempts += 1;
+              await new Promise<void>((resolve) => setTimeout(resolve, 2000));
+              continue;
+            }
+            if (!isTelegramSessionInvalidError(error)) throw error;
+            lastDuplicateError = null;
+            if (candidate.source === "saved") {
+              await deleteEncryptedUserbotSession().catch(() => undefined);
+            }
+            break;
           }
         }
+      }
+      if (lastDuplicateError) {
+        throw new Error(
+          "Telegram session is already active in another Heroku process. Wait for deployment to finish, then retry.",
+        );
       }
       const detail = lastError instanceof Error ? ` Last error: ${lastError.message}` : "";
       throw new Error(
         `Telegram userbot session is invalid or revoked. Re-login with /login or replace TELEGRAM_USERBOT_SESSION.${detail}`,
       );
-    })().catch((error) => {
+    })().catch(async (error) => {
+      await releaseTelegramUserbotLease();
       userbotClientPromise = null;
       throw error;
     });

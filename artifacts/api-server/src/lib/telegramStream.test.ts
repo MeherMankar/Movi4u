@@ -4,6 +4,8 @@ import { decryptUserbotSession, encryptUserbotSession } from "@workspace/db/tele
 import {
   hasTelegramBotMtprotoCredentials,
   isTelegramAuthError,
+  isTelegramDuplicateSessionError,
+  isTelegramSessionInvalidError,
   parseTelegramReference,
   resolveTelegramSession,
   resolveTelegramSessionCandidates,
@@ -83,4 +85,12 @@ test("Telegram auth errors identify revoked or unregistered sessions", () => {
   assert.equal(isTelegramAuthError(new Error("AUTH_KEY_UNREGISTERED")), true);
   assert.equal(isTelegramAuthError(new Error("SESSION_REVOKED")), true);
   assert.equal(isTelegramAuthError(new Error("Network timeout")), false);
+});
+
+test("Telegram duplicate-key errors are distinct from revoked sessions", () => {
+  const duplicate = new Error("AUTH_KEY_DUPLICATED");
+  assert.equal(isTelegramDuplicateSessionError(duplicate), true);
+  assert.equal(isTelegramSessionInvalidError(duplicate), false);
+  assert.equal(isTelegramAuthError(duplicate), true);
+  assert.equal(isTelegramSessionInvalidError(new Error("AUTH_KEY_UNREGISTERED")), true);
 });

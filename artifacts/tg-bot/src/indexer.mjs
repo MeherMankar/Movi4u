@@ -40,6 +40,9 @@ import {
   getIndexingJobs,
   getEncryptedUserbotSession,
   saveEncryptedUserbotSession,
+  renewTelegramUserbotSessionLease,
+  releaseTelegramUserbotSessionLease,
+  waitForTelegramUserbotSessionLease,
 } from "@workspace/db/mongo";
 
 const apiId = Number(process.env.TELEGRAM_API_ID);
@@ -56,6 +59,8 @@ const botIngestKey = process.env.BOT_INGEST_KEY || "";
 const leaseTtlMs = Number(process.env.INDEXER_LEASE_TTL_MS || 60000);
 const heartbeatMs = Number(process.env.INDEXER_HEARTBEAT_INTERVAL_MS || 15000);
 const workerId = process.env.INDEXER_WORKER_ID || `indexer-${randomUUID()}`;
+const telegramUserbotLeaseOwner = `indexer-${workerId}`;
+let telegramUserbotLeaseRenewInterval;
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const storageDir = process.env.MOVIE_STORAGE_DIR
   ? path.resolve(projectRoot, process.env.MOVIE_STORAGE_DIR)
@@ -80,37 +85,60 @@ let activeJobLease = null;
 let client = null;
 let waitingForUserbotSessionLogged = false;
 
-const getUserbotClient = createLazyUserbotClient(async () => {
-  const session = await loadUserbotSession(
-    configuredSession,
-    userbotSessionFile,
-    userbotSessionPersistence,
-  );
-  if (!session) {
-    if (!waitingForUserbotSessionLogged) {
-      console.log("[indexer] waiting for owner to sign in with /login");
-      waitingForUserbotSessionLogged = true;
-    }
-    return null;
-  }
+async function acquireTelegramUserbotLease() {
+  await waitForTelegramUserbotSessionLease(telegramUserbotLeaseOwner, 45_000, 500);
+  telegramUserbotLeaseRenewInterval = setInterval(() => {
+    void renewTelegramUserbotSessionLease(telegramUserbotLeaseOwner, 30_000).catch(() => {});
+  }, 20_000);
+  telegramUserbotLeaseRenewInterval.unref?.();
+}
 
-  client = await connectUserbotClient(
-    () => new TelegramClient(new StringSession(session), apiId, apiHash, {
-      connectionRetries: 5,
-      retryDelay: 1000,
-    }),
-    {
-      maxRetries: 5,
-      shouldStop: () => stopping,
-      onRetry: ({ retries, delayMs }) => {
-        console.warn(
-          `[indexer] Telegram rejected a duplicate session during startup; retrying in ${Math.round(delayMs / 1000)}s (${retries}/5)`,
-        );
+async function releaseTelegramUserbotLease() {
+  if (telegramUserbotLeaseRenewInterval) {
+    clearInterval(telegramUserbotLeaseRenewInterval);
+    telegramUserbotLeaseRenewInterval = undefined;
+  }
+  await releaseTelegramUserbotSessionLease(telegramUserbotLeaseOwner).catch(() => {});
+}
+
+const getUserbotClient = createLazyUserbotClient(async () => {
+  try {
+    await acquireTelegramUserbotLease();
+    const session = await loadUserbotSession(
+      configuredSession,
+      userbotSessionFile,
+      userbotSessionPersistence,
+    );
+    if (!session) {
+      await releaseTelegramUserbotLease();
+      if (!waitingForUserbotSessionLogged) {
+        console.log("[indexer] waiting for owner to sign in with /login");
+        waitingForUserbotSessionLogged = true;
+      }
+      return null;
+    }
+
+    client = await connectUserbotClient(
+      () => new TelegramClient(new StringSession(session), apiId, apiHash, {
+        connectionRetries: 5,
+        retryDelay: 1000,
+      }),
+      {
+        maxRetries: 5,
+        shouldStop: () => stopping,
+        onRetry: ({ retries, delayMs }) => {
+          console.warn(
+            `[indexer] Telegram rejected a duplicate session during startup; retrying in ${Math.round(delayMs / 1000)}s (${retries}/5)`,
+          );
+        },
       },
-    },
-  );
-  if (client) waitingForUserbotSessionLogged = false;
-  return client;
+    );
+    if (client) waitingForUserbotSessionLogged = false;
+    return client;
+  } catch (error) {
+    await releaseTelegramUserbotLease();
+    throw error;
+  }
 });
 
 async function queueAutomaticScans() {
@@ -453,6 +481,7 @@ async function shutdown(signal) {
     await releaseIndexingJob(activeJobLease.jobId, activeJobLease.leaseToken, "queued").catch(() => {});
   }
   await client?.disconnect().catch(() => {});
+  await releaseTelegramUserbotLease();
   await disconnectMongo();
   console.log(`[indexer] ${signal} shutdown`);
   process.exit(0);

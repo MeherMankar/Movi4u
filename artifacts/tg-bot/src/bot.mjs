@@ -93,6 +93,9 @@ import {
   getEncryptedUserbotSession,
   saveEncryptedUserbotSession,
   deleteEncryptedUserbotSession,
+  renewTelegramUserbotSessionLease,
+  releaseTelegramUserbotSessionLease,
+  waitForTelegramUserbotSessionLease,
   disconnectMongo,
 } from '@workspace/db/mongo';
 
@@ -137,12 +140,30 @@ const userbotSessionPersistence = {
   waitForStartup: waitForTelegramSessionStartup,
 };
 let userbotClientPromise;
+const telegramUserbotLeaseOwner = `bot-${randomUUID()}`;
+let telegramUserbotLeaseRenewInterval;
 const userbotLoginWaiters = new Map();
 const userbotQrLoginCancellers = new Map();
 const activeUserbotLogins = new Set();
 const pendingChannelApprovals = new Map();
 const pendingUnknownMediaCleanup = new Map();
 const pendingCamMediaCleanup = new Map();
+
+async function acquireTelegramUserbotLease() {
+  await waitForTelegramUserbotSessionLease(telegramUserbotLeaseOwner, 45_000, 500);
+  telegramUserbotLeaseRenewInterval = setInterval(() => {
+    void renewTelegramUserbotSessionLease(telegramUserbotLeaseOwner, 30_000).catch(() => {});
+  }, 20_000);
+  telegramUserbotLeaseRenewInterval.unref?.();
+}
+
+async function releaseTelegramUserbotLease() {
+  if (telegramUserbotLeaseRenewInterval) {
+    clearInterval(telegramUserbotLeaseRenewInterval);
+    telegramUserbotLeaseRenewInterval = undefined;
+  }
+  await releaseTelegramUserbotSessionLease(telegramUserbotLeaseOwner).catch(() => {});
+}
 const pendingMediaDeletion = new Map();
 const UNKNOWN_MEDIA_CLEANUP_LIMIT = 500;
 const CAM_MEDIA_CLEANUP_LIMIT = 100;
@@ -654,6 +675,7 @@ async function getUserbotClient() {
   }
   if (!userbotClientPromise) {
     userbotClientPromise = (async () => {
+      await acquireTelegramUserbotLease();
       const session = await loadUserbotSession(USERBOT_SESSION, USERBOT_SESSION_FILE, userbotSessionPersistence);
       if (!session) throw new Error('Sign in to your Telegram account first with /login.');
       return connectUserbotClient(() => new TelegramClient(
@@ -662,7 +684,8 @@ async function getUserbotClient() {
         USERBOT_API_HASH,
         { connectionRetries: 5 },
       ));
-    })().catch((error) => {
+    })().catch(async (error) => {
+      await releaseTelegramUserbotLease();
       userbotClientPromise = undefined;
       throw error;
     });
@@ -783,6 +806,7 @@ async function runUserbotLogin(ctx, { forceSMS = false, qrLogin = false } = {}) 
     }
 
     const session = client.session.save();
+    await acquireTelegramUserbotLease();
     await persistUserbotSession(session, userbotSessionPersistence);
     const temporaryFile = `${USERBOT_SESSION_FILE}.${randomUUID()}.tmp`;
     try {
@@ -803,6 +827,7 @@ async function runUserbotLogin(ctx, { forceSMS = false, qrLogin = false } = {}) 
       await client.disconnect().catch((disconnectError) => {
         console.warn('[userbot login disconnect]', disconnectError?.message || disconnectError);
       });
+      await releaseTelegramUserbotLease();
     }
     throw error;
   } finally {
@@ -1155,6 +1180,7 @@ bot.command('logout', async (ctx) => {
     }
   }
   userbotClientPromise = undefined;
+  await releaseTelegramUserbotLease();
   await deleteEncryptedUserbotSession();
   await rm(USERBOT_SESSION_FILE, { force: true });
   await ctx.reply('✅ Telegram account disconnected and its saved session removed.');
@@ -3474,6 +3500,12 @@ async function shutdownBot(signal) {
   if (botShutdownStarted) return;
   botShutdownStarted = true;
   await runner.stop().catch((error) => console.error('[bot shutdown]', error?.message || error));
+  if (userbotClientPromise) {
+    await Promise.resolve(userbotClientPromise)
+      .then((client) => client.disconnect())
+      .catch(() => {});
+  }
+  await releaseTelegramUserbotLease();
   await disconnectMongo();
   console.log(`[bot] ${signal} shutdown`);
   process.exit(0);
