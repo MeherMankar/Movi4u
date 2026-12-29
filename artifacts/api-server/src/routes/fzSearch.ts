@@ -15,7 +15,11 @@
 
 import { Router, type IRouter } from "express";
 import { z } from "zod";
-import { fzSearchAndBypass, fzConfigured } from "../lib/fzbypassClient";
+import {
+  buildFzSearchVariants,
+  fzSearchAndBypass,
+  fzConfigured,
+} from "../lib/fzbypassClient";
 import { searchInlineSites } from "../lib/inlineScraper";
 import { bypassUrl, type BypassLink } from "../lib/bypassClient";
 import { resolveBypassLinks } from "../lib/bypassResolution";
@@ -178,7 +182,11 @@ async function runSearchJob(query: string, year: string, type: "movie" | "tv", j
           if (results.length === 0 && year) results = await fzSearchAndBypass(query);
           return results;
         })(),
-        searchInlineSites(query, year || undefined),
+        Promise.all(
+          buildFzSearchVariants(query)
+            .slice(0, 3)
+            .map((variant) => searchInlineSites(variant, year || undefined)),
+        ).then((groups) => groups.flat()),
       ]);
 
       if (fzSettled.status === "fulfilled") fzResults = fzSettled.value;

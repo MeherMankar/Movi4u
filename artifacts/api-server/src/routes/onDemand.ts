@@ -20,7 +20,13 @@
 import { Router, type IRouter } from "express";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { fzSearchAndBypass, fzConfigured, type FzBypassedResult } from "../lib/fzbypassClient";
+import {
+  buildFzSearchVariants,
+  fzSearchAndBypass,
+  fzConfigured,
+  type FzBypassedResult,
+} from "../lib/fzbypassClient";
+import { searchInlineSites } from "../lib/inlineScraper";
 import { bypassUrl, isBypassResolverUrl, type BypassLink } from "../lib/bypassClient";
 import { resolveBypassLinks } from "../lib/bypassResolution";
 import {
@@ -116,9 +122,41 @@ async function runOnDemandJob(
 
     let fzResults: Awaited<ReturnType<typeof fzSearchAndBypass>> = [];
     try {
-      fzResults = await fzSearchAndBypass(title, year);
-      if (fzResults.length === 0 && year) {
-        fzResults = await fzSearchAndBypass(title);
+      const [fzSettled, inlineSettled] = await Promise.allSettled([
+        (async () => {
+          let results = await fzSearchAndBypass(title, year);
+          if (results.length === 0 && year) results = await fzSearchAndBypass(title);
+          return results;
+        })(),
+        Promise.all(
+          buildFzSearchVariants(title)
+            .slice(0, 3)
+            .map((variant) => searchInlineSites(variant, year)),
+        ).then((groups) => groups.flat()),
+      ]);
+      if (fzSettled.status === "fulfilled") {
+        fzResults = fzSettled.value;
+      } else {
+        logger.warn({ err: (fzSettled as PromiseRejectedResult).reason }, "[on-demand] FZBypass search failed");
+      }
+      if (inlineSettled.status === "fulfilled") {
+        const existingPageUrls = new Set(fzResults.map((result) => result.page_url));
+        for (const hit of inlineSettled.value) {
+          if (!hit.url || existingPageUrls.has(hit.url)) continue;
+          existingPageUrls.add(hit.url);
+          fzResults.push({
+            site: hit.site,
+            page_url: hit.url,
+            title: hit.title,
+            clean_title: hit.clean_title,
+            year: hit.year,
+            ok: false,
+            links: [],
+            error: "inline:needs-bypass",
+          });
+        }
+      } else {
+        logger.warn({ err: (inlineSettled as PromiseRejectedResult).reason }, "[on-demand] inline search failed");
       }
       logger.info({ tmdbId, resultCount: fzResults.length }, "[on-demand] search complete");
     } catch (err) {
@@ -129,7 +167,16 @@ async function runOnDemandJob(
     const roots: BypassLink[] = [];
     for (const result of fzResults) {
       if (!result.ok) {
-        logger.warn({ site: result.site, error: result.error }, "[on-demand] site failed");
+        if (!result.page_url || !adapter.canResolve(result.page_url)) {
+          logger.warn({ site: result.site, error: result.error }, "[on-demand] site failed");
+          continue;
+        }
+        roots.push({
+          url: result.page_url,
+          name: result.title,
+          sourcePageUrl: result.page_url,
+          sourceSite: result.site,
+        } as unknown as BypassLink);
         continue;
       }
       logger.info({ site: result.site, links: result.links.length }, "[on-demand] site ok");
@@ -150,6 +197,15 @@ async function runOnDemandJob(
           fileName: extractVideoContainer(rawLabel) ? rawLabel : undefined,
           size: undefined,
           quality: extractVideoQuality(rawLabel, result.title) ?? undefined,
+          sourcePageUrl: result.page_url,
+          sourceSite: result.site,
+        } as unknown as BypassLink);
+      }
+
+      if (result.page_url && adapter.canResolve(result.page_url)) {
+        roots.push({
+          url: result.page_url,
+          name: result.title,
           sourcePageUrl: result.page_url,
           sourceSite: result.site,
         } as unknown as BypassLink);

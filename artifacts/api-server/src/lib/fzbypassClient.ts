@@ -17,6 +17,10 @@ const BASE_URL = (process.env.FZBYPASS_API_URL ?? "").replace(/\/$/, "");
 const API_KEY = process.env.FZBYPASS_API_KEY ?? "";
 // Default 160s — /search-and-bypass with max_hits=10 scrapes + resolves up to 10 pages concurrently
 const TIMEOUT_MS = Number(process.env.FZBYPASS_TIMEOUT_MS ?? 160_000);
+const SEARCH_TIMEOUT_MS = Math.min(
+  Math.max(Number(process.env.FZBYPASS_SEARCH_TIMEOUT_MS ?? 30_000), 5_000),
+  TIMEOUT_MS,
+);
 
 export interface FzSearchHit {
   url: string;
@@ -196,17 +200,66 @@ export async function fzSearch(
   title: string,
   year?: string | number,
   maxHits = 5,
+  timeoutMs = SEARCH_TIMEOUT_MS,
 ): Promise<FzSearchHit[]> {
   assertConfigured();
   const res = await fetch(`${BASE_URL}/search`, {
     method: "POST",
     headers: headers(),
     body: JSON.stringify({ title, year: year ? String(year) : "", max_hits: maxHits }),
-    signal: AbortSignal.timeout(TIMEOUT_MS),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   const data = await res.json() as { ok: boolean; hits?: FzSearchHit[]; error?: string };
   if (!data.ok) throw new Error(data.error ?? `FZBypass search failed (HTTP ${res.status})`);
   return data.hits ?? [];
+}
+
+export function buildFzSearchVariants(title: string): string[] {
+  const normalized = title
+    .trim()
+    .toLowerCase()
+    .replace(/[_-]+/g, " ")
+    .replace(/[^\p{L}\p{N}\s]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!normalized) return [];
+
+  const variants = [normalized];
+  const compact = normalized.replace(/\s+/g, "");
+  if (/^[a-z]{7,30}$/.test(compact)) {
+    const splits = Array.from({ length: compact.length - 1 }, (_, index) => index + 1)
+      .sort((left, right) =>
+        Math.abs(left - compact.length / 2) - Math.abs(right - compact.length / 2) ||
+        left - right,
+      )
+      .slice(0, 5)
+      .map((index) => `${compact.slice(0, index)} ${compact.slice(index)}`);
+    variants.push(...splits);
+  }
+
+  return [...new Set(variants)].slice(0, 6);
+}
+
+async function fzSearchVariants(
+  title: string,
+  year?: string | number,
+): Promise<FzSearchHit[]> {
+  const variants = buildFzSearchVariants(title);
+  const settled = await Promise.allSettled(
+    variants.map((variant) => fzSearch(variant, year, 5, SEARCH_TIMEOUT_MS)),
+  );
+  const hits: FzSearchHit[] = [];
+  const seen = new Set<string>();
+  for (const result of settled) {
+    if (result.status !== "fulfilled") continue;
+    for (const hit of result.value) {
+      const key = `${hit.url}|${hit.clean_title}|${hit.year}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      hits.push(hit);
+    }
+  }
+  return hits;
 }
 
 /**
@@ -253,7 +306,30 @@ export async function fzSearchAndBypass(
     }
   }
 
-  // 3. Merge dudux results — run in parallel with the fzbypass search above
+  // 3. If the bypass search found no usable candidates, use /search variants.
+  //    This catches concatenated titles such as "herapheri" → "hera pheri".
+  const weakResults = fzResults.length === 0 ||
+    fzResults.every((result) => !result.ok || result.links.length === 0);
+  if (weakResults) {
+    const searchHits = await fzSearchVariants(title, year);
+    const existingPageUrls = new Set(fzResults.map((result) => result.page_url));
+    for (const hit of searchHits) {
+      if (!hit.url || existingPageUrls.has(hit.url)) continue;
+      existingPageUrls.add(hit.url);
+      fzResults.push({
+        site: hit.site || "fzsearch",
+        page_url: hit.url,
+        title: hit.title || title,
+        clean_title: hit.clean_title || title,
+        year: hit.year || (year ? String(year) : ""),
+        ok: false,
+        links: [],
+        error: "fzsearch:needs-bypass",
+      });
+    }
+  }
+
+  // 4. Merge dudux results — run in parallel with the fzbypass search above
   //    (the dudux search runs alongside; we add its page URLs as additional candidates)
   const duduxResults = await searchDudux(title, year);
   if (duduxResults.length > 0) {
