@@ -7,6 +7,44 @@ function stripWww(host: string): string {
   return host.replace(/^www\./, "");
 }
 
+const DDL_HOST_LABELS = new Set([
+  "linkshub", "hblinks", "katlinks", "sharespark", "multicloudlinks",
+  "hubcloud", "gdflix", "nexdrive", "filebee", "filepress",
+  "hubdrive", "katdrive", "drivefire", "drivehub", "uploadhub",
+  "gdtot", "appurl", "extralink", "buzzheavier", "vikingfile",
+  "pixeldrain", "fuckingfast",
+]);
+const DIRECT_CDN_PATTERNS = ["r2.cloudflarestorage.com", "workers.dev", "cdn.pixeldrain."];
+function isDdlLink(href: string): boolean {
+  try {
+    const host = new URL(href).hostname.toLowerCase();
+    if (DIRECT_CDN_PATTERNS.some((p) => host.includes(p))) return true;
+    const parts = host.replace(/^www\./, "").split(".");
+    return DDL_HOST_LABELS.has(parts.length >= 2 ? parts[parts.length - 2] : parts[0]);
+  } catch { return false; }
+}
+
+/** Collect all isDdlLink hrefs from an HTML string. */
+function collectDdlLinks(html: string, seen: Set<string>): BypassLink[] {
+  const result: BypassLink[] = [];
+  const re = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(html)) !== null) {
+    const attrs = m[1];
+    const inner = m[2];
+    const hrefM = /\bhref=["']([^"']+)["']/i.exec(attrs);
+    if (!hrefM) continue;
+    const href = hrefM[1].replace(/&amp;/gi, "&").trim();
+    if (!href.startsWith("http")) continue;
+    if (!isDdlLink(href)) continue;
+    if (seen.has(href)) continue;
+    seen.add(href);
+    const anchorText = inner.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+    result.push({ url: href, name: anchorText || undefined });
+  }
+  return result;
+}
+
 export async function scrapeFilmyfly(url: string): Promise<BypassResponse> {
   // Step 1: fetch filmyfly page
   const ownController = new AbortController();
@@ -24,6 +62,7 @@ export async function scrapeFilmyfly(url: string): Promise<BypassResponse> {
       signal: ownController.signal,
     });
     if (!res1.ok) {
+      clearTimeout(ownTimer);
       return { success: false, error: `filmyfly: HTTP ${res1.status}`, errorCode: "filmyfly_error" };
     }
     step1Html = await res1.text();
@@ -48,63 +87,38 @@ export async function scrapeFilmyfly(url: string): Promise<BypassResponse> {
     } catch { continue; }
   }
 
-  if (!linkmakeUrl) {
-    clearTimeout(ownTimer);
-    return { success: false, error: "filmyfly: linkmake URL not found", errorCode: "filmyfly_error" };
-  }
-
-  // Step 2: fetch linkmake page
-  let step2Html: string;
-  try {
-    const res2 = await fetch(linkmakeUrl, {
-      redirect: "follow",
-      headers: {
-        "User-Agent": UA,
-        "Accept": "text/html,application/xhtml+xml,*/*",
-      },
-      signal: ownController.signal,
-    });
-    if (!res2.ok) {
-      return { success: false, error: `filmyfly: linkmake HTTP ${res2.status}`, errorCode: "filmyfly_error" };
-    }
-    step2Html = await res2.text();
-  } catch (err) {
-    return { success: false, error: `filmyfly: linkmake fetch failed — ${(err as Error).message}`, errorCode: "filmyfly_error" };
-  } finally {
-    clearTimeout(ownTimer);
-  }
-
-  // Collect hrefs with hostname filesdl.in or *.filesdl.in
-  const links: BypassLink[] = [];
   const seen = new Set<string>();
-  const a2Re = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
-  let m2: RegExpExecArray | null;
+  let links: BypassLink[] = [];
 
-  while ((m2 = a2Re.exec(step2Html)) !== null) {
-    const attrs = m2[1];
-    const inner = m2[2];
-
-    const hrefM = /\bhref=["']([^"']+)["']/i.exec(attrs);
-    if (!hrefM) continue;
-    const href = hrefM[1].replace(/&amp;/gi, "&").trim();
-    if (!href.startsWith("http")) continue;
-
-    let host: string;
+  if (linkmakeUrl) {
+    // Step 2: fetch linkmake page
     try {
-      host = stripWww(new URL(href).hostname.toLowerCase());
-    } catch { continue; }
+      const res2 = await fetch(linkmakeUrl, {
+        redirect: "follow",
+        headers: {
+          "User-Agent": UA,
+          "Accept": "text/html,application/xhtml+xml,*/*",
+        },
+        signal: ownController.signal,
+      });
+      if (res2.ok) {
+        const step2Html = await res2.text();
+        links = collectDdlLinks(step2Html, seen);
+      }
+    } catch {
+      // fall through to step1Html scan below
+    }
+  }
 
-    if (host !== "filesdl.in" && !host.endsWith(".filesdl.in")) continue;
+  clearTimeout(ownTimer);
 
-    if (seen.has(href)) continue;
-    seen.add(href);
-
-    const anchorText = inner.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
-    links.push({ url: href, name: anchorText || undefined });
+  // Fallback: if no links from linkmake (or no linkmake URL), scan step1Html directly
+  if (links.length === 0) {
+    links = collectDdlLinks(step1Html, seen);
   }
 
   if (links.length === 0) {
-    return { success: false, error: "filmyfly: no filesdl links found", errorCode: "filmyfly_error" };
+    return { success: false, error: "filmyfly: no download links found", errorCode: "filmyfly_error" };
   }
 
   return { success: true, service: "filmyfly", links, executionTime: "" };
