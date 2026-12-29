@@ -4,6 +4,9 @@ import { scrapeHblinks } from "./scrapers/hblinks";
 import { scrapeHubcloud } from "./scrapers/hubcloud";
 import { scrapeGdflix } from "./scrapers/gdflix";
 import { scrapeFilmyfly } from "./scrapers/filmyfly";
+import { scrapeLinkshub } from "./scrapers/linkshub";
+import { scrapeExtraflix } from "./scrapers/extraflix";
+import { scrapeBollyflix } from "./scrapers/bollyflix";
 import type { FzSearchHit } from "./fzbypassClient";
 
 const INLINE_SCRAPER_MAP: Record<string, (url: string) => Promise<BypassResponse>> = {
@@ -14,6 +17,11 @@ const INLINE_SCRAPER_MAP: Record<string, (url: string) => Promise<BypassResponse
   gdflix: scrapeGdflix,
   filmyfly: scrapeFilmyfly,
   filmyfiy: scrapeFilmyfly,
+  linkshub: scrapeLinkshub,
+  katlinks: scrapeLinkshub,  // katlinks has same structure as linkshub
+  extraflix: scrapeExtraflix,
+  bollyflix: scrapeBollyflix,
+  bollyflixapp: scrapeBollyflix,
 };
 
 export function getInlineScraper(url: string): ((url: string) => Promise<BypassResponse>) | null {

@@ -467,14 +467,15 @@ async function _primaryBypass(url: string, opts: BypassOptions = {}): Promise<By
 // Hosts that betafiles doesn't support but VexoraBypassBot does natively.
 // These bypass VexoraBypassBot's `/bypass` endpoint directly, skipping betafiles.
 const FZ_PRIMARY_HOST_LABELS = new Set([
-  "drivehub", "extraflix", "extralink",
-  "linkshub", "katlinks", "sharespark",
+  "drivehub", "extralink",
+  "sharespark",
   "skymovieshd", "toonworld4all", "hdhub4u",
-  "hdwebmovies", "bollyflix", "4khdhub",
+  "hdwebmovies", "4khdhub",
   "nexdrive",
   "movies4u", "dudux",
 ]);
-// Note: vegamoviez, hblinks, hubcloud, hubdrive, gdflix, filmyfly, filmyfiy
+// Note: vegamoviez, hblinks, hubcloud, hubdrive, gdflix, filmyfly, filmyfiy,
+// linkshub, katlinks, extraflix, bollyflix, bollyflixapp
 // are now handled by inline scrapers first (see bypassUrlUncached).
 // They remain in BYPASS_SERVICE_HOST_LABELS so the host is still considered
 // supported, and fall through to fzbypass if the inline scraper fails.
