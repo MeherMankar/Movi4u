@@ -64,7 +64,7 @@ test("normalizes bypass file name, size, per-link quality and size", async () =>
   }
 });
 
-test("does not call the bypass API for unrecognized hosts", async () => {
+test("tries FZBypass for unrecognized HTTP hosts but not unsupported schemes", async () => {
   const originalFetch = globalThis.fetch;
   let requestCount = 0;
   globalThis.fetch = (async () => {
@@ -84,7 +84,7 @@ test("does not call the bypass API for unrecognized hosts", async () => {
     assert.equal(shortener.success, false);
     assert.equal(adLinkFly.success, false);
     assert.equal(unsupportedScheme.success, false);
-    assert.equal(requestCount, 0);
+    assert.equal(requestCount, 4);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -203,7 +203,7 @@ test("allows FileSDL and DriveHub links to reach the configured bypass API", asy
   const requestedUrls: string[] = [];
   globalThis.fetch = (async (input) => {
     requestedUrls.push(String(input));
-    // fzbypass ok:false → fall through to betafiles for drivehub
+    // primary bypass API is attempted before FZBypass
     if (String(input).includes("fzbypass") || String(input).includes("onrender") || String(input).includes("fzbot.example")) {
       return new Response(JSON.stringify({ ok: false, error: "not found" }), {
         status: 200, headers: { "Content-Type": "application/json" },
@@ -221,7 +221,7 @@ test("allows FileSDL and DriveHub links to reach the configured bypass API", asy
     const driveHub = await bypassUrl("https://drivehub.example/file/test");
     assert.equal(fileSdl.success, true);
     assert.equal(driveHub.success, true);
-    // filesdl goes straight to betafiles; drivehub tries fzbypass first (fails), then betafiles
+    // both filesdl and drivehub go through betafiles before FZBypass
     const betafilesCalls = requestedUrls.filter((u) => u.includes("betafiles") || u.includes("api.betafiles"));
     assert.ok(betafilesCalls.length >= 2, `Expected at least 2 betafiles calls, got: ${JSON.stringify(requestedUrls)}`);
   } finally {

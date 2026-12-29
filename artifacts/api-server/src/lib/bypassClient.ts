@@ -163,6 +163,20 @@ function isSupportedBypassUrl(rawUrl: string): boolean {
   } catch {
     return false;
   }
+
+}
+
+function isHttpUrl(rawUrl: string): boolean {
+  try {
+    const url = new URL(rawUrl);
+    return (
+      (url.protocol === "http:" || url.protocol === "https:") &&
+      !url.username &&
+      !url.password
+    );
+  } catch {
+    return false;
+  }
 }
 
 export function isBypassResolverUrl(rawUrl: string): boolean {
@@ -292,7 +306,7 @@ async function bypassUrlViaFZBot(url: string, opts: BypassOptions = {}): Promise
     throw new Error(`FZBypassBot returned non-JSON (HTTP ${response.status})`);
   }
 
-  if (!response.ok || raw.ok === false) {
+  if (!response.ok || raw.ok !== true) {
     return {
       success: false,
       error: typeof raw.error === "string" ? raw.error : `HTTP ${response.status}`,
@@ -465,28 +479,6 @@ async function _primaryBypass(url: string, opts: BypassOptions = {}): Promise<By
   };
 }
 
-// Hosts that betafiles doesn't support but VexoraBypassBot does natively.
-// These bypass VexoraBypassBot's `/bypass` endpoint directly, skipping betafiles.
-const FZ_PRIMARY_HOST_LABELS = new Set([
-  "drivehub", "extralink",
-  "sharespark",
-  "skymovieshd", "toonworld4all", "hdhub4u",
-  "hdwebmovies", "4khdhub",
-  "nexdrive",
-  "movies4u", "dudux",
-]);
-// Note: vegamoviez, hblinks, hubcloud, hubdrive, gdflix, filmyfly, filmyfiy,
-// linkshub, katlinks, extraflix, bollyflix, bollyflixapp — handled by inline scrapers.
-// hdhub4u, drivehub — handled by CF inline scrapers when PROXY_URL configured,
-// fall through to fzbypass otherwise.
-
-function isFzPrimaryUrl(rawUrl: string): boolean {
-  try {
-    const labels = new URL(rawUrl).hostname.toLowerCase().replace(/\.$/, "").split(".");
-    return labels.length >= 2 && FZ_PRIMARY_HOST_LABELS.has(labels[labels.length - 2]);
-  } catch { return false; }
-}
-
 // ── MultiCloudLinks native scraper ───────────────────────────────────────────
 // multicloudlinks.com/view/<id> hosts a simple page that lists download links
 // (download.store, r2 buckets, etc.) in anchor tags.  Neither betafiles nor
@@ -576,9 +568,11 @@ async function bypassMultiCloudLinks(rawUrl: string, opts: BypassOptions = {}): 
 }
 
 async function bypassUrlUncached(url: string, opts: BypassOptions = {}): Promise<BypassResponse> {
-  // ── MultiCloudLinks native scraper (not supported by betafiles or fzbypass) ─
+  // ── MultiCloudLinks native scraper ─
   if (isMultiCloudLinksUrl(url)) {
-    return bypassMultiCloudLinks(url, opts);
+    const native = await bypassMultiCloudLinks(url, opts);
+    if (native.success) return native;
+    console.warn(`[bypassClient] native multicloudlinks scraper failed, falling through: ${native.error}`);
   }
 
   // ── Inline scrapers (vegamoviez, hblinks, hubcloud, gdflix, filmyfly) ────────
@@ -587,23 +581,22 @@ async function bypassUrlUncached(url: string, opts: BypassOptions = {}): Promise
     try {
       const result = await inlineScraper(url);
       if (result.success) return result;
-      // Inline scraper failed — fall through to fzbypass
+      // Inline scraper failed — continue to the primary bypass API.
       console.warn(`[bypassClient] inline scraper failed, falling through: ${result.error}`);
     } catch (inlineErr) {
       console.warn(`[bypassClient] inline scraper threw, falling through: ${(inlineErr as Error).message}`);
     }
   }
 
-  // ── VexoraBypassBot primary for DDL sites betafiles doesn't handle ────────
-  if (isFzPrimaryUrl(url) && fzBypassConfigured()) {
-    try {
-      const result = await bypassUrlViaFZBot(url, opts);
-      if (result.success) return result;
-      // FZBot failed — fall through to betafiles if available
-    } catch { /* fall through */ }
+  const supportedBypassUrl = isSupportedBypassUrl(url);
+  if (!isHttpUrl(url)) {
+    return {
+      success: false,
+      error: "This URL is not a valid HTTP(S) destination.",
+      errorCode: "unsupported_host",
+    };
   }
-
-  if (!isSupportedBypassUrl(url)) {
+  if (!supportedBypassUrl && !fzBypassConfigured()) {
     return {
       success: false,
       error: "This host is not supported by the configured bypass service.",
@@ -614,7 +607,7 @@ async function bypassUrlUncached(url: string, opts: BypassOptions = {}): Promise
   // ── Primary: betafiles API ────────────────────────────────────────────────
   const primaryAvailable = Boolean(BYPASS_API_KEY) && bypassCircuitOpenUntil <= Date.now();
 
-  if (primaryAvailable) {
+  if (supportedBypassUrl && primaryAvailable) {
     try {
       const result = await _primaryBypass(url, opts);
       if (result.success) return result;
@@ -626,7 +619,7 @@ async function bypassUrlUncached(url: string, opts: BypassOptions = {}): Promise
       if (!fzBypassConfigured()) throw primaryErr;
       console.warn(`[bypassClient] primary failed, trying FZBypassBot: ${(primaryErr as Error).message}`);
     }
-  } else if (!fzBypassConfigured()) {
+  } else if (supportedBypassUrl && !fzBypassConfigured()) {
     throw new Error("BYPASS_API_KEY is not configured.");
   }
 
