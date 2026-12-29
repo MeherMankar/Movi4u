@@ -3,8 +3,10 @@ import test from "node:test";
 import { decryptUserbotSession, encryptUserbotSession } from "@workspace/db/telegramSessionCrypto";
 import {
   hasTelegramBotMtprotoCredentials,
+  isTelegramAuthError,
   parseTelegramReference,
   resolveTelegramSession,
+  resolveTelegramSessionCandidates,
   telegramExternalUrl,
   telegramPostUrl,
 } from "./telegramStream";
@@ -63,4 +65,22 @@ test("Telegram streaming without an env or saved session resolves to empty", asy
     loadEncryptedSession: async () => "",
     secret: "shared-secret",
   }), "");
+});
+
+test("Telegram streaming returns configured and saved sessions as fallback candidates", async () => {
+  const encryptedSession = encryptUserbotSession("persisted-session", "shared-secret");
+  assert.deepEqual(await resolveTelegramSessionCandidates({
+    configuredSession: "configured-session",
+    loadEncryptedSession: async () => encryptedSession,
+    secret: "shared-secret",
+  }), [
+    { session: "configured-session", source: "configured" },
+    { session: "persisted-session", source: "saved" },
+  ]);
+});
+
+test("Telegram auth errors identify revoked or unregistered sessions", () => {
+  assert.equal(isTelegramAuthError(new Error("AUTH_KEY_UNREGISTERED")), true);
+  assert.equal(isTelegramAuthError(new Error("SESSION_REVOKED")), true);
+  assert.equal(isTelegramAuthError(new Error("Network timeout")), false);
 });

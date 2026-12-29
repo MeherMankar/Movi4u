@@ -1,7 +1,7 @@
 import bigInt from "big-integer";
 import { Api, TelegramClient } from "telegram";
 import { StringSession } from "telegram/sessions/index.js";
-import { getEncryptedUserbotSession } from "@workspace/db/mongo";
+import { deleteEncryptedUserbotSession, getEncryptedUserbotSession } from "@workspace/db/mongo";
 import { decryptUserbotSession } from "@workspace/db/telegramSessionCrypto";
 
 let userbotClientPromise: Promise<TelegramClient> | null = null;
@@ -65,13 +65,57 @@ export async function resolveTelegramSession({
   loadEncryptedSession?: () => Promise<string>;
   secret?: string;
 } = {}): Promise<string> {
-  if (configuredSession) return configuredSession;
-  const encryptedSession = await loadEncryptedSession();
-  if (!encryptedSession) return "";
+  const candidates = await resolveTelegramSessionCandidates({
+    configuredSession,
+    loadEncryptedSession,
+    secret,
+  });
+  return candidates[0]?.session || "";
+}
+
+export async function resolveTelegramSessionCandidates({
+  configuredSession = process.env.TELEGRAM_USERBOT_SESSION || "",
+  loadEncryptedSession = getEncryptedUserbotSession,
+  secret = process.env.TELEGRAM_SESSION_ENCRYPTION_KEY || process.env.AUTH_SESSION_SECRET || "",
+}: {
+  configuredSession?: string;
+  loadEncryptedSession?: () => Promise<string>;
+  secret?: string;
+} = {}): Promise<Array<{ session: string; source: "configured" | "saved" }>> {
+  const candidates: Array<{ session: string; source: "configured" | "saved" }> = [];
+  if (configuredSession) candidates.push({ session: configuredSession, source: "configured" });
+
+  let encryptedSession = "";
+  try {
+    encryptedSession = await loadEncryptedSession();
+  } catch (error) {
+    if (configuredSession) return candidates;
+    throw error;
+  }
+  if (!encryptedSession) return candidates;
   if (!secret) {
+    if (configuredSession) return candidates;
     throw new Error("Telegram session decryption secret is not configured.");
   }
-  return decryptUserbotSession(encryptedSession, secret);
+
+  let savedSession = "";
+  try {
+    savedSession = decryptUserbotSession(encryptedSession, secret);
+  } catch (error) {
+    if (configuredSession) return candidates;
+    throw error;
+  }
+  if (savedSession && !candidates.some((candidate) => candidate.session === savedSession)) {
+    candidates.push({ session: savedSession, source: "saved" });
+  }
+  return candidates;
+}
+
+export function isTelegramAuthError(error: unknown): boolean {
+  const value = error instanceof Error
+    ? `${error.message} ${(error as Error & { errorMessage?: string }).errorMessage || ""}`
+    : String(error || "");
+  return /AUTH_KEY_UNREGISTERED|AUTH_KEY_DUPLICATED|AUTH_KEY_INVALID|AUTH_KEY_PERM_EMPTY|SESSION_REVOKED|USER_DEACTIVATED|SESSION_PASSWORD_NEEDED/i.test(value);
 }
 
 export async function getTelegramClient(authMode: "userbot" | "bot" = "userbot"): Promise<TelegramClient> {
@@ -108,17 +152,32 @@ export async function getTelegramClient(authMode: "userbot" | "bot" = "userbot")
     userbotClientPromise = (async () => {
       const apiId = Number(process.env.TELEGRAM_API_ID);
       const apiHash = process.env.TELEGRAM_API_HASH || "";
-      const session = await resolveTelegramSession();
-      if (!Number.isSafeInteger(apiId) || apiId <= 0 || !apiHash || !session) {
+      const candidates = await resolveTelegramSessionCandidates();
+      if (!Number.isSafeInteger(apiId) || apiId <= 0 || !apiHash || !candidates.length) {
         throw new Error("Authorized Telegram API credentials and session are not configured.");
       }
-      const client = new TelegramClient(new StringSession(session), apiId, apiHash, {
-        connectionRetries: 5,
-        retryDelay: 1000,
-      });
-      await client.connect();
-      await client.getMe();
-      return client;
+      let lastError: unknown = null;
+      for (const candidate of candidates) {
+        const client = new TelegramClient(new StringSession(candidate.session), apiId, apiHash, {
+          connectionRetries: 5,
+          retryDelay: 1000,
+        });
+        try {
+          await client.connect();
+          await client.getMe();
+          return client;
+        } catch (error) {
+          lastError = error;
+          if (!isTelegramAuthError(error)) throw error;
+          if (candidate.source === "saved") {
+            await deleteEncryptedUserbotSession().catch(() => undefined);
+          }
+        }
+      }
+      const detail = lastError instanceof Error ? ` Last error: ${lastError.message}` : "";
+      throw new Error(
+        `Telegram userbot session is invalid or revoked. Re-login with /login or replace TELEGRAM_USERBOT_SESSION.${detail}`,
+      );
     })().catch((error) => {
       userbotClientPromise = null;
       throw error;
