@@ -117,6 +117,21 @@ const LANGUAGE_TOKENS: Array<[RegExp, string]> = [
   [/\bchinese\b/i,                                           "Chinese"],
 ];
 
+const INDIVIDUAL_LANGUAGE_TOKENS: Array<[RegExp, string]> = [
+  [/\bhindi\b/i, "Hindi"],
+  [/\benglish\b/i, "English"],
+  [/\btamil\b/i, "Tamil"],
+  [/\btelugu\b/i, "Telugu"],
+  [/\bmalayalam\b/i, "Malayalam"],
+  [/\bkannada\b/i, "Kannada"],
+  [/\bbengali\b/i, "Bengali"],
+  [/\bmarathi\b/i, "Marathi"],
+  [/\bpunjabi\b/i, "Punjabi"],
+  [/\bkorean\b/i, "Korean"],
+  [/\bjapanese\b/i, "Japanese"],
+  [/\bchinese\b/i, "Chinese"],
+];
+
 function scanLanguageTokens(text: string): string | null {
   for (const [pattern, label] of LANGUAGE_TOKENS) {
     if (pattern.test(text)) return label;
@@ -164,6 +179,7 @@ export function extractLanguage(...values: Array<string | undefined>): string | 
         // Only return raw inner if it looks like a pure language name (no digits)
         if (!/\d/.test(inner)) return inner;
       }
+
     }
 
     // 2. Token scan on the full value
@@ -171,6 +187,17 @@ export function extractLanguage(...values: Array<string | undefined>): string | 
     if (tokenMatch) return tokenMatch;
   }
   return null;
+}
+
+export function extractLanguages(...values: Array<string | undefined>): string[] {
+  const languages: string[] = [];
+  for (const value of values) {
+    if (!value) continue;
+    for (const [pattern, label] of INDIVIDUAL_LANGUAGE_TOKENS) {
+      if (pattern.test(value) && !languages.includes(label)) languages.push(label);
+    }
+  }
+  return languages;
 }
 
 export function sameVideoQuality(

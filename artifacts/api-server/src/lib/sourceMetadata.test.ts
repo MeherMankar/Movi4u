@@ -5,6 +5,7 @@ import {
   extractVideoQuality,
   extractReportedFileSize,
   extractReleaseSource,
+  extractLanguages,
   isCamOrTheaterPrint,
   parseReportedFileSize,
   rankVideoQualityLinks,
@@ -38,6 +39,13 @@ test("extracts release source and streaming origin", () => {
   assert.equal(extractReleaseSource("Movie.720p.BluRay.x265.mkv"), "BluRay");
   assert.equal(extractReleaseSource("Movie.1080p.HDRip.mkv"), "HDRip");
   assert.equal(extractReleaseSource("Movie.1080p.H264.mkv"), null);
+});
+
+test("extracts every individual language from a multi-language filename", () => {
+  assert.deepEqual(
+    extractLanguages("Movie.480p.Hindi-English-Tamil-Telugu.MKV"),
+    ["Hindi", "English", "Tamil", "Telugu"],
+  );
 });
 
 test("playback fallback matching never crosses video resolutions", () => {

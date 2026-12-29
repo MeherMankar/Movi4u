@@ -61,6 +61,18 @@ function extractYearFromTitle(raw: string): string {
   return m ? m[1] : "";
 }
 
+export function normalizeInlineSearchUrl(rawUrl: string, origin: string): string {
+  const value = rawUrl.trim();
+  if (!value) return "";
+  try {
+    const url = new URL(value, origin);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return "";
+    return url.toString();
+  } catch {
+    return "";
+  }
+}
+
 /**
  * Search vegamoviez, hblinks, and filmyfly for a title in parallel.
  * Returns FzSearchHit stubs (url, title, clean_title, site, year).
@@ -81,7 +93,10 @@ export async function searchInlineSites(title: string, year?: string): Promise<F
       };
       return (data.hits ?? [])
         .map((hit) => {
-          const url = hit.document.permalink ?? hit.document.url ?? "";
+          const url = normalizeInlineSearchUrl(
+            hit.document.permalink ?? hit.document.url ?? "",
+            "https://vegamoviez.im",
+          );
           if (!url) return null;
           const rawTitle = hit.document.post_title ?? hit.document.title ?? "";
           // Use year from the title string (movie year), not the publish date
@@ -105,11 +120,12 @@ export async function searchInlineSites(title: string, year?: string): Promise<F
       if (!Array.isArray(data)) return [];
       return data
         .map((item) => {
-          if (!item.link) return null;
+          const url = normalizeInlineSearchUrl(item.link, "https://hblinks.lol");
+          if (!url) return null;
           const rawTitle = item.title?.rendered ?? "";
           // Use year from title string (movie year), not WordPress publish date
           const hitYear = extractYearFromTitle(rawTitle);
-          return { url: item.link, title: rawTitle, clean_title: normalizeInlineTitle(rawTitle), site: "hblinks", year: hitYear } satisfies FzSearchHit;
+          return { url, title: rawTitle, clean_title: normalizeInlineTitle(rawTitle), site: "hblinks", year: hitYear } satisfies FzSearchHit;
         })
         .filter((h): h is FzSearchHit => h !== null);
     } catch {
@@ -127,7 +143,10 @@ export async function searchInlineSites(title: string, year?: string): Promise<F
       const data = await res.json() as { results?: Array<{ url?: string; link?: string; title?: string; date?: string }> };
       return (data.results ?? [])
         .map((item) => {
-          const url = item.url ?? item.link ?? "";
+          const url = normalizeInlineSearchUrl(
+            item.url ?? item.link ?? "",
+            "https://webfind.filmyflydla.space",
+          );
           if (!url) return null;
           const rawTitle = item.title ?? "";
           // Use year from title string (movie year)

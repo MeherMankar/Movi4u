@@ -7,6 +7,7 @@ process.env.REDIS_URL = "";
 
 import { scrapeVegamoviez } from "./scrapers/vegamoviez";
 import { scrapeHblinks } from "./scrapers/hblinks";
+import { normalizeInlineSearchUrl } from "./inlineScraper";
 
 if (previousRedisUrl === undefined) delete process.env.REDIS_URL;
 else process.env.REDIS_URL = previousRedisUrl;
@@ -60,4 +61,22 @@ test("scrapeHblinks returns hubcloud links and skips internal/ad links", async (
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("normalizes relative internal scraper pages to absolute URLs", () => {
+  assert.equal(
+    normalizeInlineSearchUrl("/download-captain-america/", "https://vegamoviez.im"),
+    "https://vegamoviez.im/download-captain-america/",
+  );
+});
+
+test("preserves absolute internal scraper URLs", () => {
+  assert.equal(
+    normalizeInlineSearchUrl("https://hblinks.lol/archives/121048", "https://hblinks.lol"),
+    "https://hblinks.lol/archives/121048",
+  );
+});
+
+test("rejects non-http internal scraper URLs", () => {
+  assert.equal(normalizeInlineSearchUrl("javascript:alert(1)", "https://vegamoviez.im"), "");
 });

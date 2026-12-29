@@ -46,6 +46,8 @@ import { logger } from "../lib/logger";
 import {
   extractVideoQuality,
   extractVideoContainer,
+  extractLanguage,
+  extractLanguages,
   parseReportedFileSize as extractReportedFileSize,
 } from "../lib/sourceMetadata";
 
@@ -60,18 +62,6 @@ function isStreamable(url: string): boolean {
     if (h.includes("pixeldrain") && url.includes("/u/")) return false;
     return true;
   } catch { return false; }
-}
-
-function extractLanguage(...values: Array<string | undefined>): string | null {
-  const langs = ["hindi", "english", "tamil", "telugu", "malayalam", "kannada", "bengali", "marathi", "punjabi", "dual audio", "multi audio"];
-  for (const v of values) {
-    if (!v) continue;
-    const lower = v.toLowerCase();
-    for (const lang of langs) {
-      if (lower.includes(lang)) return lang;
-    }
-  }
-  return null;
 }
 
 function extractReleaseSource(...values: Array<string | undefined>): string | null {
@@ -236,6 +226,7 @@ async function runOnDemandJob(
         label: link.name || "",
         quality: extractVideoQuality(link.quality, filename, link.name) ?? undefined,
         language: extractLanguage(filename, link.name) ?? undefined,
+        languages: extractLanguages(filename, link.name),
         fileSize: extractReportedFileSize(link.size) ?? undefined,
         originalFilename: filename,
         container: extractVideoContainer(filename, link.name) ?? undefined,
@@ -282,7 +273,7 @@ async function runOnDemandJob(
           fileSize: link.fileSize ?? null, duration: null, originalFilename: link.originalFilename ?? null,
           isActive: true, isAvailable: true, status: "available", supportsRange: false,
           streamable: isStreamable(link.url), isResolvedDdl: true, expiresAt: null,
-          audioLanguages: link.language ? [link.language] : [], subtitleLanguages: [],
+          audioLanguages: link.languages?.length ? link.languages : link.language ? [link.language] : [], subtitleLanguages: [],
           format: null, resolution: link.quality ?? null,
         });
         savedCount++;

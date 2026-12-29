@@ -16,7 +16,12 @@ import {
   updateLibraryPlayback,
   type LibraryEntry,
 } from './lib/library';
-import { groupSourcesByQuality, pickRandomSource, sourceQuality } from './lib/sourceQuality';
+import {
+  groupSourcesByQuality,
+  pickPreferredSource,
+  pickRandomSource,
+  sourceQuality,
+} from './lib/sourceQuality';
 
 const API_BASE = '/api';
 const MoviPlayer = lazy(() => import('movi-player/react/slim').then((module) => ({ default: module.MoviPlayer })));
@@ -156,6 +161,8 @@ interface RegisteredSourceOption {
   duration?: number | null;
   telegramUrl?: string | null;
   supportsStreaming?: boolean | null;
+  streamable?: boolean | null;
+  originUrl?: string | null;
 }
 
 interface RegisteredQualityRendition {
@@ -390,7 +397,9 @@ async function resolveRegisteredSources(tmdbId: string, type: string, sourceId?:
     const data = await lookup.json();
     const resolvedMediaId = (data?.media?.id as string | undefined) || mediaId;
     const sources = (data?.sources as RegisteredSourceOption[] | undefined) || [];
-    const streamSources = sources.filter((item) => item.supportsStreaming === true);
+    const streamSources = sources.filter((item) =>
+      item.supportsStreaming === true || item.streamable === true
+    );
     const directSources = streamSources.filter((item) => item.provider === 'direct');
     const preferredSources = directSources.length ? directSources : streamSources;
     const defaultSource = preferredSources[0];
@@ -399,7 +408,7 @@ async function resolveRegisteredSources(tmdbId: string, type: string, sourceId?:
       : [];
     const source = sourceId
       ? sources.find((item) => item.id === sourceId)
-      : pickRandomSource(defaultQualitySources);
+      : pickPreferredSource(defaultQualitySources);
     if (!resolvedMediaId || !source?.id) return null;
 
     const rendition = await authorizeRegisteredSource(resolvedMediaId, sources, source);

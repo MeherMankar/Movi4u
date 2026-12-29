@@ -306,27 +306,23 @@ export async function fzSearchAndBypass(
     }
   }
 
-  // 3. If the bypass search found no usable candidates, use /search variants.
-  //    This catches concatenated titles such as "herapheri" → "hera pheri".
-  const weakResults = fzResults.length === 0 ||
-    fzResults.every((result) => !result.ok || result.links.length === 0);
-  if (weakResults) {
-    const searchHits = await fzSearchVariants(title, year);
-    const existingPageUrls = new Set(fzResults.map((result) => result.page_url));
-    for (const hit of searchHits) {
-      if (!hit.url || existingPageUrls.has(hit.url)) continue;
-      existingPageUrls.add(hit.url);
-      fzResults.push({
-        site: hit.site || "fzsearch",
-        page_url: hit.url,
-        title: hit.title || title,
-        clean_title: hit.clean_title || title,
-        year: hit.year || (year ? String(year) : ""),
-        ok: false,
-        links: [],
-        error: "fzsearch:needs-bypass",
-      });
-    }
+  // 3. Always merge /search candidate pages, even when /search-and-bypass
+  //    already found a usable link. Other index sites may have more sources.
+  const searchHits = await fzSearchVariants(title, year);
+  const existingPageUrls = new Set(fzResults.map((result) => result.page_url));
+  for (const hit of searchHits) {
+    if (!hit.url || existingPageUrls.has(hit.url)) continue;
+    existingPageUrls.add(hit.url);
+    fzResults.push({
+      site: hit.site || "fzsearch",
+      page_url: hit.url,
+      title: hit.title || title,
+      clean_title: hit.clean_title || title,
+      year: hit.year || (year ? String(year) : ""),
+      ok: false,
+      links: [],
+      error: "fzsearch:needs-bypass",
+    });
   }
 
   // 4. Merge dudux results — run in parallel with the fzbypass search above

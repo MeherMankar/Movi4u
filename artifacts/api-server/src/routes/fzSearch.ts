@@ -35,6 +35,7 @@ import {
 import { assertPublicDestination, DirectMediaAdapter } from "../lib/sourceAdapters";
 import {
   extractLanguage,
+  extractLanguages,
   extractReportedFileSize,
   extractReleaseSource,
   extractVideoContainer,
@@ -149,6 +150,7 @@ interface LinkEntry {
   label: string;
   quality?: string;
   language?: string;
+  languages?: string[];
   fileSize?: number;
   originalFilename?: string;
   container?: string;
@@ -293,6 +295,7 @@ async function runSearchJob(query: string, year: string, type: "movie" | "tv", j
         (link.name && extractVideoContainer(link.name) ? link.name : undefined);
       const quality = extractVideoQuality(link.quality, filename, link.name, group.siteTitle) ?? undefined;
       const language = extractLanguage(filename, link.name, group.siteTitle) ?? undefined;
+      const languages = extractLanguages(filename, link.name, group.siteTitle);
       const releaseSource = link.releaseSource ||
         extractReleaseSource(filename, link.name, group.siteTitle) || undefined;
       const reportedSize = extractReportedFileSize(link.size, link.name, filename);
@@ -312,6 +315,7 @@ async function runSearchJob(query: string, year: string, type: "movie" | "tv", j
         label,
         quality,
         language: language ?? undefined,
+        languages,
         fileSize,
         originalFilename: filename,
         container,
@@ -439,7 +443,7 @@ async function runSearchJob(query: string, year: string, type: "movie" | "tv", j
             originalFilename: link.originalFilename ?? null,
             isActive: true, isAvailable: true, status: "available", supportsRange: false,
             streamable: isStreamable(link.url), expiresAt: null,
-            audioLanguages: link.language ? [link.language] : [],
+            audioLanguages: link.languages?.length ? link.languages : link.language ? [link.language] : [],
             subtitleLanguages: [], format: null,
             resolution: link.quality ?? null,
           });
