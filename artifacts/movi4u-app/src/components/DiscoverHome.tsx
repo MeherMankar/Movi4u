@@ -255,8 +255,8 @@ export default function DiscoverHome() {
               const resolvedMediaType = type || "movie";
               const yearParam = filters.year ? `&year=${filters.year}` : "";
 
-              // Path A: TMDB → tmdbId → /on-demand for ALL matching results (not just the first)
-              // This handles franchise searches like "avengers" — enqueue each film separately
+              // Path A: TMDB → trigger fzsearch+on-demand for ALL matching results
+              // This handles franchise searches like "avengers" — enqueue each film
               const tmdbPath = (async () => {
                 const tmdbRes = await fetch(
                   `/api/catalog?query=${encodeURIComponent(query)}&type=${resolvedMediaType}&page=1`,
@@ -276,25 +276,24 @@ export default function DiscoverHome() {
                   }
                 }
                 if (!hits.length) return null;
-                // Filter to hits not already in catalog
-                const catalogIds = new Set((data.results ?? []).map(r => r.tmdbId));
-                const missing = hits.filter(h => h.id && !catalogIds.has(h.id)).slice(0, 8);
-                if (!missing.length) return null;
+                // Take up to 10 results — both missing AND already-in-catalog
+                // so we always enrich with more sources from all sites
+                const toEnrich = hits.slice(0, 10);
                 // Fire on-demand for all missing results in parallel (fire-and-forget)
                 let anyFound = false;
-                await Promise.allSettled(missing.map(async (hit) => {
+                await Promise.allSettled(toEnrich.map(async (hit) => {
                   if (controller.signal.aborted) return;
                   const resolvedType = type || (hit.name && !hit.title ? "tv" : "movie");
                   const year = hit.releaseDate?.slice(0, 4) ?? "";
                   const hitTitle = hit.title ?? hit.name ?? query;
-                  // Fire /api/on-demand (existing)
+                  // Fire /api/on-demand (TMDB-id-based lookup)
                   const onDemandRes = await fetch(
                     `/api/on-demand?tmdbId=${hit.id}&type=${resolvedType}&title=${encodeURIComponent(hitTitle)}&year=${year}`,
                     { signal: controller.signal },
                   );
                   const odData = await onDemandRes.json() as { status: string };
                   if (odData.status === "found") anyFound = true;
-                  // Also fire /api/fzsearch (new — runs the full runSearchJob with inline scrapers)
+                  // Also fire /api/fzsearch (runs full runSearchJob with all inline scrapers)
                   void fetch(
                     `/api/fzsearch?query=${encodeURIComponent(hitTitle)}&year=${year}&type=${resolvedType}`,
                     { signal: controller.signal },

@@ -93,15 +93,31 @@ async function fetchTmdbMatch(title: string, year: string, mediaType: "movie" | 
       const res = await fetch(`https://api.themoviedb.org/3/search/${mediaType}?${params}`, { signal: AbortSignal.timeout(8_000) });
       if (!res.ok) return null;
       const data = await res.json() as { results?: Array<Record<string, unknown>> };
-      const hit = data.results?.[0];
-      if (!hit || !Number.isSafeInteger(hit.id as number)) return null;
-      const rawDate = String((hit.release_date ?? hit.first_air_date) ?? "");
+      if (!data.results?.length) return null;
+
+      // When a year hint is available, prefer the result whose release year matches
+      // exactly or is closest — avoids picking a 1998 film when searching for 2012.
+      let best = data.results[0];
+      const targetYear = Number(queryYear || year);
+      if (Number.isFinite(targetYear) && targetYear > 1900) {
+        let bestDist = Infinity;
+        for (const hit of data.results.slice(0, 5)) {
+          const rawDate = String((hit.release_date ?? hit.first_air_date) ?? "");
+          const hitYear = rawDate ? Number(rawDate.slice(0, 4)) : NaN;
+          const dist = Number.isFinite(hitYear) ? Math.abs(hitYear - targetYear) : 999;
+          if (dist < bestDist) { bestDist = dist; best = hit; }
+          if (dist === 0) break;
+        }
+      }
+
+      if (!best || !Number.isSafeInteger(best.id as number)) return null;
+      const rawDate = String((best.release_date ?? best.first_air_date) ?? "");
       return {
-        tmdbId: hit.id as number,
-        resolvedTitle: String((hit.title ?? hit.name) ?? queryTitle),
+        tmdbId: best.id as number,
+        resolvedTitle: String((best.title ?? best.name) ?? queryTitle),
         releaseYear: rawDate ? Number(rawDate.slice(0, 4)) || undefined : undefined,
-        posterPath: hit.poster_path ? `${IMG_BASE}${hit.poster_path}` : null,
-        overview: String(hit.overview ?? ""),
+        posterPath: best.poster_path ? `${IMG_BASE}${best.poster_path}` : null,
+        overview: String(best.overview ?? ""),
       };
     } catch { return null; }
   }
