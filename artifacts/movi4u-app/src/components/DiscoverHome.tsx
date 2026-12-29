@@ -41,6 +41,18 @@ const EMPTY_CATALOG_FILTERS: CatalogFilters = {
   tag: "",
 };
 
+export function buildFallbackSearchQueries(query: string): string[] {
+  const normalized = query.trim().toLowerCase().replace(/\s+/g, " ");
+  if (normalized.length < 5) return [];
+  const variants = new Set<string>();
+  if (normalized.endsWith("a")) variants.add(normalized.slice(0, -1));
+  for (let index = 0; index < normalized.length; index++) {
+    const variant = `${normalized.slice(0, index)}${normalized.slice(index + 1)}`.replace(/\s+/g, " ").trim();
+    if (variant.length >= 4) variants.add(variant);
+  }
+  return [...variants].filter((variant) => variant !== normalized).slice(0, 8);
+}
+
 function playerUrl(item: IndexedMedia) {
   const params = new URLSearchParams({
     type: item.mediaType,
@@ -272,7 +284,22 @@ export default function DiscoverHome() {
           signal: controller.signal,
         });
         if (!response.ok) throw new Error("Indexed media unavailable.");
-        const data = await response.json() as IndexedResponse;
+        let data = await response.json() as IndexedResponse;
+        if (query && (data.totalResults ?? 0) === 0) {
+          for (const fallbackQuery of buildFallbackSearchQueries(query)) {
+            const fallbackParams = new URLSearchParams(params);
+            fallbackParams.set("query", fallbackQuery);
+            const fallbackResponse = await fetch(`/api/indexed-media?${fallbackParams.toString()}`, {
+              signal: controller.signal,
+            });
+            if (!fallbackResponse.ok) continue;
+            const fallbackData = await fallbackResponse.json() as IndexedResponse;
+            if ((fallbackData.totalResults ?? 0) > 0) {
+              data = fallbackData;
+              break;
+            }
+          }
+        }
         setCatalog(data);
 
         // Also fetch TMDB results for the query and show films not yet indexed
