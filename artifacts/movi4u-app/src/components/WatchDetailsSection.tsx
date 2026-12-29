@@ -8,6 +8,7 @@ import {
   ListVideo,
   Play,
   Star,
+  Trash2,
   X,
 } from "lucide-react";
 import { PosterArt } from "./PosterArt";
@@ -102,6 +103,8 @@ interface WatchDetailsSectionProps {
   availableSources?: SourceSummary[];
   onDownloadSource?: (source: SourceSummary) => Promise<void>;
   onPlaySource?: (source: SourceSummary) => Promise<boolean | undefined> | boolean | undefined;
+  isOwner?: boolean;
+  onDeleteMedia?: () => Promise<void>;
   onOpenEpisodes?: () => void;
   onSwitchPlayer?: () => void;
   canSwitchPlayer?: boolean;
@@ -195,6 +198,8 @@ export default function WatchDetailsSection({
   availableSources = [],
   onDownloadSource,
   onPlaySource,
+  isOwner = false,
+  onDeleteMedia,
   onOpenEpisodes,
   onSwitchPlayer,
   canSwitchPlayer,
@@ -205,6 +210,8 @@ export default function WatchDetailsSection({
   const [downloadError, setDownloadError] = useState("");
   const [playPending, setPlayPending] = useState(false);
   const [playError, setPlayError] = useState("");
+  const [deletePending, setDeletePending] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
 
   useEffect(() => {
     setTrailerOpen(false);
@@ -287,6 +294,19 @@ export default function WatchDetailsSection({
     }
   };
 
+  const handleDeleteMedia = async () => {
+    if (!onDeleteMedia || !window.confirm(`Delete "${resolvedTitle}" from Movi4u everywhere?`)) return;
+    setDeletePending(true);
+    setDeleteError("");
+    try {
+      await onDeleteMedia();
+    } catch (error) {
+      setDeleteError(error instanceof Error ? error.message : "Could not delete this title.");
+    } finally {
+      setDeletePending(false);
+    }
+  };
+
   return (
     <>
       <section className="watch-info-card" aria-label="Title information">
@@ -325,6 +345,18 @@ export default function WatchDetailsSection({
               >
                 <Heart size={16} fill={isLiked ? "currentColor" : "none"} />
               </button>
+              {isOwner && onDeleteMedia ? (
+                <button
+                  type="button"
+                  className="watch-circle-btn"
+                  onClick={() => void handleDeleteMedia()}
+                  disabled={deletePending}
+                  aria-label={deletePending ? "Deleting title" : "Delete title everywhere"}
+                  title={deletePending ? "Deleting title" : "Delete title everywhere"}
+                >
+                  <Trash2 size={16} aria-hidden="true" />
+                </button>
+              ) : null}
             </div>
           </div>
 
@@ -448,6 +480,7 @@ export default function WatchDetailsSection({
           </div>
 
           {playError ? <p className="library-inline-error" role="alert">{playError}</p> : null}
+          {deleteError ? <p className="library-inline-error" role="alert">{deleteError}</p> : null}
           {downloadError ? <p className="library-inline-error" role="alert">{downloadError}</p> : null}
           {libraryError ? (
             <p className="library-inline-error" role="alert">

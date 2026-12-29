@@ -16,6 +16,8 @@ import {
   revokeUserAuthSessions,
   setUserSuspended,
   cleanupOrphanedMediaReferences,
+  deleteMediaItem,
+  getMediaItemById,
 } from "@workspace/db/mongo";
 import { logger } from "../lib/logger";
 import {
@@ -213,6 +215,7 @@ router.post("/owner/media/:id/refresh-sources", requireAuth, requireOwner, async
       outcome: "success",
       metadata: { added: result.added, skipped: result.skipped, failed: result.failed },
     });
+
     return res.json(result);
   } catch (error) {
     if (error instanceof MediaSourceRefreshError) {
@@ -220,6 +223,33 @@ router.post("/owner/media/:id/refresh-sources", requireAuth, requireOwner, async
     }
     logger.error({ err: error instanceof Error ? error.message : String(error) }, "owner media source refresh failed");
     return res.status(502).json({ error: "Could not refresh sources for this media item." });
+  }
+});
+
+router.delete("/owner/media/:id", requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
+  const id = String(req.params.id || "");
+  if (!id) return res.status(400).json({ error: "Media item id is required." });
+  try {
+    const media = await getMediaItemById(id);
+    if (!media) return res.status(404).json({ error: "Media item not found." });
+    const deleted = await deleteMediaItem(String(media.id));
+    if (!deleted) return res.status(404).json({ error: "Media item could not be deleted." });
+    await createAdminAuditLog({
+      actorId: req.authUser?.id,
+      action: "media.delete",
+      targetType: "media",
+      targetId: String(media.id),
+      outcome: "success",
+      metadata: {
+        title: String(media.title || ""),
+        tmdbId: media.tmdbId ?? null,
+        mediaType: media.mediaType ?? null,
+      },
+    });
+    return res.json({ deleted: true, mediaId: String(media.id) });
+  } catch (error) {
+    logger.error({ err: error instanceof Error ? error.message : String(error) }, "owner media deletion failed");
+    return res.status(502).json({ error: "Could not delete this media item." });
   }
 });
 

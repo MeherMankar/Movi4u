@@ -2058,11 +2058,27 @@ export default function App() {
   const [directSrc, setDirectSrc] = useState('');
   const [registeredSources, setRegisteredSources] = useState<RegisteredSourceOption[]>([]);
   const [activeRegisteredSource, setActiveRegisteredSource] = useState<RegisteredSourceOption | null>(null);
+  const [isOwner, setIsOwner] = useState(false);
   const [qualityRenditions, setQualityRenditions] = useState<RegisteredQualityRendition[]>([]);
   const [resolvedMediaId, setResolvedMediaId] = useState<string>(mediaId);
   const [playbackToken, setPlaybackToken] = useState<string>('');
   const [directMimeType, setDirectMimeType] = useState<string>('video/mp4');
   const [autoFs, setAutoFs] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/auth/me', { credentials: 'include' })
+      .then((response) => response.ok ? response.json() : null)
+      .then((data) => {
+        if (active) setIsOwner(data?.user?.role === 'owner');
+      })
+      .catch(() => {
+        if (active) setIsOwner(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
   const vidlinkUrlRef = useRef<string>('');
   const playbackLoadIdRef = useRef(0);
   const sourceSelectionIdRef = useRef(0);
@@ -2410,6 +2426,24 @@ export default function App() {
     window.location.assign(new URL(result.downloadUrl, window.location.origin).toString());
   }, [resolvedMediaId]);
 
+  const deleteMedia = useCallback(async () => {
+    if (!resolvedMediaId) throw new Error('Media item is not ready to delete.');
+    const csrf = document.cookie.split('; ').find((entry) => entry.startsWith('movi4u_csrf='))?.split('=')[1] || '';
+    const response = await fetch(`${API_BASE}/owner/media/${encodeURIComponent(resolvedMediaId)}`, {
+      method: 'DELETE',
+      credentials: 'include',
+      headers: {
+        ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
+      },
+      signal: AbortSignal.timeout(30000),
+    });
+    const result = await response.json().catch(() => null);
+    if (!response.ok || result?.deleted !== true) {
+      throw new Error(result?.error || 'Could not delete this title.');
+    }
+    window.location.assign(import.meta.env.BASE_URL);
+  }, [resolvedMediaId]);
+
   const retryPlayback = useCallback(async () => {
     if (resolvedMediaId) {
       const csrf = document.cookie.split('; ').find((entry) => entry.startsWith('movi4u_csrf='))?.split('=')[1] || '';
@@ -2660,6 +2694,8 @@ export default function App() {
             availableSources={registeredSources}
             onDownloadSource={downloadRegisteredSource}
             onPlaySource={selectRegisteredSource}
+            isOwner={isOwner}
+            onDeleteMedia={deleteMedia}
             onOpenEpisodes={isTV ? () => setShowEpisodePanel(true) : undefined}
             onSwitchPlayer={() => switchPlayer(currentSeason, currentEpisode)}
             canSwitchPlayer={playerMode === 'iframe'}
