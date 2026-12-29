@@ -46,6 +46,7 @@ export function buildFallbackSearchQueries(query: string): string[] {
   if (normalized.length < 5) return [];
   const variants = new Set<string>();
   if (normalized.endsWith("a")) variants.add(normalized.slice(0, -1));
+  else variants.add(`${normalized}a`);
   for (let index = 0; index < normalized.length; index++) {
     const variant = `${normalized.slice(0, index)}${normalized.slice(index + 1)}`.replace(/\s+/g, " ").trim();
     if (variant.length >= 4) variants.add(variant);
@@ -302,18 +303,56 @@ export default function DiscoverHome() {
         }
         setCatalog(data);
 
+        const catalogSearchQueries = [query, ...buildFallbackSearchQueries(query)].slice(0, 4);
+        async function fetchCatalogSearchResults(mediaType: string, pageNumber: number) {
+          const responses = await Promise.all(catalogSearchQueries.map(async (variant) => {
+            const searchParams = new URLSearchParams({
+              query: variant,
+              type: mediaType,
+              page: String(pageNumber),
+            });
+            const result = await fetch(`/api/catalog?${searchParams.toString()}`, {
+              signal: controller.signal,
+            }).then((response) => response.ok
+              ? response.json() as Promise<{
+                  results?: Array<{
+                    id: number;
+                    title?: string;
+                    name?: string;
+                    releaseDate?: string;
+                    release_date?: string;
+                    first_air_date?: string;
+                    posterPath?: string;
+                    poster_path?: string;
+                    media_type?: string;
+                  }>
+                }>
+              : null).catch(() => null);
+            return result?.results ?? [];
+          }));
+          const merged = new Map<number, {
+            id: number;
+            title?: string;
+            name?: string;
+            releaseDate?: string;
+            release_date?: string;
+            first_air_date?: string;
+            posterPath?: string;
+            poster_path?: string;
+            media_type?: string;
+          }>();
+          for (const hit of responses.flat()) {
+            if (hit.id) merged.set(hit.id, hit);
+          }
+          return { results: [...merged.values()] };
+        }
+
         // Also fetch TMDB results for the query and show films not yet indexed
         if (query && page === 1 && !controller.signal.aborted) {
           const resolvedType = type || "movie";
-          const tmdbFetch = fetch(
-            `/api/catalog?query=${encodeURIComponent(query)}&type=${resolvedType}&page=1`,
-            { signal: controller.signal },
-          ).then(r => r.ok ? r.json() as Promise<{ results?: Array<{ id: number; title?: string; name?: string; release_date?: string; first_air_date?: string; poster_path?: string; media_type?: string }> }> : null).catch(() => null);
+          const tmdbFetch = fetchCatalogSearchResults(resolvedType, 1);
           // Also fetch tv results if no type specified
-          const tvFetch = !type ? fetch(
-            `/api/catalog?query=${encodeURIComponent(query)}&type=tv&page=1`,
-            { signal: controller.signal },
-          ).then(r => r.ok ? r.json() as Promise<{ results?: Array<{ id: number; title?: string; name?: string; release_date?: string; first_air_date?: string; poster_path?: string }> }> : null).catch(() => null) : Promise.resolve(null);
+          const tvFetch = !type ? fetchCatalogSearchResults("tv", 1) : Promise.resolve(null);
 
           const [tmdbData, tvData] = await Promise.all([tmdbFetch, tvFetch]);
           const indexedTmdbIds = new Set((data.results ?? []).map(r => r.tmdbId).filter(Boolean));
@@ -327,9 +366,9 @@ export default function DiscoverHome() {
             .map(h => ({
               id: h.id,
               title: String(h.title ?? h.name ?? ""),
-              releaseYear: Number((h.release_date ?? h.first_air_date ?? "").slice(0, 4)) || null,
+              releaseYear: Number((h.releaseDate ?? h.release_date ?? h.first_air_date ?? "").slice(0, 4)) || null,
               mediaType: (h as { mt: string }).mt,
-              posterPath: h.poster_path ? `${IMG}${h.poster_path}` : null,
+              posterPath: (h.posterPath ?? h.poster_path) ? `${IMG}${h.posterPath ?? h.poster_path}` : null,
             }))
             .filter(h => h.title)
             .slice(0, 20);
@@ -368,33 +407,16 @@ export default function DiscoverHome() {
               // Path A: TMDB → trigger fzsearch+on-demand for ALL matching results
               // This handles franchise searches like "avengers" — enqueue each film
               const tmdbPath = (async () => {
-                const tmdbRes = await fetch(
-                  `/api/catalog?query=${encodeURIComponent(query)}&type=${resolvedMediaType}&page=1`,
-                  { signal: controller.signal },
-                );
-                if (!tmdbRes.ok) return null;
-                const tmdbData = await tmdbRes.json() as { results?: Array<{ id: number; title?: string; name?: string; releaseDate?: string }>; totalResults?: number };
+                const tmdbData = await fetchCatalogSearchResults(resolvedMediaType, 1);
                 let hits = tmdbData.results ?? [];
                 // For franchise searches with many results, also fetch page 2
                 if (hits.length >= 15 && looksLikeFranchise) {
-                  const page2Res = await fetch(
-                    `/api/catalog?query=${encodeURIComponent(query)}&type=${resolvedMediaType}&page=2`,
-                    { signal: controller.signal },
-                  ).catch(() => null);
-                  if (page2Res?.ok) {
-                    const page2Data = await page2Res.json() as { results?: Array<{ id: number; title?: string; name?: string; releaseDate?: string }> };
-                    hits = [...hits, ...(page2Data.results ?? [])];
-                  }
+                  const page2Data = await fetchCatalogSearchResults(resolvedMediaType, 2);
+                  hits = [...hits, ...(page2Data.results ?? [])];
                 }
                 if (hits.length === 0 && !type) {
-                  const tvRes = await fetch(
-                    `/api/catalog?query=${encodeURIComponent(query)}&type=tv&page=1`,
-                    { signal: controller.signal },
-                  );
-                  if (tvRes.ok) {
-                    const tvData = await tvRes.json() as { results?: Array<{ id: number; title?: string; name?: string; releaseDate?: string }> };
-                    hits = tvData.results ?? [];
-                  }
+                  const tvData = await fetchCatalogSearchResults("tv", 1);
+                  hits = tvData.results ?? [];
                 }
                 if (!hits.length) return null;
                 // Take up to 15 results — both missing AND already-in-catalog
