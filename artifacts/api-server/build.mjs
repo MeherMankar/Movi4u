@@ -79,6 +79,13 @@ async function buildAll() {
       "redis",
       "kerberos",
       "leveldown",
+      // wreq-js ships a platform-specific native .node addon — must not be bundled
+      "wreq-js",
+      "@wreq-js/binding-linux-x64-gnu",
+      "@wreq-js/binding-linux-arm64-gnu",
+      "@wreq-js/binding-darwin-arm64",
+      "@wreq-js/binding-darwin-x64",
+      "@wreq-js/binding-win32-x64-msvc",
       "miniflare",
       "mysql2",
       "newrelic",

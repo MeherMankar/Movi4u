@@ -7,6 +7,9 @@ import { scrapeFilmyfly } from "./scrapers/filmyfly";
 import { scrapeLinkshub } from "./scrapers/linkshub";
 import { scrapeExtraflix } from "./scrapers/extraflix";
 import { scrapeBollyflix } from "./scrapers/bollyflix";
+import { scrapeHdhub4u } from "./scrapers/hdhub4u";
+import { scrapeDrivehub } from "./scrapers/drivehub";
+import { cfFetchConfigured } from "./cfFetch";
 import type { FzSearchHit } from "./fzbypassClient";
 
 const INLINE_SCRAPER_MAP: Record<string, (url: string) => Promise<BypassResponse>> = {
@@ -24,12 +27,18 @@ const INLINE_SCRAPER_MAP: Record<string, (url: string) => Promise<BypassResponse
   bollyflixapp: scrapeBollyflix,
 };
 
+// CF-protected scrapers — only enabled when PROXY_URL is configured and wreq-js is available
+const CF_SCRAPER_MAP: Record<string, (url: string) => Promise<BypassResponse>> = {
+  hdhub4u: scrapeHdhub4u,
+  drivehub: scrapeDrivehub,
+};
+
 export function getInlineScraper(url: string): ((url: string) => Promise<BypassResponse>) | null {
   try {
     const labels = new URL(url).hostname.toLowerCase().replace(/\.$/, "").split(".");
     if (labels.length < 2) return null;
     const label = labels[labels.length - 2];
-    return INLINE_SCRAPER_MAP[label] ?? null;
+    return INLINE_SCRAPER_MAP[label] ?? (cfFetchConfigured() ? CF_SCRAPER_MAP[label] ?? null : null);
   } catch {
     return null;
   }

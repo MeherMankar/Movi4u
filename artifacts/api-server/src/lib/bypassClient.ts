@@ -106,6 +106,7 @@ const BYPASS_SERVICE_HOST_LABELS = new Set([
   "nexdrive",
   "multicloudlinks",
   "dudux",
+  "drivehub",
   "oladrive",
   "pressbee",
   "sharespark",
@@ -475,10 +476,9 @@ const FZ_PRIMARY_HOST_LABELS = new Set([
   "movies4u", "dudux",
 ]);
 // Note: vegamoviez, hblinks, hubcloud, hubdrive, gdflix, filmyfly, filmyfiy,
-// linkshub, katlinks, extraflix, bollyflix, bollyflixapp
-// are now handled by inline scrapers first (see bypassUrlUncached).
-// They remain in BYPASS_SERVICE_HOST_LABELS so the host is still considered
-// supported, and fall through to fzbypass if the inline scraper fails.
+// linkshub, katlinks, extraflix, bollyflix, bollyflixapp — handled by inline scrapers.
+// hdhub4u, drivehub — handled by CF inline scrapers when PROXY_URL configured,
+// fall through to fzbypass otherwise.
 
 function isFzPrimaryUrl(rawUrl: string): boolean {
   try {
