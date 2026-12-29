@@ -60,6 +60,9 @@ import {
   getContinueWatching,
   createPlaybackFailure,
 } from "@workspace/db/mongo";
+import { bypassUrl, type BypassLink } from "../lib/bypassClient";
+import { resolveBypassLinks } from "../lib/bypassResolution";
+import { saveResolvedSources } from "../lib/mediaSourceRefresh";
 import { optionalAuth, requireAuth, requireOwner, type AuthenticatedRequest } from "../lib/auth";
 import { createPlaybackToken, getPlaybackSessionTtlSeconds } from "../lib/playbackToken";
 import { createHash, randomUUID } from "node:crypto";
@@ -67,6 +70,7 @@ import { createRateLimiter } from "../lib/rateLimit";
 import { z } from "zod";
 import {
   DirectMediaAdapter,
+  assertPublicDestination,
   canStreamTelegramSource,
   requiresProviderPageResolution,
   TelegramMediaAdapter,
@@ -88,6 +92,11 @@ const playbackLimiter = createRateLimiter({
   windowMs: Number(process.env.PLAYBACK_RATE_WINDOW_MS || 10 * 60 * 1000),
   limit: Number(process.env.PLAYBACK_RATE_LIMIT || 60),
   name: "playback",
+});
+const refreshLinksLimiter = createRateLimiter({
+  windowMs: 10 * 60 * 1000,
+  limit: 5,
+  name: "refresh-links",
 });
 const PLAYBACK_RESOLUTION_TIMEOUT_MS = 22_000;
 
@@ -472,7 +481,6 @@ router.delete("/playback/history/:userId", requireAuth, async (req: Authenticate
   res.json({ deleted: await deletePlaybackHistory(userId, mediaId, episodeId) });
 });
 
-import { bypassUrl } from "../lib/bypassClient";
 import { probeDirectPlay } from "../lib/directPlay";
 
 router.post("/media/:id/download", playbackLimiter, optionalAuth, async (req: AuthenticatedRequest, res) => {
@@ -588,6 +596,7 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
         fileSize: typeof source.fileSize === "number" ? source.fileSize : undefined,
         signal: playbackSignal,
       });
+
       result = await adapter.validate(resolved, playbackSignal);
     } catch (error) {
       if (playbackSignal.aborted) throw error;
@@ -636,14 +645,15 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
           const candidates = rankVideoQualityLinks(quality, refreshed.links);
 
           for (const candidate of candidates) {
+            const candidateUrl = String((candidate as BypassLink).url);
             try {
-              const freshResolved = await adapter.resolve(candidate.url, String(source.quality || ""), {
+              const freshResolved = await adapter.resolve(candidateUrl, String(source.quality || ""), {
                 signal: playbackSignal,
               });
               const freshResult = await adapter.validate(freshResolved, playbackSignal);
               if (freshResult.status !== "available") continue;
 
-              reference = candidate.url;
+              reference = candidateUrl;
               result = freshResult;
               const changes = {
                 supportsStreaming: true,
@@ -883,6 +893,104 @@ router.post("/media/:id/playback", playbackLimiter, optionalAuth, async (req: Au
     clearTimeout(playbackTimeout);
     req.off("aborted", abortPlaybackOnRequestAbort);
   }
+});
+
+router.post("/media/:id/refresh-links", refreshLinksLimiter, optionalAuth, async (req: AuthenticatedRequest, res) => {
+  const mediaId = typeof req.params.id === "string" ? req.params.id : "";
+  if (!mediaId) {
+    res.status(400).json({ error: "Media item id is required." });
+    return;
+  }
+  const media = await getMediaItemById(mediaId);
+  if (!media) {
+    res.status(404).json({ error: "Media item not found." });
+    return;
+  }
+  const sources = await getMediaSourcesByMediaId(mediaId);
+  const directSources = sources.filter((source) =>
+    source.provider === "direct" &&
+    source.isActive !== false &&
+    (typeof source.originUrl === "string" || typeof source.sourceReference === "string")
+  );
+  const references = [...new Set(directSources
+    .map((source) =>
+      typeof source.originUrl === "string" && source.originUrl.trim()
+        ? source.originUrl.trim()
+        : typeof source.sourceReference === "string"
+          ? source.sourceReference.trim()
+          : ""
+    )
+    .filter(Boolean))];
+  const adapter = new DirectMediaAdapter();
+  let refreshed = 0;
+  let resolved = 0;
+  let failed = 0;
+  const failures: Array<{ url: string; reason: string }> = [];
+
+  for (const reference of references) {
+    const matchedSources = directSources.filter((source) =>
+      (typeof source.originUrl === "string" && source.originUrl.trim() === reference) ||
+      (typeof source.sourceReference === "string" && source.sourceReference.trim() === reference)
+    );
+    try {
+      const bypassResult = await bypassUrl(reference, { force: true });
+      if (!bypassResult.success || !bypassResult.links.length) {
+        failed += 1;
+        failures.push({
+          url: reference,
+          reason: "error" in bypassResult ? bypassResult.error : "No links returned.",
+        });
+      } else {
+        const bypassResolution = await resolveBypassLinks(bypassResult.links, {
+          bypass: (url) => bypassUrl(url, { force: true }),
+          ensurePublic: (url) => assertPublicDestination(url),
+          resolveDirect: async (url, quality) => {
+            const source = await adapter.resolve(url, quality);
+            return adapter.validate(source);
+          },
+          maxDepth: 5,
+          maxUrls: 120,
+        });
+        const resolvedLinks = bypassResolution.resolved.map(({ link }) => link);
+        const outcome = await saveResolvedSources({
+          mediaId,
+          originUrl: reference,
+          links: resolvedLinks,
+          resolved: bypassResolution.resolved,
+          failedLinks: bypassResolution.failed,
+          fileName: null,
+          fileSizeHint: null,
+          qualityHint: null,
+          language: null,
+          isSeries: media.mediaType === "tv",
+        });
+        resolved += outcome.saved.length;
+        refreshed += 1;
+        if (bypassResolution.failed.length) {
+          failed += bypassResolution.failed.length;
+          failures.push(...bypassResolution.failed.slice(0, 10).map((item) => ({
+            url: item.url,
+            reason: item.reason,
+          })));
+        }
+      }
+    } catch (error) {
+      failed += 1;
+      failures.push({
+        url: reference,
+        reason: error instanceof Error ? error.message : "Could not refresh this link.",
+      });
+    }
+    await Promise.all(matchedSources.map((source) =>
+      updateMediaSource(String(source.id), {
+        isActive: false,
+        isAvailable: false,
+        status: "unavailable",
+        isResolvedDdl: false,
+      })
+    ));
+  }
+  res.json({ mediaId, references: references.length, refreshed, resolved, failed, failures: failures.slice(0, 20) });
 });
 
 router.get("/media/:mediaId/sources", async (req, res) => {

@@ -950,6 +950,11 @@ function CinePlayer(props: PlayerProps) {
   const sourceFallbackInProgressRef = useRef(false);
   const softwareAttemptedSourceIdRef = useRef<string | null>(null);
   const [playbackError, setPlaybackError] = useState(false);
+  const [playerErrorDisplay, setPlayerErrorDisplay] = useState({
+    title: "Playback error",
+    message: "The link is no longer valid.",
+    canRetry: true,
+  });
   const [controlsLocked, setControlsLocked] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [copied, setCopied] = useState(false);
@@ -1491,6 +1496,11 @@ function CinePlayer(props: PlayerProps) {
     message: string | null;
     title: string | null;
   }) => {
+    setPlayerErrorDisplay({
+      title: info.title || "Playback error",
+      message: info.message || "The link is no longer valid.",
+      canRetry: info.canRetry,
+    });
     const activeSourceId = activeRegisteredSource?.id || "";
     if (
       info.canTrySoftware &&
@@ -1680,6 +1690,21 @@ function CinePlayer(props: PlayerProps) {
           title={title}
           onErrorDisplay={handlePlayerErrorDisplay}
         >
+          <div slot="error" className="cine-host-error-screen" role="alert">
+            <strong>{playerErrorDisplay.title}</strong>
+            <span>{playerErrorDisplay.message}</span>
+            {playerErrorDisplay.canRetry ? (
+              <div className="watch-stage-state-actions">
+                <button
+                  type="button"
+                  className="m4u-btn-primary is-compact"
+                  onClick={() => void onRetry()}
+                >
+                  Retry
+                </button>
+              </div>
+            ) : null}
+          </div>
           {qualityRenditions.length > 1 ? qualityRenditions.map((rendition) => (
             <source
               key={rendition.source.id}
@@ -2386,12 +2411,29 @@ export default function App() {
   }, [resolvedMediaId]);
 
   const retryPlayback = useCallback(async () => {
-    if (activeRegisteredSource) {
-      await selectRegisteredSource(activeRegisteredSource);
-      return;
+    if (resolvedMediaId) {
+      const csrf = document.cookie.split('; ').find((entry) => entry.startsWith('movi4u_csrf='))?.split('=')[1] || '';
+      try {
+        const response = await fetch(`${API_BASE}/media/${encodeURIComponent(resolvedMediaId)}/refresh-links`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
+          },
+          body: '{}',
+          signal: AbortSignal.timeout(120000),
+        });
+        if (!response.ok) {
+          const result = await response.json().catch(() => null);
+          throw new Error(result?.error || `Link refresh failed (HTTP ${response.status}).`);
+        }
+      } catch (error) {
+        console.error("Force link refresh failed.", error);
+      }
     }
     await load(currentSeason, currentEpisode);
-  }, [activeRegisteredSource, selectRegisteredSource, load, currentSeason, currentEpisode]);
+  }, [resolvedMediaId, load, currentSeason, currentEpisode]);
 
   useEffect(() => {
     if (hasMedia) void load(initSeason, initEpisode);
