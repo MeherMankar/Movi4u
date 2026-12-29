@@ -190,6 +190,51 @@ function CatalogCard({ item }: { item: IndexedMedia }) {
   );
 }
 
+function TmdbPlaceholderCard({ item, onRequest }: {
+  item: { id: number; title: string; releaseYear: number | null; mediaType: string; posterPath: string | null };
+  onRequest: () => void;
+}) {
+  const [requested, setRequested] = useState(false);
+  return (
+    <article className="m4u-card m4u-card--unindexed" style={{ opacity: 0.65 }}>
+      <div className="m4u-card-media">
+        <div className="m4u-card-poster-link" style={{ cursor: "default" }}>
+          {item.posterPath ? (
+            <img src={item.posterPath} alt={item.title} style={{ width: "100%", height: "100%", objectFit: "cover", borderRadius: "inherit" }} loading="lazy" />
+          ) : (
+            <div style={{ width: "100%", height: "100%", background: "var(--surface-2, #222)", display: "flex", alignItems: "center", justifyContent: "center", borderRadius: "inherit" }}>
+              <span style={{ fontSize: 11, color: "var(--text-muted, #888)", textAlign: "center", padding: "0 8px" }}>{item.title}</span>
+            </div>
+          )}
+        </div>
+        <span className="m4u-card-source-pill" style={{ background: "var(--surface-3, #333)" }}>
+          No sources
+        </span>
+      </div>
+      <div className="m4u-card-body">
+        <h3>
+          <span className="m4u-card-title" style={{ cursor: "default" }}>{item.title}</span>
+        </h3>
+        <div className="m4u-card-meta">
+          <span>{item.mediaType === "tv" ? "Series" : "Movie"}</span>
+          {item.releaseYear ? (
+            <><span aria-hidden="true">·</span><span>{item.releaseYear}</span></>
+          ) : null}
+        </div>
+        <button
+          type="button"
+          className="m4u-btn-secondary"
+          style={{ marginTop: 6, fontSize: 11, padding: "3px 10px" }}
+          disabled={requested}
+          onClick={() => { setRequested(true); onRequest(); }}
+        >
+          {requested ? "Searching…" : "Find sources"}
+        </button>
+      </div>
+    </article>
+  );
+}
+
 export default function DiscoverHome() {
   const initialQuery = new URLSearchParams(window.location.search).get("query") || "";
   const [type, setType] = useState<CatalogType>("");
@@ -200,6 +245,7 @@ export default function DiscoverHome() {
   const [query, setQuery] = useState(initialQuery);
   const [page, setPage] = useState(1);
   const [catalog, setCatalog] = useState<IndexedResponse | null>(null);
+  const [tmdbSearchResults, setTmdbSearchResults] = useState<Array<{ id: number; title: string; releaseYear: number | null; mediaType: string; posterPath: string | null }>>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [onDemandStatus, setOnDemandStatus] = useState<"idle" | "searching" | "found" | "not_found">("idle");
@@ -211,6 +257,7 @@ export default function DiscoverHome() {
       setLoading(true);
       setError("");
       setOnDemandStatus("idle");
+      setTmdbSearchResults([]);
       const params = new URLSearchParams({ page: String(page), limit: "35" });
       if (type) params.set("type", type);
       if (query) params.set("query", query);
@@ -228,6 +275,42 @@ export default function DiscoverHome() {
         const data = await response.json() as IndexedResponse;
         setCatalog(data);
 
+        // Also fetch TMDB results for the query and show films not yet indexed
+        if (query && page === 1 && !controller.signal.aborted) {
+          const resolvedType = type || "movie";
+          const tmdbFetch = fetch(
+            `/api/catalog?query=${encodeURIComponent(query)}&type=${resolvedType}&page=1`,
+            { signal: controller.signal },
+          ).then(r => r.ok ? r.json() as Promise<{ results?: Array<{ id: number; title?: string; name?: string; release_date?: string; first_air_date?: string; poster_path?: string; media_type?: string }> }> : null).catch(() => null);
+          // Also fetch tv results if no type specified
+          const tvFetch = !type ? fetch(
+            `/api/catalog?query=${encodeURIComponent(query)}&type=tv&page=1`,
+            { signal: controller.signal },
+          ).then(r => r.ok ? r.json() as Promise<{ results?: Array<{ id: number; title?: string; name?: string; release_date?: string; first_air_date?: string; poster_path?: string }> }> : null).catch(() => null) : Promise.resolve(null);
+
+          const [tmdbData, tvData] = await Promise.all([tmdbFetch, tvFetch]);
+          const indexedTmdbIds = new Set((data.results ?? []).map(r => r.tmdbId).filter(Boolean));
+          const IMG = "https://image.tmdb.org/t/p/w342";
+          const allTmdbHits = [
+            ...(tmdbData?.results ?? []).map(h => ({ ...h, mt: resolvedType })),
+            ...(tvData?.results ?? []).map(h => ({ ...h, mt: "tv" })),
+          ];
+          const unindexed = allTmdbHits
+            .filter(h => h.id && !indexedTmdbIds.has(h.id))
+            .map(h => ({
+              id: h.id,
+              title: String(h.title ?? h.name ?? ""),
+              releaseYear: Number((h.release_date ?? h.first_air_date ?? "").slice(0, 4)) || null,
+              mediaType: (h as { mt: string }).mt,
+              posterPath: h.poster_path ? `${IMG}${h.poster_path}` : null,
+            }))
+            .filter(h => h.title)
+            .slice(0, 20);
+          if (unindexed.length > 0 && !controller.signal.aborted) {
+            setTmdbSearchResults(unindexed);
+          }
+        }
+
         // On-demand fetch: fire when catalog results don't cover the full scope
         // of the query. This handles:
         //   1. Zero catalog results — obvious miss
@@ -240,11 +323,11 @@ export default function DiscoverHome() {
             return qWords.length > 0 && qWords.filter(w => t.includes(w)).length / qWords.length >= 0.6;
           });
           const catalogHasMatch = matchingResults.length > 0;
-          // Also trigger enrichment when results look incomplete:
-          // - Short query (1-2 words) that could be a franchise: always enrich
-          // - Catalog has results but fewer than 3 for a broad query
-          const looksIncomplete = qWords.length <= 2 && matchingResults.length < 3;
-          const shouldEnrich = !catalogHasMatch || looksIncomplete;
+          // Always enrich for short queries (franchise/series searches like "avengers", "batman")
+          // — there are always more films than what's currently indexed.
+          // For longer specific queries, only enrich if no match found.
+          const looksLikeFranchise = qWords.length <= 2;
+          const shouldEnrich = !catalogHasMatch || looksLikeFranchise;
 
           if (shouldEnrich) {
             setOnDemandStatus("searching");
@@ -263,8 +346,19 @@ export default function DiscoverHome() {
                   { signal: controller.signal },
                 );
                 if (!tmdbRes.ok) return null;
-                const tmdbData = await tmdbRes.json() as { results?: Array<{ id: number; title?: string; name?: string; releaseDate?: string }> };
+                const tmdbData = await tmdbRes.json() as { results?: Array<{ id: number; title?: string; name?: string; releaseDate?: string }>; totalResults?: number };
                 let hits = tmdbData.results ?? [];
+                // For franchise searches with many results, also fetch page 2
+                if (hits.length >= 15 && looksLikeFranchise) {
+                  const page2Res = await fetch(
+                    `/api/catalog?query=${encodeURIComponent(query)}&type=${resolvedMediaType}&page=2`,
+                    { signal: controller.signal },
+                  ).catch(() => null);
+                  if (page2Res?.ok) {
+                    const page2Data = await page2Res.json() as { results?: Array<{ id: number; title?: string; name?: string; releaseDate?: string }> };
+                    hits = [...hits, ...(page2Data.results ?? [])];
+                  }
+                }
                 if (hits.length === 0 && !type) {
                   const tvRes = await fetch(
                     `/api/catalog?query=${encodeURIComponent(query)}&type=tv&page=1`,
@@ -276,9 +370,9 @@ export default function DiscoverHome() {
                   }
                 }
                 if (!hits.length) return null;
-                // Take up to 10 results — both missing AND already-in-catalog
+                // Take up to 15 results — both missing AND already-in-catalog
                 // so we always enrich with more sources from all sites
-                const toEnrich = hits.slice(0, 10);
+                const toEnrich = hits.slice(0, 15);
                 // Fire on-demand for all missing results in parallel (fire-and-forget)
                 let anyFound = false;
                 await Promise.allSettled(toEnrich.map(async (hit) => {
@@ -705,6 +799,15 @@ export default function DiscoverHome() {
             <div className="m4u-grid is-centered" aria-label="Indexed media catalog">
               {catalog.results.map((item) => (
                 <CatalogCard key={item.id} item={item} />
+              ))}
+              {/* TMDB results not yet indexed — shown as placeholders */}
+              {query && tmdbSearchResults.map((item) => (
+                <TmdbPlaceholderCard key={`tmdb-${item.id}`} item={item} onRequest={() => {
+                  const t = type || item.mediaType || "movie";
+                  const y = item.releaseYear ? String(item.releaseYear) : "";
+                  void fetch(`/api/on-demand?tmdbId=${item.id}&type=${t}&title=${encodeURIComponent(item.title)}&year=${y}`);
+                  void fetch(`/api/fzsearch?query=${encodeURIComponent(item.title)}&year=${y}&type=${t}`);
+                }} />
               ))}
             </div>
 
