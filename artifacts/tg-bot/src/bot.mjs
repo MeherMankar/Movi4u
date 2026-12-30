@@ -36,6 +36,7 @@ import {
 } from './userbotSession.mjs';
 import { waitForTelegramSessionStartup } from '@workspace/db/telegramSessionStartup';
 import { parseFileName } from './fileParser.mjs';
+import { extractSaveTitle, extractSaveYear, mergeDuduxTitleMetadata } from './saveTitle.mjs';
 import {
   extractVideoContainer,
   extractVideoQuality,
@@ -2274,7 +2275,12 @@ async function callDuduxNative(rawUrl, signal = AbortSignal.timeout(20000)) {
         }
       } catch { /* try remaining mirrors/files */ }
     }
-    if (!links.length) return null;
+    if (!links.length) {
+      const title = typeof post.title === 'string' ? post.title : undefined;
+      return title
+        ? { success: false, service: 'dudux', title, fileName: title, links: [] }
+        : null;
+    }
     return {
       success: true,
       service: 'dudux',
@@ -2308,12 +2314,14 @@ async function callBypassApi(url, force = false) {
   const request = (async () => {
     // Dudux has a public post API and signed download endpoint; use it before
     // external bypass services so Dudux links remain usable when those services are unavailable.
+    let duduxMetadata = null;
     if (/^https?:\/\/[^/]*dudux\./i.test(normalizedUrl)) {
       const duduxResult = await callDuduxNative(normalizedUrl);
       if (duduxResult?.success) {
         if (!force) bypassResponseCache.set(normalizedUrl, { expiresAt: Date.now() + BYPASS_CACHE_MS, value: duduxResult });
         return duduxResult;
       }
+      if (duduxResult?.title || duduxResult?.fileName) duduxMetadata = duduxResult;
     }
 
     // ── FZBypass first for DDL sites that betafiles doesn't handle ──────────
@@ -2321,8 +2329,9 @@ async function callBypassApi(url, force = false) {
       try {
         const fzResult = await callFzBypassApi(normalizedUrl);
         if (fzResult?.success) {
-          if (!force) bypassResponseCache.set(normalizedUrl, { expiresAt: Date.now() + BYPASS_CACHE_MS, value: fzResult });
-          return fzResult;
+          const result = mergeDuduxTitleMetadata(fzResult, duduxMetadata);
+          if (!force) bypassResponseCache.set(normalizedUrl, { expiresAt: Date.now() + BYPASS_CACHE_MS, value: result });
+          return result;
         }
         // fzbypass failed — fall through to betafiles below
       } catch (err) {
@@ -2373,7 +2382,7 @@ async function callBypassApi(url, force = false) {
     } else if (typeof rawLinks === 'string') {
       links.push({ url: rawLinks });
     }
-    const result = {
+    const result = mergeDuduxTitleMetadata({
       success: true,
       service: raw.service || 'unknown',
       title: typeof raw.title === 'string' ? raw.title : undefined,
@@ -2381,7 +2390,7 @@ async function callBypassApi(url, force = false) {
       fileSize: data.file_size ?? data.fileSize ?? data.size ?? raw.file_size ?? raw.fileSize ?? raw.size ?? undefined,
       links,
       executionTime: raw.execution_time || '',
-    };
+    }, duduxMetadata);
     if (!force) bypassResponseCache.set(normalizedUrl, { expiresAt: Date.now() + BYPASS_CACHE_MS, value: result });
     return result;
   })();
@@ -2391,55 +2400,6 @@ async function callBypassApi(url, force = false) {
   } finally {
     bypassInFlight.delete(inflightKey);
   }
-}
-
-/**
- * Extract a clean TMDB search title from a raw filename or page title.
- * Returns { title, isSeries } — isSeries=true when the filename contains season/episode markers.
- */
-function extractSaveTitle(raw) {
-  if (!raw || raw.length < 2) return null;
-  const text = String(raw).trim();
-  const generics = [
-    'google drive files sharing',
-    'gdrive',
-    'file sharing',
-    'download page',
-    'index of',
-    'untitled',
-    'unknown',
-    'hubcloud',
-    'hubdrive',
-  ];
-  if (generics.some(g => raw.toLowerCase().includes(g))) return null;
-  if (/^https?:\/\//i.test(text)) return null;
-  // Provider box IDs are opaque storage identifiers, not movie titles.
-  if (/^[a-z0-9]{12,}$/i.test(text.replace(/[\s._-]/g, ''))) return null;
-  if (/^[a-f\d]{8,}$/i.test(text) && !text.includes(' ')) return null;
-
-  // Detect series before stripping — S01, S01E01, Season 1, E(01-08) etc.
-  const isSeries = /\b(s\d{1,2}|season\s*\d|e\d{1,2}|episode\s*\d|\d+x\d+)/i.test(raw);
-
-  let title = raw
-    .replace(/^@[\w]{3,}\s*[-–—:|]\s*/u, '')
-    .replace(/\.(mkv|mp4|avi|mov|wmv|flv|webm|ts)$/i, '')
-    // Strip year in brackets
-    .replace(/[\[\(]\d{4}[\]\)].*$/i, '')
-    // Strip season/episode notation: S03E01, S03 E(01-08), Season 3 Episode 1, E01-08
-    .replace(/\b(s\d{1,2}\s*e[\d\-\(\)]+|s\d{1,2}|season\s*\d+(\s*episode\s*\d+)?|e\d{1,2}[\d\-\(\)]*|\d+x\d+)\b.*/i, '')
-    // Strip quality/encoding tags and everything after
-    .replace(/\b(1080p|720p|480p|2160p|4k|hdr|bluray|webrip|web[-_]dl|dvdrip|hdcam|jhs|x265|x264|hevc|avc|hindi|english|tamil|telugu|dubbed|sub|complete|pack)\b.*/i, '')
-    .replace(/[._]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-
-  return title.length >= 2 ? { title, isSeries } : null;
-}
-
-function extractSaveYear(raw) {
-  if (!raw) return undefined;
-  const m = raw.match(/\b(19\d{2}|20\d{2})\b/);
-  return m ? Number(m[1]) : undefined;
 }
 
 async function tmdbSaveSearch(title, preferredType, year) {
