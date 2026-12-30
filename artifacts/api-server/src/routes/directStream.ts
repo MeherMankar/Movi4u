@@ -16,6 +16,7 @@ import { bypassUrl } from "../lib/bypassClient";
 import { parseByteRange } from "../lib/httpRange";
 import { createRateLimiter } from "../lib/rateLimit";
 import { parseCdnExpiresAt } from "../lib/cdnExpiry";
+import { normalizeMimeType } from "../lib/sourceMimeType";
 
 const router: IRouter = Router();
 const activeStreams = new Set<string>();
@@ -420,8 +421,11 @@ async function handle(req: AuthenticatedRequest, res: ExpressResponse, headOnly:
       return;
     }
 
-    const contentType = head.headers.get("content-type")?.split(";")[0].trim()
-      || String(source.mimeType || "application/octet-stream");
+    const contentType = normalizeMimeType(
+      head.headers.get("content-type") || String(source.mimeType || ""),
+      source.container,
+      source.originalFilename,
+    );
     res.setHeader("Content-Disposition", streamContentDisposition(sourceId, contentType, source, download));
     const lengthHeader = head.headers.get("content-length");
     const totalFromRange = head.headers.get("content-range")?.match(/\/(\d+)$/)?.[1];
@@ -528,7 +532,11 @@ async function handle(req: AuthenticatedRequest, res: ExpressResponse, headOnly:
       return;
     }
 
-    const responseType = upstream.headers.get("content-type")?.split(";")[0].trim() || contentType;
+    const responseType = normalizeMimeType(
+      upstream.headers.get("content-type") || contentType,
+      source.container,
+      source.originalFilename,
+    );
     if (/text\/html|application\/json/i.test(responseType)) {
       await upstream.body?.cancel();
       res.status(502).json({ error: "Provider returned a web page instead of the media file." });

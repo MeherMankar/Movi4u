@@ -1,6 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { normalizeMimeType } from "../lib/sourceMimeType";
 import { fetchSourceProbe, streamContentDisposition } from "./directStream";
+
+test("stream MIME types identify video when providers report generic or nonstandard types", () => {
+  assert.equal(normalizeMimeType("application/octet-stream", "mkv", "Test.mkv"), "video/x-matroska");
+  assert.equal(normalizeMimeType("video/mkv", "mkv", "Test.mkv"), "video/x-matroska");
+  assert.equal(normalizeMimeType("application/octet-stream", "mp4", "Test.mp4"), "video/mp4");
+});
 
 test("stream responses advertise the original video filename and extension", () => {
   const source = {

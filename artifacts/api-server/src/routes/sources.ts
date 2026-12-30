@@ -1,42 +1,8 @@
 import { Router, type IRouter } from "express";
+import { normalizeMimeType } from "../lib/sourceMimeType";
 import { findSourceAdapter } from "../lib/sourceResolver";
 import { isBypassResolverUrl } from "../lib/bypassClient";
 import { isCdnUrlExpired, parseCdnExpiresAt } from "../lib/cdnExpiry";
-
-/**
- * Normalize CDN-reported mime types so the browser <video> element
- * receives a codec hint it understands.
- *
- * Many CDNs (R2, fuckingfast, dzhq-bypass) return application/octet-stream
- * for .mkv files. We use the stored container/filename to infer the real type.
- */
-function normalizeMimeType(
-  mime: string | null | undefined,
-  container: unknown,
-  filename: unknown,
-): string {
-  const ct = typeof mime === "string" ? mime.split(";")[0].trim().toLowerCase() : "";
-  if (ct && ct !== "application/octet-stream" && ct !== "binary/octet-stream") return ct;
-
-  // Infer from stored container field
-  const c = typeof container === "string" ? container.toLowerCase() : "";
-  if (c === "mkv" || c === "matroska") return "video/x-matroska";
-  if (c === "mp4") return "video/mp4";
-  if (c === "webm") return "video/webm";
-  if (c === "avi") return "video/x-msvideo";
-  if (c === "mov") return "video/quicktime";
-
-  // Infer from stored filename extension
-  const fn = typeof filename === "string" ? filename.toLowerCase() : "";
-  if (fn.endsWith(".mkv")) return "video/x-matroska";
-  if (fn.endsWith(".mp4")) return "video/mp4";
-  if (fn.endsWith(".webm")) return "video/webm";
-  if (fn.endsWith(".avi")) return "video/x-msvideo";
-  if (fn.endsWith(".mov")) return "video/quicktime";
-
-  // Default: most content is .mkv
-  return "video/x-matroska";
-}
 import {
   savePlaybackProgress,
   getPlaybackHistory,
