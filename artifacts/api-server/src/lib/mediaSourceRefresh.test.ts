@@ -1,0 +1,18 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { sourceReferenceForResolvedLink } from "./mediaSourceRefresh";
+
+test("keeps the submitted DDL provider page as the saved source reference", () => {
+  const providerUrl = "https://hubcloud.example/box/123";
+  assert.equal(sourceReferenceForResolvedLink(providerUrl, {
+    url: "https://cdn.example/video.mp4",
+    resolverPageUrl: "https://drivefire.example/file/456",
+  }), providerUrl);
+});
+
+test("uses the deepest DDL provider page when the submitted origin is a catalog page", () => {
+  assert.equal(sourceReferenceForResolvedLink("https://index.example/title", {
+    url: "https://cdn.example/video.mp4",
+    resolverPageUrl: "https://drivefire.example/file/456",
+  }), "https://drivefire.example/file/456");
+});

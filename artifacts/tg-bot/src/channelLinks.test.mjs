@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  extractDdlProviderUrls,
   extractMessageUrls,
   ingestChannelLink,
   ingestMessageLinks,
@@ -134,6 +135,25 @@ test("extracts all mirror links from a multi-link post", () => {
   ]);
 });
 
+test("selects only DDL provider pages from a mixed site and mirror post", () => {
+  const message = {
+    text: [
+      "New on HDHub4u https://new18.hdhub4u.cl/title/",
+      "480p https://hubcloud.mov/box/first ➙ file.mkv",
+      "FSL https://files.example.r2.cloudflarestorage.com/first?sig=abc",
+      "Pixeldrain https://pixeldrain.dev/u/abc123",
+      "Buzz Server https://fuckingfast.net/abc123",
+      "Gofile https://gofile.io/d/abc123",
+      "1080p https://hubcloud.mov/box/second",
+    ].join("\n"),
+  };
+
+  assert.deepEqual(extractDdlProviderUrls(message), [
+    "https://hubcloud.mov/box/first",
+    "https://hubcloud.mov/box/second",
+  ]);
+});
+
 test("posts channel links to the authenticated API ingest endpoint", async () => {
   let request;
   const result = await ingestChannelLink("https://files.example/movie", {
@@ -177,7 +197,7 @@ test("truncates long Telegram captions to the API title-hint limit", async () =>
   assert.equal(requestBody.titleHint.length, 1000);
 });
 
-test("sends every embedded link in a message to the authenticated API", async () => {
+test("sends only DDL provider links in a message to the authenticated API", async () => {
   const text = "Nakhrewaalii (2024)\nDriveHub: Click Here; HubDrive: Click Here";
   const firstLabelOffset = text.indexOf("Click Here");
   const message = {

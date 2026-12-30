@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { TelegramClient } from "telegram";
 import { StringSession } from "telegram/sessions/index.js";
 import { videoExtensionFor } from "./importSupport.mjs";
-import { extractMessageUrls, ingestChannelLink } from "./channelLinks.mjs";
+import { extractDdlProviderUrls, ingestChannelLink } from "./channelLinks.mjs";
 import { parseFileName, semanticKey } from "./fileParser.mjs";
 import { findTmdbApproval, TmdbLookupError } from "./tmdbApproval.mjs";
 import { isCamOrTheaterPrint } from "./sourceMetadata.mjs";
@@ -205,7 +205,7 @@ async function scanJob(job) {
       if (hasBlockedReleaseTag) {
         console.log(`[indexer] skipped cam/theatrical-print release in ${chatId}:${messageId}`);
       } else {
-        for (const url of extractMessageUrls(message)) {
+        for (const url of extractDdlProviderUrls(message)) {
           try {
             const result = await ingestChannelLink(url, {
               apiBaseUrl,

@@ -12,7 +12,11 @@ import { createHash } from "node:crypto";
 import { bypassUrl, type BypassLink } from "./bypassClient";
 import { resolveBypassLinks, type ResolvedBypassLink } from "./bypassResolution";
 import { fzConfigured, fzSearchAndBypass } from "./fzbypassClient";
-import { assertPublicDestination, DirectMediaAdapter } from "./sourceAdapters";
+import {
+  assertPublicDestination,
+  DirectMediaAdapter,
+  requiresProviderPageResolution,
+} from "./sourceAdapters";
 import { parseCdnExpiresAt, isCdnUrlExpired } from "./cdnExpiry";
 import {
   extractVideoContainer,
@@ -91,6 +95,11 @@ export interface SaveResolvedSourcesInput {
   isSeries: boolean;
 }
 
+export function sourceReferenceForResolvedLink(originUrl: string, link: BypassLink): string {
+  if (requiresProviderPageResolution(originUrl)) return originUrl;
+  return link.resolverPageUrl || link.url;
+}
+
 async function createSourceStreamUrl(mediaId: string, sourceId: string) {
   const ttlSeconds = getPlaybackSessionTtlSeconds();
   const expiresAt = new Date(Date.now() + ttlSeconds * 1000);
@@ -141,7 +150,8 @@ export async function saveResolvedSources({
       continue;
     }
 
-    const existing = await findMediaSourceByReference("direct", link.url);
+    const sourceReference = sourceReferenceForResolvedLink(originUrl, link);
+    const existing = await findMediaSourceByReference("direct", sourceReference);
     const resolution = extractVideoQuality(link.quality, link.fileName, link.name, fileName ?? undefined);
     const qualityLabel = link.quality || resolution || qualityHint || null;
     const fileSize = parseReportedFileSize(link.size) ?? parseReportedFileSize(fileSizeHint ?? undefined);
@@ -181,7 +191,7 @@ export async function saveResolvedSources({
         if (streamCheck.supportsStreaming) {
           changes.isAvailable = true;
           // Set real expiry for signed URLs instead of null so the player knows when to skip them
-          changes.expiresAt = parseCdnExpiresAt(link.url) ?? null;
+          changes.expiresAt = parseCdnExpiresAt(sourceReference) ?? null;
         }
       }
       if (streamCheck.mimeType) changes.mimeType = streamCheck.mimeType;
@@ -192,7 +202,7 @@ export async function saveResolvedSources({
       skippedSources.push({ url: link.url, reason: "already saved" });
       savedSources.push({
         id: existing.id,
-        url: link.url,
+        url: sourceReference,
         supportsStreaming: streamCheck.supportsStreaming,
         ...(stream ?? {}),
         duplicate: true,
@@ -215,7 +225,7 @@ export async function saveResolvedSources({
       if (streamCheck.supportsStreaming === true) {
         const referencePersisted = await persistRefreshedSourceReference(
           String(equivalent.id),
-          link.url,
+          sourceReference,
           {
             originUrl: equivalent.originUrl || originUrl,
             isActive: true,
@@ -225,7 +235,7 @@ export async function saveResolvedSources({
             supportsRange: streamCheck.supportsRange,
             mimeType: streamCheck.mimeType,
             status: streamCheck.status,
-            expiresAt: parseCdnExpiresAt(link.url) ?? null,
+            expiresAt: parseCdnExpiresAt(sourceReference) ?? null,
             lastCheckedAt: new Date(),
           },
           updateMediaSource,
@@ -237,7 +247,7 @@ export async function saveResolvedSources({
       skippedSources.push({ url: link.url, reason: "matching media metadata already indexed" });
       savedSources.push({
         id: equivalent.id,
-        url: link.url,
+        url: sourceReference,
         supportsStreaming: (equivalent.supportsStreaming as boolean | null) ?? null,
         duplicate: true,
       });
@@ -249,7 +259,7 @@ export async function saveResolvedSources({
         mediaId,
         provider: "direct",
         sourceType: "direct_https",
-        sourceReference: link.url,
+        sourceReference,
         originUrl,
         label: link.name ?? qualityLabel ?? null,
         quality: qualityLabel,
@@ -265,7 +275,7 @@ export async function saveResolvedSources({
         status: streamCheck.status,
         supportsRange: streamCheck.supportsRange,
         supportsStreaming: streamCheck.supportsStreaming,
-        expiresAt: parseCdnExpiresAt(link.url),
+        expiresAt: parseCdnExpiresAt(sourceReference),
         audioLanguages: [],
         subtitleLanguages: [],
         format: null,
@@ -276,7 +286,7 @@ export async function saveResolvedSources({
           : null;
         savedSources.push({
           id: source.id,
-          url: link.url,
+          url: sourceReference,
           quality: qualityLabel,
           resolution,
           container,

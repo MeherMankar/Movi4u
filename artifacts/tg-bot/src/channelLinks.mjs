@@ -1,5 +1,12 @@
 const URL_PATTERN = /\bhttps?:\/\/[^\s<>"']+/giu;
 const TELEGRAM_HOSTS = new Set(["t.me", "telegram.me", "telegram.dog"]);
+const DDL_PROVIDER_HOSTS = new Set([
+  "appdrive", "drivefire", "drivehub", "hubcloud", "hubdrive", "katdrive",
+  "gdflix", "gdtot", "gdshare", "gcloud", "filepress", "pressbee", "vifix",
+  "dotflix", "dtflix", "eonmovies", "filesdl", "sharer", "toxcloud",
+  "multiup", "multiup2", "goflix", "drivecloud", "filebee", "nexdrive",
+  "uploadhub", "extralink",
+]);
 
 export function resolveBotIngestApiBaseUrl(env = process.env) {
   const internalApiBaseUrl = `http://127.0.0.1:${env.PORT || 8080}/api`;
@@ -79,11 +86,22 @@ export function extractMessageUrls(message) {
   return urls;
 }
 
+export function extractDdlProviderUrls(message) {
+  return extractMessageUrls(message).filter((rawUrl) => {
+    try {
+      const labels = new URL(rawUrl).hostname.toLowerCase().replace(/\.$/, "").split(".");
+      return labels.length >= 2 && DDL_PROVIDER_HOSTS.has(labels[labels.length - 2]);
+    } catch {
+      return false;
+    }
+  });
+}
+
 export async function ingestMessageLinks(message, options) {
   const outcomes = [];
   const titleHint = String(message?.message ?? message?.text ?? message?.caption ?? "")
     .slice(0, 1000);
-  for (const url of extractMessageUrls(message)) {
+  for (const url of extractDdlProviderUrls(message)) {
     try {
       outcomes.push({ url, result: await ingestChannelLink(url, { ...options, titleHint }) });
     } catch (error) {

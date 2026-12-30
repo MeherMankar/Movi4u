@@ -10,7 +10,7 @@ import { StringSession } from 'telegram/sessions/index.js';
 import { parsePrivateMessageLink, videoExtensionFor } from './importSupport.mjs';
 import { parseChannelInput } from './channelInput.mjs';
 import {
-  extractMessageUrls,
+  extractDdlProviderUrls,
   ingestMessageLinks,
   refreshMediaSources,
   refreshProviderLinks,
@@ -1367,7 +1367,7 @@ bot.on('channel_post', async (ctx) => {
     const filename = message.video?.file_name || message.document?.file_name || '';
     if (isCamOrTheaterPrint(message.caption, filename)) return;
 
-    const urls = extractMessageUrls(message);
+    const urls = extractDdlProviderUrls(message);
     if (urls.length) {
       const outcomes = await ingestMessageLinks(message, {
         apiBaseUrl: BOT_INGEST_API_BASE_URL,
@@ -2976,7 +2976,7 @@ bot.on('message', async (ctx, next) => {
   }
 
   const message = ctx.message;
-  const urls = extractMessageUrls(message);
+  const urls = extractDdlProviderUrls(message);
   const text = String(message.text ?? message.caption ?? '').trim();
   const entities = message.entities ?? message.caption_entities ?? [];
   const containsEmbeddedLink = entities.some((entity) =>
