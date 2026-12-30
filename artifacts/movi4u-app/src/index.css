@@ -1693,6 +1693,51 @@ button {
   border-radius: 12px;
 }
 
+.m4u-card--unindexed .m4u-card-poster-link,
+.m4u-card--unindexed .m4u-card-title {
+  cursor: default;
+}
+
+.m4u-unindexed-poster {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  place-items: center;
+  padding: 12px;
+  background: var(--catalog-raised);
+  color: var(--catalog-muted);
+  text-align: center;
+}
+
+.m4u-unindexed-poster span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  font-family: var(--font-display);
+  font-size: 15px;
+  line-height: 1.3;
+}
+
+.m4u-card--unindexed .m4u-card-source-pill.is-found {
+  border-color: rgba(var(--mov-accent-rgb), 0.48);
+  color: var(--mov-accent-ink);
+}
+
+.m4u-unindexed-action {
+  justify-content: center;
+  width: 100%;
+  min-height: 36px;
+  margin-top: 6px;
+}
+
+.m4u-unindexed-error {
+  margin: 0;
+  color: var(--mov-accent-ink);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
 .m4u-card.is-selected {
   outline: 2px solid var(--mov-accent);
   outline-offset: 4px;

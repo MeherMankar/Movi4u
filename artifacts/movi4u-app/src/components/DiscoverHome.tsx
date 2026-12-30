@@ -335,25 +335,35 @@ function TmdbPlaceholderCard({ item, onRequest, onSourcesFound }: {
         ? "Retry search"
         : "Find sources";
 
+  const sourceLabel = searchStatus === "found"
+    ? "Sources found"
+    : searchStatus === "searching"
+      ? "Searching…"
+      : searchStatus === "not_found"
+        ? "No sources"
+        : searchStatus === "error"
+          ? "Search failed"
+          : "Not indexed";
+
   return (
-    <article className="m4u-card m4u-card--unindexed" style={{ opacity: 0.65 }}>
+    <article className="m4u-card m4u-card--unindexed">
       <div className="m4u-card-media">
-        <div className="m4u-card-poster-link" style={{ cursor: "default" }}>
+        <div className="m4u-card-poster-link">
           {item.posterPath ? (
-            <img src={item.posterPath} alt={item.title} style={{ width: "100%", height: "100%", objectFit: "cover", borderRadius: "inherit" }} loading="lazy" />
+            <img src={item.posterPath} alt={item.title} className="m4u-poster-img" loading="lazy" />
           ) : (
-            <div style={{ width: "100%", height: "100%", background: "var(--surface-2, #222)", display: "flex", alignItems: "center", justifyContent: "center", borderRadius: "inherit" }}>
-              <span style={{ fontSize: 11, color: "var(--text-muted, #888)", textAlign: "center", padding: "0 8px" }}>{item.title}</span>
+            <div className="m4u-unindexed-poster">
+              <span>{item.title}</span>
             </div>
           )}
         </div>
-        <span className="m4u-card-source-pill" style={{ background: "var(--surface-3, #333)" }}>
-          {searchStatus === "found" ? "Sources found" : "No sources"}
+        <span className={`m4u-card-source-pill${searchStatus === "found" ? " is-found" : ""}`} aria-live="polite">
+          {sourceLabel}
         </span>
       </div>
       <div className="m4u-card-body">
         <h3>
-          <span className="m4u-card-title" style={{ cursor: "default" }}>{item.title}</span>
+          <span className="m4u-card-title">{item.title}</span>
         </h3>
         <div className="m4u-card-meta">
           <span>{item.mediaType === "tv" ? "Series" : "Movie"}</span>
@@ -363,14 +373,13 @@ function TmdbPlaceholderCard({ item, onRequest, onSourcesFound }: {
         </div>
         <button
           type="button"
-          className="m4u-btn-secondary"
-          style={{ marginTop: 6, fontSize: 11, padding: "3px 10px" }}
+          className="m4u-btn-secondary is-compact m4u-unindexed-action"
           disabled={searchStatus === "searching" || searchStatus === "found"}
           onClick={() => { void requestSources(); }}
         >
           {buttonLabel}
         </button>
-        {requestError && <p role="alert" style={{ fontSize: 11 }}>{requestError}</p>}
+        {requestError && <p className="m4u-unindexed-error" role="alert">{requestError}</p>}
       </div>
     </article>
   );
