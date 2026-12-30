@@ -42,6 +42,14 @@ import {
 } from './sourceMetadata.mjs';
 import { findTmdbApproval } from './tmdbApproval.mjs';
 import { persistRenewedSourceLink } from './sourceRefresh.mjs';
+import {
+  addSiteWatcher,
+  listSiteWatchers,
+  normalizeSiteWatchUrl,
+  removeSiteWatcher,
+  setSiteWatcherActive,
+  startSiteWatcherLoop,
+} from './siteWatcher.mjs';
 import { makeSignedCallback, parseSignedCallback, verifyCallbackPayload } from './callbackSecurity.mjs';
 import {
   registerChannel,
@@ -1081,9 +1089,87 @@ bot.command('help', async (ctx) => {
     `${OWNER_ID ? '/removecam — Preview and confirm removal of CAM/theatrical-print sources (owner)\n\n' : ''}` +
     `${OWNER_ID ? '/dl &lt;provider&gt; — Refresh all catalog links for a provider to direct links while retaining the original URLs (owner)\n\n' : ''}` +
     `${OWNER_ID ? '/refreshsources &lt;tmdbId&gt; — Re-fetch fresh DDL links for an existing catalog movie or series; reply to a catalog post to target it (owner)\n\n' : ''}` +
+    `${OWNER_ID ? '/watch &lt;site_url&gt; [minutes] — Auto-add new posts from a site to Movi4u (owner)\n/watch list|pause|resume|remove — Manage site watchers\n\n' : ''}` +
     `${OWNER_ID ? '/delete &lt;title|id|all&gt; — Preview and confirm deletion of a catalog item or the whole media catalog (owner)\n\n' : ''}` +
     `<i>Telegram file delivery is limited to active approved channels and private chats.</i>`,
     { parse_mode: 'HTML' }
+  );
+});
+
+bot.command('watch', async (ctx) => {
+  if (!OWNER_ID || String(ctx.from?.id) !== OWNER_ID || ctx.chat?.type !== 'private') {
+    return ctx.reply('This command is only available to the configured bot owner in a private chat.');
+  }
+
+  const args = String(ctx.match || '').trim().split(/\s+/).filter(Boolean);
+  let [normalizedAction = 'help', rawUrl, intervalText] = args;
+  normalizedAction = normalizedAction.toLowerCase();
+  if (normalizedAction !== 'add' &&
+      !['help', 'list', 'remove', 'pause', 'resume'].includes(normalizedAction)) {
+    intervalText = rawUrl;
+    rawUrl = normalizedAction;
+    normalizedAction = 'add';
+  }
+
+  if (normalizedAction === 'add') {
+    if (!rawUrl) {
+      return ctx.reply('Usage: /watch <site_url> [interval_minutes]');
+    }
+    try {
+      const interval = intervalText === undefined ? 10 : Number(intervalText);
+      const result = await addSiteWatcher(rawUrl, interval);
+      return ctx.reply(
+        `${result.created ? '✅ Added' : '🔄 Updated'} site watcher for ${result.siteUrl}. ` +
+        `New posts will be added to Movi4u every ${interval} minute(s); the current page is used as the initial baseline.`,
+      );
+    } catch (error) {
+      return ctx.reply(`Could not add watcher: ${error instanceof Error ? error.message : 'Unknown error'}`);
+    }
+  }
+
+  if (normalizedAction === 'list') {
+    try {
+      const watchers = await listSiteWatchers();
+      if (!watchers.length) return ctx.reply('No site watchers configured.');
+      const lines = watchers.map((watcher) => {
+        const status = watcher.active ? 'active' : 'paused';
+        const checkedAt = watcher.lastCheckedAt instanceof Date
+          ? watcher.lastCheckedAt.toISOString()
+          : 'not checked yet';
+        const error = watcher.lastError ? ` · last error: ${watcher.lastError}` : '';
+        return `${status} · ${watcher.siteUrl} · every ${watcher.intervalMinutes}m · checked ${checkedAt}${error}`;
+      });
+      return ctx.reply(lines.join('\n'));
+    } catch {
+      return ctx.reply('Could not read site watchers. Check MongoDB connectivity.');
+    }
+  }
+
+  if (['remove', 'pause', 'resume'].includes(normalizedAction)) {
+    if (!rawUrl) return ctx.reply(`Usage: /watch ${normalizedAction} <site_url>`);
+    try {
+      const siteUrl = normalizeSiteWatchUrl(rawUrl);
+      const changed = normalizedAction === 'remove'
+        ? await removeSiteWatcher(siteUrl)
+        : await setSiteWatcherActive(siteUrl, normalizedAction === 'resume');
+      return ctx.reply(
+        changed
+          ? `${normalizedAction === 'remove' ? 'Removed' : normalizedAction === 'pause' ? 'Paused' : 'Resumed'} ${siteUrl}.`
+          : `No watcher found for ${siteUrl}.`,
+      );
+    } catch (error) {
+      return ctx.reply(`Could not update watcher: ${error instanceof Error ? error.message : 'Unknown error'}`);
+    }
+  }
+
+  return ctx.reply(
+    'Site watcher commands:\n' +
+    '/watch <site_url> [minutes] (also: /watch add <site_url> [minutes])\n' +
+    '/watch list\n' +
+    '/watch pause <site_url>\n' +
+    '/watch resume <site_url>\n' +
+    '/watch remove <site_url>\n\n' +
+    'Add a site and interval directly; new posts are imported into Movi4u, not Telegram.',
   );
 });
 
@@ -3471,6 +3557,7 @@ const allBotCommands = [
   { command: 'import',         description: '📤 Import private-channel video (owner)' },
   { command: 'addmovie',       description: '➕ Add an authorized movie reference (owner)' },
   { command: 'save',           description: '📥 Index a direct URL (owner)' },
+  ...(OWNER_ID ? [{ command: 'watch', description: '👁 Manage site watchers (owner)' }] : []),
   { command: 'groupsettings',  description: '⚙️ Configure group settings' },
   { command: 'groupsearch',    description: '🔎 Configure group search' },
   { command: 'forcesub',       description: '📢 Configure force-subscription (owner)' },
@@ -3513,11 +3600,18 @@ bot.api.getUpdates = async (...args) => {
   }
 };
 const runner = run(bot, { runner: { silent: true } });
+const stopSiteWatcherLoop = startSiteWatcherLoop(async (post) => {
+  const mediaType = /\b(?:s\d{1,2}\s*e\d{1,2}|season\s+\d+|episode\s+\d+)\b/i.test(`${post.title} ${post.url}`)
+    ? 'tv'
+    : 'movie';
+  return ingestToSite(post.url, { mediaType });
+});
 
 let botShutdownStarted = false;
 async function shutdownBot(signal) {
   if (botShutdownStarted) return;
   botShutdownStarted = true;
+  stopSiteWatcherLoop();
   await runner.stop().catch((error) => console.error('[bot shutdown]', error?.message || error));
   if (userbotClientPromise) {
     await Promise.resolve(userbotClientPromise)

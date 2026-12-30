@@ -46,6 +46,8 @@ The combined Heroku dyno routes bot ingestion to its local API using Heroku's as
 
 Set `TELEGRAM_API_ID` and `TELEGRAM_API_HASH` only for files above 20 MB or historical indexing. For history backfills, also set `ENABLE_TELEGRAM_INDEXER=true` and sign in with `/login`. `TELEGRAM_SESSION_ENCRYPTION_KEY` is optional for a new setup because it falls back to `AUTH_SESSION_SECRET`; **keep its current value if an existing userbot session was encrypted with it**, or sign in again after changing/removing it. `UPLOAD_CHANNEL_ID`, `TELEGRAM_BOT_API_BASE_URL`, and `WATCHMODE_API_KEY` are feature-specific optional settings.
 
+The owner can manage site update watchers with `/watch <site_url> [minutes]` (default 10), `/watch list`, `/watch pause <site_url>`, `/watch resume <site_url>`, and `/watch remove <site_url>`. Production accepts HTTPS URLs directly and rejects local/private network destinations. Newly discovered post URLs are imported into Movi4u through the existing ingestion flow; watcher results are not sent to Telegram. Watchers run inside the bot process, so continuous polling requires an always-on dyno.
+
 Heroku supplies `PORT` and `NODE_ENV` at runtime; **remove any manually configured `PORT` variable** so the app binds to the dyno's assigned port. Locally the API port defaults to `8080`. `DEPLOYMENT_ENV` defaults from `NODE_ENV`. Vite uses build-only defaults for `PORT` and `BASE_PATH`, so the build does not depend on runtime dyno settings.
 
 ## Optional Telegram file streaming
