@@ -62,6 +62,16 @@ export function saveTitleFromUrl(rawUrl) {
   }
 }
 
+
+export function buildSaveTitleCandidates(inputUrl, bypass) {
+  return [
+    bypass?.fileName,
+    bypass?.title,
+    ...(bypass?.links || []).flatMap((link) => [link.fileName, link.name]),
+    saveTitleFromUrl(inputUrl),
+  ].filter((value) => typeof value === 'string' && value.trim());
+}
+
 export function mergeDuduxTitleMetadata(result, metadata) {
   if (!metadata?.title && !metadata?.fileName) return result;
   return {

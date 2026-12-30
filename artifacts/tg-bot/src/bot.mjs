@@ -37,7 +37,7 @@ import {
 } from './userbotSession.mjs';
 import { waitForTelegramSessionStartup } from '@workspace/db/telegramSessionStartup';
 import { parseFileName } from './fileParser.mjs';
-import { extractSaveTitle, extractSaveYear, mergeDuduxTitleMetadata, saveTitleFromUrl } from './saveTitle.mjs';
+import { buildSaveTitleCandidates, extractSaveTitle, extractSaveYear, mergeDuduxTitleMetadata } from './saveTitle.mjs';
 import {
   extractVideoContainer,
   extractVideoQuality,
@@ -2488,12 +2488,7 @@ async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, 
   }
 
   // ── 2. Auto-detect TMDB ───────────────────────────────────────────────────
-  const rawCandidates = [
-    saveTitleFromUrl(inputUrl),
-    bypass.fileName,
-    bypass.title,
-    ...bypass.links.flatMap((link) => [link.fileName, link.name]),
-  ].filter((value) => typeof value === 'string' && value.trim());
+  const rawCandidates = buildSaveTitleCandidates(inputUrl, bypass);
 
   const uniqueCandidates = [...new Set(rawCandidates)];
   let rawTitle = uniqueCandidates.find((candidate) => extractSaveTitle(candidate)) ?? null;
