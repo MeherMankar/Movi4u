@@ -195,6 +195,41 @@ test("franchise search starts one live search without per-title duplicate jobs",
   expect(onDemandRequests).toBe(0);
 });
 
+test("search shows TMDB matches when no titles are indexed yet", async ({ page }) => {
+  await page.route("**/api/auth/me", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ user: null }),
+  }));
+  await page.route("**/api/indexed-media*", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ results: [], page: 1, totalPages: 1, totalResults: 0 }),
+  }));
+  await page.route("**/api/catalog?*", async (route) => {
+    const type = new URL(route.request().url()).searchParams.get("type");
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        results: type === "movie"
+          ? [{ id: 123, title: "Hridayam", releaseDate: "2022-01-21", posterPath: "/hridayam.jpg" }]
+          : [],
+      }),
+    });
+  });
+  await page.route(/\/api\/fzsearch\?/, (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ status: "searching" }),
+  }));
+  await page.route(/\/api\/fzsearch\/status\?/, (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ status: "done" }),
+  }));
+
+  await page.goto("/?query=Hridayam");
+  await expect(page.locator(".m4u-card--unindexed")).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Find sources" })).toBeVisible();
+  await expect(page.getByText(/isn't available/)).toHaveCount(0);
+});
+
 test("Telegram source deep links open their original Telegram post", async ({ page }) => {
   await page.route("https://t.me/c/1234567890/42", (route) => route.fulfill({
     contentType: "text/html",

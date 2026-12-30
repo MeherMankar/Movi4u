@@ -773,7 +773,7 @@ export default function DiscoverHome() {
           </div>
         )}
 
-        {!loading && !error && catalog?.totalResults === 0 && (
+        {!loading && !error && catalog?.totalResults === 0 && tmdbSearchResults.length === 0 && (
           <div className="m4u-status-card">
             <strong>
               {query
@@ -816,7 +816,9 @@ export default function DiscoverHome() {
           </div>
         )}
 
-        {!loading && !error && catalog && catalog.results.length > 0 && (
+        {!loading && !error && catalog && (
+          catalog.results.length > 0 || (query && tmdbSearchResults.length > 0)
+        ) && (
           <>
             <div className="m4u-section-heading">
               <h2>
@@ -851,7 +853,10 @@ export default function DiscoverHome() {
               </div>
             )}
 
-            <div className="m4u-grid is-centered" aria-label="Indexed media catalog">
+            <div
+              className="m4u-grid is-centered"
+              aria-label={catalog.results.length > 0 ? "Indexed media catalog" : "Search results"}
+            >
               {catalog.results.map((item) => (
                 <CatalogCard key={item.id} item={item} />
               ))}
