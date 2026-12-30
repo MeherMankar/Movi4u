@@ -66,7 +66,7 @@ export function requiresProviderPageResolution(reference: string): boolean {
         "multiup", "multiup2", "goflix", "drivecloud", "filebee", "nexdrive",
         "uploadhub", "extralink",
       ].includes(labels[labels.length - 2])) ||
-      ["buzzheavier.com", "vikingfile.com", "nexdrive.fit", "nexdrive.beer"]
+      ["buzzheavier.com", "vikingfile.com", "nexdrive.fit", "nexdrive.beer", "howblogs.xyz"]
         .some((domain) => hostname === domain || hostname.endsWith(`.${domain}`))
     );
   } catch {

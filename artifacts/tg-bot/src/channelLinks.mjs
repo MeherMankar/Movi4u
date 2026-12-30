@@ -5,7 +5,7 @@ const DDL_PROVIDER_HOSTS = new Set([
   "gdflix", "gdtot", "gdshare", "gcloud", "filepress", "pressbee", "vifix",
   "dotflix", "dtflix", "eonmovies", "filesdl", "sharer", "toxcloud",
   "multiup", "multiup2", "goflix", "drivecloud", "filebee", "nexdrive",
-  "uploadhub", "extralink",
+  "uploadhub", "extralink", "howblogs",
 ]);
 
 export function resolveBotIngestApiBaseUrl(env = process.env) {

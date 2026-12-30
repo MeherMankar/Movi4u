@@ -199,12 +199,14 @@ test("selects only DDL provider pages from a mixed site and mirror post", () => 
       "Buzz Server https://fuckingfast.net/abc123",
       "Gofile https://gofile.io/d/abc123",
       "1080p https://hubcloud.mov/box/second",
+      "HowBlogs https://howblogs.xyz/link/abc123",
     ].join("\n"),
   };
 
   assert.deepEqual(extractDdlProviderUrls(message), [
     "https://hubcloud.mov/box/first",
     "https://hubcloud.mov/box/second",
+    "https://howblogs.xyz/link/abc123",
   ]);
 });
 

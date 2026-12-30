@@ -132,6 +132,31 @@ test("allows greenmotors.club to reach the configured bypass API", async () => {
   }
 });
 
+test("resolves public HowBlogs results pages locally before using fallback services", async () => {
+  const originalFetch = globalThis.fetch;
+  const requestUrls: string[] = [];
+  globalThis.fetch = (async (input) => {
+    requestUrls.push(String(input));
+    return new Response(
+      `<html><body><a href="https://new3.drivehub.dad/file/3960054&#10;">DriveHub</a></body></html>`,
+      { status: 200, headers: { "Content-Type": "text/html" } },
+    );
+  }) as typeof fetch;
+
+  try {
+    const result = await bypassUrl("https://howblogs.xyz/59b65f");
+    assert.equal(result.success, true);
+    if (!result.success) return;
+    assert.equal(result.service, "howblogs");
+    assert.deepEqual(result.links.map((link) => link.url), [
+      "https://new3.drivehub.dad/file/3960054",
+    ]);
+    assert.deepEqual(requestUrls, ["https://howblogs.xyz/59b65f"]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("reuses cached bypass results unless a force refresh is requested", async () => {
   const originalFetch = globalThis.fetch;
   let requestCount = 0;
@@ -242,11 +267,13 @@ test("validates bypass host labels for provider-wide refresh requests", () => {
   assert.equal(isSupportedBypassHostLabel("buzzheavier"), true);
   assert.equal(isSupportedBypassHostLabel("hubcdn"), true);
   assert.equal(isSupportedBypassHostLabel("movies4u"), true);
+  assert.equal(isSupportedBypassHostLabel("howblogs"), true);
   assert.equal(isSupportedBypassHostLabel("gplinks"), false);
   assert.equal(isSupportedBypassHostLabel("shortner"), false);
   assert.equal(isSupportedBypassHostLabel("earnlink"), false);
   assert.equal(isSupportedBypassHostLabel("example"), false);
   assert.equal(isBypassResolverUrl("https://www.vegamoviez.example/movie"), true);
+  assert.equal(isBypassResolverUrl("https://www.howblogs.xyz/link/example"), true);
   assert.equal(isBypassResolverUrl("https://cdn.example/video.mkv"), false);
 });
 

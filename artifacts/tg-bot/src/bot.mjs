@@ -2153,7 +2153,7 @@ const FZ_PRIMARY_HOST_LABELS = new Set([
   'skymovieshd', 'toonworld4all', 'vegamoviez', 'hdhub4u',
   'hdwebmovies', 'bollyflix', 'filmyfly', '4khdhub',
   'nexdrive', 'gdflix', 'hubcloud',
-  'movies4u', 'dudux',
+  'movies4u', 'dudux', 'howblogs',
 ]);
 
 function isFzPrimaryUrl(rawUrl) {
@@ -2585,7 +2585,7 @@ async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, 
       const bypassHosts = new Set([
         'akirabox', 'buzzheavier', 'devuploads', 'dotflix', 'drivehub', 'drivenext',
         'driveseed', 'filebee', 'filepress', 'filesdl', 'fuckingfast', 'gdflix', 'gdshare', 'gofile',
-        'hubcloud', 'hubdrive', 'nexdrive', 'oladrive', 'pixeldrain', 'terabox',
+        'hubcloud', 'hubdrive', 'howblogs', 'nexdrive', 'oladrive', 'pixeldrain', 'terabox',
         'tmbcloud', 'toxcloud', 'transfer', 'vcloud', 'vikingfile', 'wildshare', 'zdrive',
       ]);
       const hasMediaExtension = /\.(mkv|mp4|avi|mov|wmv|flv|webm|ts)(?:$|[?#])/i.test(url);

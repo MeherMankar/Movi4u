@@ -100,6 +100,7 @@ const BYPASS_SERVICE_HOST_LABELS = new Set([
   "hubcdn",
   "hubcloud",
   "hubdrive",
+  "howblogs",
   "katdrive",
   "katlinks",
   "kayoanime",

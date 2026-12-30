@@ -8,6 +8,7 @@ process.env.REDIS_URL = "";
 import { scrapeVegamoviez } from "./scrapers/vegamoviez";
 import { scrapeHblinks } from "./scrapers/hblinks";
 import { scrapeHubcloud } from "./scrapers/hubcloud";
+import { scrapeHowBlogs } from "./scrapers/howblogs";
 import { normalizeInlineSearchUrl, searchInlineSites } from "./inlineScraper";
 
 if (previousRedisUrl === undefined) delete process.env.REDIS_URL;
@@ -59,6 +60,39 @@ test("scrapeHblinks returns hubcloud links and skips internal/ad links", async (
     assert.equal(result.service, "hblinks");
     assert.equal(result.links.length, 2);
     assert.equal(result.links[0].url, "https://hubcloud.ist/drive/file1");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("scrapeHowBlogs extracts unique public provider links and ignores unrelated anchors", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(
+    `<html><body>
+<a href="https://new3.drivehub.dad/file/3960054&#10;">https://new3.drivehub.dad/file/3960054</a>
+<a href="https://new3.drivehub.dad/file/3960054">duplicate</a>
+<a href="https://hubcloud.mov/drive/3hsjll131aa2w2w">HubCloud</a>
+<a href="https://new3.multicloudlinks.com/view/vf85w7">MultiCloudLinks</a>
+<a href="https://dl1.drivenext.cfd/dl/jhq8663">DriveNext</a>
+<a href="https://gdflix.vip/file/XU34XuXv9Dgpjgn">GDFLIX</a>
+<a href="https://example.com/unrelated">Unrelated</a>
+<a href="https://drivehub.attacker.example/file/ignored">Spoofed host</a>
+</body></html>`,
+    { status: 200, headers: { "Content-Type": "text/html" } },
+  )) as typeof fetch;
+
+  try {
+    const result = await scrapeHowBlogs("https://howblogs.xyz/59b65f");
+    assert.equal(result.success, true);
+    if (!result.success) return;
+    assert.equal(result.service, "howblogs");
+    assert.deepEqual(result.links.map((link) => link.url), [
+      "https://new3.drivehub.dad/file/3960054",
+      "https://hubcloud.mov/drive/3hsjll131aa2w2w",
+      "https://new3.multicloudlinks.com/view/vf85w7",
+      "https://dl1.drivenext.cfd/dl/jhq8663",
+      "https://gdflix.vip/file/XU34XuXv9Dgpjgn",
+    ]);
   } finally {
     globalThis.fetch = originalFetch;
   }

@@ -9,6 +9,7 @@ import { scrapeExtraflix } from "./scrapers/extraflix";
 import { scrapeBollyflix } from "./scrapers/bollyflix";
 import { scrapeHdhub4u } from "./scrapers/hdhub4u";
 import { scrapeDrivehub } from "./scrapers/drivehub";
+import { scrapeHowBlogs } from "./scrapers/howblogs";
 import { cfFetch, cfFetchConfigured } from "./cfFetch";
 import type { FzSearchHit } from "./fzbypassClient";
 
@@ -25,6 +26,7 @@ const INLINE_SCRAPER_MAP: Record<string, (url: string) => Promise<BypassResponse
   extraflix: scrapeExtraflix,
   bollyflix: scrapeBollyflix,
   bollyflixapp: scrapeBollyflix,
+  howblogs: scrapeHowBlogs,
 };
 
 // CF-protected scrapers — only enabled when PROXY_URL is configured and wreq-js is available

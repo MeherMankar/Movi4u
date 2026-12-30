@@ -155,6 +155,8 @@ test("large Telegram Bot API files can use bot-token MTProto without a userbot s
 test("known file-host landing pages require bypass resolution", () => {
   assert.equal(requiresProviderPageResolution("https://buzzheavier.com/abc"), true);
   assert.equal(requiresProviderPageResolution("https://www.vikingfile.com/file/abc"), true);
+  assert.equal(requiresProviderPageResolution("https://howblogs.xyz/link/abc"), true);
+  assert.equal(requiresProviderPageResolution("https://www.howblogs.xyz/link/abc"), true);
   assert.equal(requiresProviderPageResolution("https://nexdrive.fit/abc"), true);
   assert.equal(requiresProviderPageResolution("https://filesdl.example/abc"), true);
   assert.equal(requiresProviderPageResolution("https://drivehub.example/abc"), true);
@@ -170,6 +172,7 @@ test("known file-host landing pages require bypass resolution", () => {
   assert.equal(requiresProviderPageResolution("https://example.com/movie.mkv"), false);
   assert.equal(requiresProviderPageResolution("https://buzzheavier.com.example.org/file"), false);
   assert.equal(requiresProviderPageResolution("https://filebee.example.org.attacker.net/file"), false);
+  assert.equal(requiresProviderPageResolution("https://howblogs.xyz.attacker.net/link/abc"), false);
 });
 
 test("direct adapter validates with a bounded Range GET", async () => {
