@@ -12,6 +12,7 @@ interface IndexedMedia {
   mediaType: "movie" | "tv";
   title: string;
   releaseYear: number | null;
+  posterPath?: string | null;
   overview: string;
   sourceCount: number;
 }
@@ -176,6 +177,7 @@ function CatalogCard({ item }: { item: IndexedMedia }) {
             mediaType={item.mediaType}
             releaseYear={item.releaseYear}
             tmdbId={item.tmdbId}
+            posterPath={item.posterPath ?? null}
           />
         </a>
 
