@@ -11,6 +11,17 @@ export interface SourceSearchResult {
   source: "inline" | "api" | "none";
 }
 
+export function titleSearchVariants(title: string): string[] {
+  const normalized = title.trim();
+  const variants = [normalized];
+  if (/\bramayana\b/i.test(normalized)) {
+    variants.push(normalized.replace(/\bramayana\b/gi, "Ramayan"));
+  } else if (/\bramayan\b/i.test(normalized)) {
+    variants.push(normalized.replace(/\bramayan\b/gi, "Ramayana"));
+  }
+  return [...new Set(variants.filter(Boolean))];
+}
+
 export async function searchInlineFirst(
   title: string,
   year?: string | number,
@@ -26,6 +37,15 @@ export async function searchInlineFirst(
   let localHits: Awaited<ReturnType<typeof searchInlineSites>> = [];
   try {
     localHits = await searchInlineSites(searchTitle, yearText || undefined);
+    if (!localHits.length) {
+      for (const variant of titleSearchVariants(searchTitle).slice(1)) {
+        const aliasHits = await searchInlineSites(variant, yearText || undefined);
+        if (aliasHits.length) {
+          localHits = aliasHits;
+          break;
+        }
+      }
+    }
   } catch (err) {
     logger.warn({ err, title }, "Built-in title scraper failed.");
   }
@@ -44,7 +64,16 @@ export async function searchInlineFirst(
     return { pages: inlinePages, source: inlinePages.length ? "inline" : "none" };
   }
 
-  const apiHits = await fzSearch(searchTitle, yearText || undefined, 10);
+  let apiHits = await fzSearch(searchTitle, yearText || undefined, 10);
+  if (!apiHits.length) {
+    for (const variant of titleSearchVariants(searchTitle).slice(1)) {
+      const aliasHits = await fzSearch(variant, yearText || undefined, 10);
+      if (aliasHits.length) {
+        apiHits = aliasHits;
+        break;
+      }
+    }
+  }
   const apiPages: FzBypassedResult[] = apiHits
     .filter((hit) => Boolean(hit.url))
     .map((hit) => ({

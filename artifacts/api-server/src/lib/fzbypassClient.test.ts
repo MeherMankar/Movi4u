@@ -17,3 +17,8 @@ test("normalizes punctuation and whitespace without losing the exact query", () 
   assert.ok(variants.every((variant) => variant.trim().length > 0));
   assert.ok(!variants.some((variant) => variant.includes("_")));
 });
+
+test("adds Ramayan and Ramayana spelling variants", () => {
+  assert.ok(buildFzSearchVariants("Ramayana").includes("ramayan"));
+  assert.ok(buildFzSearchVariants("Ramayan").includes("ramayana"));
+});

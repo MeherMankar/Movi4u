@@ -224,6 +224,11 @@ export function buildFzSearchVariants(title: string): string[] {
   if (!normalized) return [];
 
   const variants = [normalized];
+  if (/\bramayana\b/.test(normalized)) {
+    variants.push(normalized.replace(/\bramayana\b/g, "ramayan"));
+  } else if (/\bramayan\b/.test(normalized)) {
+    variants.push(normalized.replace(/\bramayan\b/g, "ramayana"));
+  }
   const compact = normalized.replace(/\s+/g, "");
   if (/^[a-z]{7,30}$/.test(compact)) {
     const splits = Array.from({ length: compact.length - 1 }, (_, index) => index + 1)
