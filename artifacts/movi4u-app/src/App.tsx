@@ -1171,6 +1171,10 @@ function CinePlayer(props: PlayerProps) {
         border-color: rgba(255, 255, 255, 0.4);
         background: rgba(10, 10, 12, 0.9);
       }
+      .movi-player-lock-btn:focus-visible {
+        outline: 2px solid var(--mov-accent-ink);
+        outline-offset: 2px;
+      }
       :host([data-controls-locked]) .movi-controls-bar {
         opacity: 1 !important;
         visibility: visible !important;

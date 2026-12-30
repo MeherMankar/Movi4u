@@ -324,7 +324,7 @@ function buildSignedIndexedKeyboard(items, ctx) {
     if (!id) continue;
     const year = item.releaseYear ? ` (${item.releaseYear})` : '';
     rows.push([{
-      text: `🎬 ${String(item.title || 'Untitled').slice(0, 52)}${year}`,
+      text: `${String(item.title || 'Untitled').slice(0, 52)}${year}`,
       callback_data: signed('idx', id, ctx),
     }]);
   }
@@ -374,10 +374,6 @@ async function cinemeta(type, imdbId) {
   }
 }
 
-function stars(vote) {
-  const rounded = Math.round(vote / 2);
-  return '⭐'.repeat(Math.min(Math.max(rounded, 0), 5)) || '—';
-}
 function genreNames(genres) {
   return genres?.length ? genres.map(g => g.name).join(', ') : 'N/A';
 }
@@ -402,15 +398,15 @@ function buildWatchButtons(mediaType, title, trailerUrl, infoUrl, { imdbId = '',
     ...(overview && { overview: overview.slice(0, 150) }),
   });
   const appUrl = `${MINI_APP_BASE}?${appParams.toString()}`;
-  buttons.push([{ text: '▶️  Watch Free — No Ads', url: appUrl }]);
+  buttons.push([{ text: 'Watch in Movi4u', url: appUrl }]);
 
   const bottomRow = [];
-  if (trailerUrl) bottomRow.push({ text: '🎞 Trailer', url: trailerUrl });
+  if (trailerUrl) bottomRow.push({ text: 'Trailer', url: trailerUrl });
   if (infoUrl) {
-    const label = infoUrl.includes('imdb.com') ? 'ℹ️ IMDB' : 'ℹ️ TMDB';
+    const label = infoUrl.includes('imdb.com') ? 'IMDb' : 'TMDB';
     bottomRow.push({ text: label, url: infoUrl });
   }
-  bottomRow.push({ text: '☕ Support', url: BUY_ME_A_COFFEE_URL });
+  bottomRow.push({ text: 'Support', url: BUY_ME_A_COFFEE_URL });
   if (bottomRow.length) buttons.push(bottomRow);
   return buttons;
 }
@@ -592,7 +588,7 @@ function buildMovieMessage(m, cineMeta) {
   const ratingNum = cineMeta?.imdbRating
     ? parseFloat(cineMeta.imdbRating)
     : (m?.vote_average || 0);
-  const ratingStr = ratingNum ? `${ratingNum.toFixed(1)}/10 ${stars(ratingNum)}` : 'N/A';
+  const ratingStr = ratingNum ? `${ratingNum.toFixed(1)}/10` : 'N/A';
   const director  = cineMeta?.director?.slice(0, 2).join(', ') || '';
   const cast      = cineMeta?.cast?.slice(0, 3).join(', ') || '';
   const overview  = truncate(cineMeta?.description || m?.overview || 'No overview available.', 200);
@@ -600,17 +596,15 @@ function buildMovieMessage(m, cineMeta) {
     ? cineMeta.genres.slice(0, 3).join(', ')
     : genreNames(m?.genres);
 
-  let msg = `🎬 <b>${h(title)}</b>`;
-  if (m?.original_title && m.original_title !== m.title) msg += ` <i>(${h(m.original_title)})</i>`;
-  if (year) msg += ` <i>(${year})</i>`;
-  msg += '\n';
-  if (m?.tagline) msg += `<i>${h(m.tagline)}</i>\n`;
-  msg += '\n';
-  msg += `⭐ <b>${h(ratingStr)}</b>  ⏱ ${h(runtime)}  🎭 ${h(genres)}\n`;
-  if (director) msg += `🎬 ${h(director)}`;
-  if (cast)     msg += `  ·  👥 ${h(cast)}`;
-  if (director || cast) msg += '\n';
-  msg += `\n📝 <i>${h(overview)}</i>`;
+  let msg = `<b>${h(title)}</b>`;
+  if (m?.original_title && m.original_title !== m.title) msg += ` (${h(m.original_title)})`;
+  if (year) msg += ` · ${year}`;
+  if (m?.tagline) msg += `\n${h(m.tagline)}`;
+  msg += `\n\n<b>Rating:</b> ${h(ratingStr)} · <b>Runtime:</b> ${h(runtime)}`;
+  msg += `\n<b>Genres:</b> ${h(genres)}`;
+  if (director) msg += `\n<b>Director:</b> ${h(director)}`;
+  if (cast) msg += `\n<b>Cast:</b> ${h(cast)}`;
+  msg += `\n\n${h(overview)}`;
   return msg;
 }
 
@@ -623,7 +617,7 @@ function buildSeriesMessage(s, cineMeta) {
   const ratingNum = cineMeta?.imdbRating
     ? parseFloat(cineMeta.imdbRating)
     : (s?.vote_average || 0);
-  const ratingStr = ratingNum ? `${ratingNum.toFixed(1)}/10 ${stars(ratingNum)}` : 'N/A';
+  const ratingStr = ratingNum ? `${ratingNum.toFixed(1)}/10` : 'N/A';
   const creator = cineMeta?.director?.slice(0, 2).join(', ')
                 || s?.created_by?.slice(0, 2).map(c => c?.name).filter(Boolean).join(', ') || '';
   const cast    = cineMeta?.cast?.slice(0, 3).join(', ') || '';
@@ -632,20 +626,15 @@ function buildSeriesMessage(s, cineMeta) {
     ? cineMeta.genres.slice(0, 3).join(', ')
     : genreNames(s?.genres);
 
-  let msg = `📺 <b>${h(title)}</b>`;
-  if (s?.original_name && s.original_name !== s.name) msg += ` <i>(${h(s.original_name)})</i>`;
-  if (year) msg += ` <i>(${year})</i>`;
-  msg += '\n';
-  if (s?.tagline) msg += `<i>${h(s.tagline)}</i>\n`;
-  msg += '\n';
-  const meta = [seasons, eps, s?.status].filter(Boolean).join('  ·  ');
-  msg += `⭐ <b>${h(ratingStr)}</b>`;
-  if (meta) msg += `  📦 ${h(meta)}`;
-  msg += `  🎭 ${h(genres)}\n`;
-  if (creator) msg += `✍️ ${h(creator)}`;
-  if (cast)    msg += `  ·  👥 ${h(cast)}`;
-  if (creator || cast) msg += '\n';
-  msg += `\n📝 <i>${h(overview)}</i>`;
+  let msg = `<b>${h(title)}</b>`;
+  if (s?.original_name && s.original_name !== s.name) msg += ` (${h(s.original_name)})`;
+  const meta = [year, seasons, eps, s?.status].filter(Boolean).join(' · ');
+  if (meta) msg += `\n${h(meta)}`;
+  if (s?.tagline) msg += `\n${h(s.tagline)}`;
+  msg += `\n\n<b>Rating:</b> ${h(ratingStr)}\n<b>Genres:</b> ${h(genres)}`;
+  if (creator) msg += `\n<b>Created by:</b> ${h(creator)}`;
+  if (cast) msg += `\n<b>Cast:</b> ${h(cast)}`;
+  msg += `\n\n${h(overview)}`;
   return msg;
 }
 
@@ -1057,8 +1046,6 @@ async function handleRandom(chatId) {
 // ── Commands ──────────────────────────────────────────────────────────────────
 bot.command('start', async (ctx) => {
   const param = ctx.match?.trim();
-  const userId = ctx.from?.id;
-  const name   = h(ctx.from?.first_name || 'there');
 
   if (param?.startsWith('indexed_')) {
     await sendIndexedMediaDetail(ctx, param.slice('indexed_'.length));
@@ -1066,13 +1053,13 @@ bot.command('start', async (ctx) => {
   }
 
   await ctx.reply(
-    `🎬 <b>Hey ${name}, welcome to Movi4u!</b>\n\n` +
-    `This bot is for authorized movie/series indexing and opening the Movi4u website.\n\n` +
-    `Use /search &lt;title&gt; to find indexed files, /help for commands, or /web to open the website. The owner can also send videos privately when upload storage is configured.`,
+    `<b>Movi4u</b>\n` +
+    `Search indexed movies and series, then watch in the web app. In private chat, you can also receive files from active approved channels.\n\n` +
+    `Use /search &lt;title&gt; or /help.`,
     {
       parse_mode: 'HTML',
       reply_markup: {
-        inline_keyboard: [[{ text: '🌐 Open Movi4u', url: MINI_APP_BASE }]],
+        inline_keyboard: [[{ text: 'Open Movi4u', url: MINI_APP_BASE }]],
       },
     }
   );
@@ -1080,21 +1067,27 @@ bot.command('start', async (ctx) => {
 
 bot.command('help', async (ctx) => {
   await ctx.reply(
-    `🎬 <b>Movi4u — Help</b>\n\n` +
-    `/search &lt;title&gt; — Search indexed titles; open in a private chat to receive files from approved channels\n` +
-    `The owner can send supported videos privately when UPLOAD_CHANNEL_ID is configured\n` +
-    `/web — Open Movi4u in a browser\n\n` +
-    `/scan — Re-index approved channels\n` +
-    `/sync — Queue new messages from approved channels\n` +
-    `/scanstatus — Show scan progress\n` +
-    `/stopscan — Cancel queued scans\n\n` +
-    `${OWNER_ID ? '/account — Show the connected Telegram account (owner only)\n/login [qr|sms] — Connect your Telegram account (owner only)\n/logout — Disconnect the userbot account\n/save &lt;url&gt; [movie|tv] [quality] [lang] — Bypass a link &amp; add it to the library; forwarded posts with embedded links are also supported\n/addmovie &lt;private post link&gt; | &lt;title&gt; — Add an authorized video reference\n/import &lt;approved channel link&gt; — Queue its history, including supported videos and external links\n/import &lt;private post link&gt; | &lt;title&gt; — Import one private-channel video\n/channels — List accessible chats and approval status (owner)\n/addchannel — Start approval; then forward a post or send a channel link, username, or ID\n/removechannel -1001234567890 — Remove a channel from automatic scanning (owner)\n\n' : ''}` +
-    `${OWNER_ID ? '/removeunknown — Preview and confirm removal of catalog items without a valid TMDB ID (owner)\n\n' : ''}` +
-    `${OWNER_ID ? '/removecam — Preview and confirm removal of CAM/theatrical-print sources (owner)\n\n' : ''}` +
-    `${OWNER_ID ? '/dl &lt;provider&gt; — Refresh all catalog links for a provider to direct links while retaining the original URLs (owner)\n\n' : ''}` +
-    `${OWNER_ID ? '/refreshsources &lt;tmdbId&gt; — Re-fetch fresh DDL links for an existing catalog movie or series; reply to a catalog post to target it (owner)\n\n' : ''}` +
-    `${OWNER_ID ? '/watch &lt;site_url&gt; [minutes] — Auto-add new posts from a site to Movi4u (owner)\n/watch list|pause|resume|remove — Manage site watchers\n\n' : ''}` +
-    `${OWNER_ID ? '/delete &lt;title|id|all&gt; — Preview and confirm deletion of a catalog item or the whole media catalog (owner)\n\n' : ''}` +
+    `<b>Movi4u commands</b>\n\n` +
+    `<b>Search</b>\n` +
+    `/search &lt;title&gt; — Find indexed movies and series\n` +
+    `/filters — Choose search filters\n` +
+    `/parts — Find multipart titles\n` +
+    `/web — Open the web app\n\n` +
+    `${OWNER_ID ? `<b>Owner tools</b>\n` +
+      `/login [qr|sms], /account, /logout, /cancel — Manage the Telegram account\n` +
+      `/save &lt;url&gt; [movie|tv] [quality] [lang] — Add a supported link\n` +
+      `/addmovie &lt;private post link&gt; | &lt;title&gt; — Add an authorized video\n` +
+      `/import &lt;approved channel link&gt; — Queue channel history\n` +
+      `/import &lt;private post link&gt; | &lt;title&gt; — Import one video\n` +
+      `/channels, /addchannel, /removechannel — Manage approved channels\n` +
+      `/scan, /sync, /scanstatus, /stopscan — Manage history scans (optional userbot)\n` +
+      `/watch &lt;site_url&gt; [minutes] — Add a site to monitor\n` +
+      `/watch list|pause|resume|remove — Manage site watchers\n` +
+      `/dl &lt;provider&gt;, /refreshsources &lt;tmdbId&gt; — Refresh source links\n` +
+      `/removeunknown — Review unverified catalog items\n` +
+      `/removecam — Review theatrical-print sources\n` +
+      `/delete &lt;title|id|all&gt; — Preview and confirm catalog deletion\n\n` : ''}` +
+    `${OWNER_ID ? 'The owner can send videos privately when upload storage is configured.\n\n' : ''}` +
     `<i>Telegram file delivery is limited to active approved channels and private chats.</i>`,
     { parse_mode: 'HTML' }
   );
@@ -3640,35 +3633,35 @@ bot.catch((err) => {
 });
 
 const allBotCommands = [
-  { command: 'start',          description: '▶️ Start Movi4u' },
-  { command: 'help',           description: '❓ How to use Movi4u' },
-  { command: 'web',            description: '🌐 Open Movi4u in a browser' },
-  { command: 'search',         description: '🔎 Search indexed media' },
-  { command: 'parts',          description: '🧩 Inspect multipart releases' },
-  { command: 'filters',        description: '🎛️ Choose search filters' },
-  { command: 'login',          description: '🔐 Connect Telegram account (owner)' },
-  { command: 'account',        description: '👤 Show connected Telegram account (owner)' },
-  { command: 'cancel',         description: '✖️ Cancel pending owner operation' },
-  { command: 'logout',         description: '🚪 Disconnect Telegram account (owner)' },
-  { command: 'channels',       description: '📡 List indexed channels (owner)' },
-  { command: 'addchannel',     description: '➕ Approve a channel (owner)' },
-  { command: 'removechannel',  description: '➖ Remove an approved channel (owner)' },
-  { command: 'removeunknown',  description: '🗑️ Remove unverified catalog items (owner)' },
-  { command: 'delete',         description: '🗑️ Delete a catalog item or clear the catalog (owner)' },
-  { command: 'removecam',      description: '🎬 Remove CAM/theatrical-print sources (owner)' },
-  { command: 'removecamrip',   description: '🎬 Remove CAM/theatrical-print sources alias (owner)' },
-  { command: 'scan',           description: '🔄 Start indexing scan (owner)' },
-  { command: 'sync',           description: '🔄 Queue new channel messages (owner)' },
-  { command: 'scanstatus',     description: '📊 Show scan progress (owner)' },
-  { command: 'stopscan',       description: '🛑 Stop indexing scan (owner)' },
-  { command: 'jobs',           description: '📋 View indexing jobs (owner)' },
-  { command: 'import',         description: '📤 Import private-channel video (owner)' },
-  { command: 'addmovie',       description: '➕ Add an authorized movie reference (owner)' },
-  { command: 'save',           description: '📥 Index a direct URL (owner)' },
-  ...(OWNER_ID ? [{ command: 'watch', description: '👁 Manage site watchers (owner)' }] : []),
-  { command: 'groupsettings',  description: '⚙️ Configure group settings' },
-  { command: 'groupsearch',    description: '🔎 Configure group search' },
-  { command: 'forcesub',       description: '📢 Configure force-subscription (owner)' },
+  { command: 'start',          description: 'Start Movi4u' },
+  { command: 'help',           description: 'How to use Movi4u' },
+  { command: 'web',            description: 'Open Movi4u in a browser' },
+  { command: 'search',         description: 'Search indexed media' },
+  { command: 'parts',          description: 'Inspect multipart releases' },
+  { command: 'filters',        description: 'Choose search filters' },
+  { command: 'login',          description: 'Connect Telegram account (owner)' },
+  { command: 'account',        description: 'Show connected Telegram account (owner)' },
+  { command: 'cancel',         description: 'Cancel pending owner operation' },
+  { command: 'logout',         description: 'Disconnect Telegram account (owner)' },
+  { command: 'channels',       description: 'List indexed channels (owner)' },
+  { command: 'addchannel',     description: 'Approve a channel (owner)' },
+  { command: 'removechannel',  description: 'Remove an approved channel (owner)' },
+  { command: 'removeunknown',  description: 'Remove unverified catalog items (owner)' },
+  { command: 'delete',         description: 'Delete a catalog item or clear the catalog (owner)' },
+  { command: 'removecam',      description: 'Remove CAM/theatrical-print sources (owner)' },
+  { command: 'removecamrip',   description: 'Remove CAM/theatrical-print sources alias (owner)' },
+  { command: 'scan',           description: 'Start indexing scan (owner)' },
+  { command: 'sync',           description: 'Queue new channel messages (owner)' },
+  { command: 'scanstatus',     description: 'Show scan progress (owner)' },
+  { command: 'stopscan',       description: 'Stop indexing scan (owner)' },
+  { command: 'jobs',           description: 'View indexing jobs (owner)' },
+  { command: 'import',         description: 'Import private-channel video (owner)' },
+  { command: 'addmovie',       description: 'Add an authorized movie reference (owner)' },
+  { command: 'save',           description: 'Index a direct URL (owner)' },
+  ...(OWNER_ID ? [{ command: 'watch', description: 'Manage site watchers (owner)' }] : []),
+  { command: 'groupsettings',  description: 'Configure group settings' },
+  { command: 'groupsearch',    description: 'Configure group search' },
+  { command: 'forcesub',       description: 'Configure force-subscription (owner)' },
 ];
 
 async function registerBotCommands() {
