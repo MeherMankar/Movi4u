@@ -632,6 +632,84 @@ test("P2P boost can be stopped and destroys its torrent client", async ({ page }
   await expect.poll(() => page.evaluate(() => (window as Window & { p2pDestroyCount: number }).p2pDestroyCount)).toBe(2);
 });
 
+test("direct playback retries the same source through its authorized stream relay", async ({ page }) => {
+  let playbackRequests = 0;
+  await page.route("**/api/auth/me", (route) => route.fulfill({
+    status: 401,
+    contentType: "application/json",
+    body: JSON.stringify({ error: "Authentication required." }),
+  }));
+  await page.route("**/api/media/by-tmdb/453395/movie", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({
+      media: { id: "media-453395" },
+      sources: [{
+        id: "source-1",
+        provider: "direct",
+        sourceType: "direct_https",
+        quality: "720p",
+        resolution: "720p",
+        supportsStreaming: true,
+      }],
+    }),
+  }));
+  await page.route("**/api/media/media-453395/playback", async (route) => {
+    playbackRequests += 1;
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        playbackToken: "test-token",
+        playbackType: "direct",
+        provider: "direct",
+        sourceId: "source-1",
+        streamUrl: "/api/playback/media-453395/stream/source-1?token=test-token",
+        directPlay: {
+          url: "https://dummy-video.invalid/test.mp4",
+          mimeType: "video/mp4",
+          supportsRange: true,
+        },
+        mimeType: "video/mp4",
+      }),
+    });
+  });
+  await page.route("https://dummy-video.invalid/test.mp4", (route) => route.fulfill({
+    status: 200,
+    contentType: "video/mp4",
+    body: Buffer.from([0, 1, 2, 3]),
+  }));
+  await page.route("**/api/playback/media-453395/stream/**", (route) => route.fulfill({
+    status: 200,
+    contentType: "video/mp4",
+    body: Buffer.from([0, 1, 2, 3]),
+  }));
+
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto("/?type=movie&id=453395&title=Test%20Video");
+
+  const player = page.locator("movi-player.cine-media-player");
+  await expect(player).toBeVisible();
+  await expect(player.locator(":scope > source")).toHaveAttribute("src", "https://dummy-video.invalid/test.mp4");
+  await expect.poll(() => playbackRequests).toBe(1);
+  await player.evaluate((element) => {
+    element.dispatchEvent(new CustomEvent("errordisplay", {
+      bubbles: true,
+      composed: true,
+      detail: {
+        title: "Access Expired",
+        message: "The link is no longer valid.",
+        canRetry: true,
+        canTrySoftware: false,
+      },
+    }));
+  });
+
+  await expect(player.locator(":scope > source")).toHaveAttribute(
+    "src",
+    /\/api\/playback\/media-453395\/stream\/source-1\?token=test-token$/,
+  );
+  expect(playbackRequests).toBe(1);
+});
+
 test("HLS playback selects an adaptive engine for segmented streams", async ({ page }) => {
   let vidlinkRequests = 0;
   await page.route("**/api/auth/me", (route) => route.fulfill({

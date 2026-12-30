@@ -1544,6 +1544,22 @@ function CinePlayer(props: PlayerProps) {
       return;
     }
 
+    const activeRelayFallback = qualityRenditions.find((rendition) =>
+      rendition.source.id === activeSourceId &&
+      rendition.fallbackSrc &&
+      !relayFallbackAttemptedSourceIdsRef.current.has(rendition.source.id)
+    );
+    if (activeRelayFallback?.fallbackSrc) {
+      relayFallbackAttemptedSourceIdsRef.current.add(activeRelayFallback.source.id);
+      onRegisteredSourceRelayFallback(
+        [activeRelayFallback.source.id],
+        activeRelayFallback.fallbackSrc,
+      );
+      setPlaybackError(false);
+      console.warn('Direct playback failed; retrying the selected source through the API stream relay.');
+      return;
+    }
+
     if (
       activeRegisteredSource &&
       !expiredLinkRefreshAttemptedRef.current.has(activeRegisteredSource.id) &&
@@ -1551,33 +1567,6 @@ function CinePlayer(props: PlayerProps) {
     ) {
       handleSourcePlaybackError();
       return;
-    }
-
-    const relayFallbacks = qualityRenditions.filter((rendition) =>
-      rendition.fallbackSrc &&
-      !relayFallbackAttemptedSourceIdsRef.current.has(rendition.source.id)
-    );
-    if (relayFallbacks.length) {
-      const activeFallback = relayFallbacks.find((rendition) =>
-        rendition.source.id === activeSourceId
-      ) || relayFallbacks[0];
-      const fallbackSrc = activeFallback.fallbackSrc;
-      if (fallbackSrc) {
-        for (const rendition of qualityRenditions) {
-          if (rendition.fallbackSrc) {
-            relayFallbackAttemptedSourceIdsRef.current.add(rendition.source.id);
-          }
-        }
-        onRegisteredSourceRelayFallback(
-          qualityRenditions
-            .filter((rendition) => rendition.fallbackSrc)
-            .map((rendition) => rendition.source.id),
-          fallbackSrc,
-        );
-        setPlaybackError(false);
-        console.warn('Direct playback failed; retrying authorized sources through the API stream relay.');
-        return;
-      }
     }
 
     handleSourcePlaybackError();
