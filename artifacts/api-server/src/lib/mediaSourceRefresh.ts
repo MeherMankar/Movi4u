@@ -85,6 +85,21 @@ export function sourceReferenceForResolvedLink(originUrl: string, link: BypassLi
   return link.resolverPageUrl || link.url;
 }
 
+export function resolveSourceFileSize(
+  linkSize: string | undefined,
+  fileSizeHint: string | null | undefined,
+  validatedSize: unknown,
+): number | null {
+  const reportedSize = parseReportedFileSize(linkSize) ??
+    parseReportedFileSize(fileSizeHint ?? undefined);
+  if (reportedSize) return reportedSize;
+  return typeof validatedSize === "number" &&
+    Number.isSafeInteger(validatedSize) &&
+    validatedSize > 0
+    ? validatedSize
+    : null;
+}
+
 export function sourceBelongsToMedia(source: Record<string, unknown>, mediaId: string): boolean {
   return String(source.mediaId ?? "") === mediaId;
 }
@@ -169,6 +184,12 @@ export async function saveResolvedSources({
       continue;
     }
 
+    const checked = resolvedSourcesByUrl.get(link.url);
+    if (!checked) {
+      skippedSources.push({ url: link.url, reason: "Direct media validation result is missing." });
+      continue;
+    }
+
     const sourceReference = sourceReferenceForResolvedLink(originUrl, link);
     const existing = await findMediaSourceByReference("direct", sourceReference);
     if (existing && !sourceBelongsToMedia(existing, mediaId)) {
@@ -180,17 +201,16 @@ export async function saveResolvedSources({
     }
     const resolution = extractVideoQuality(link.quality, link.fileName, link.name, fileName ?? undefined);
     const qualityLabel = link.quality || resolution || qualityHint || null;
-    const fileSize = parseReportedFileSize(link.size) ?? parseReportedFileSize(fileSizeHint ?? undefined);
+    const fileSize = resolveSourceFileSize(
+      link.size,
+      fileSizeHint,
+      checked.source.metadata.fileSize,
+    );
     const originalFilename = link.fileName ||
       (link.name && extractVideoContainer(link.name) ? link.name : undefined) ||
       (fileName && extractVideoContainer(fileName) ? fileName : undefined) ||
       null;
     const container = extractVideoContainer(originalFilename ?? undefined, link.name);
-    const checked = resolvedSourcesByUrl.get(link.url);
-    if (!checked) {
-      skippedSources.push({ url: link.url, reason: "Direct media validation result is missing." });
-      continue;
-    }
     const streamCheck = {
       status: checked.status,
       supportsStreaming: checked.status === "available",
