@@ -279,19 +279,19 @@ function estimatedSourceBandwidth(
   return 800_000;
 }
 
-function resetForcedAdaptiveQualityPreference(): void {
-  const migrationKey = "movi4u:quality-auto-default-v1";
+function applyAdaptiveQualityDefault(): void {
+  const migrationKey = "movi4u:quality-auto-default-v2";
   try {
     if (window.localStorage.getItem(migrationKey) === null) {
-      window.localStorage.setItem("movi:quality-auto", "0");
+      window.localStorage.setItem("movi:quality-auto", "1");
       window.localStorage.setItem(migrationKey, "1");
     }
   } catch (error) {
-    console.warn("Could not reset the forced adaptive quality preference.", error);
+    console.warn("Could not set adaptive quality as the default preference.", error);
   }
 }
 
-resetForcedAdaptiveQualityPreference();
+applyAdaptiveQualityDefault();
 
 async function authorizeRegisteredSource(
   resolvedMediaId: string,
