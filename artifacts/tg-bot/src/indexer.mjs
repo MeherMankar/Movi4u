@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { TelegramClient } from "telegram";
 import { StringSession } from "telegram/sessions/index.js";
 import { videoExtensionFor } from "./importSupport.mjs";
-import { extractDdlProviderUrls, ingestChannelLink } from "./channelLinks.mjs";
+import { ingestMessageLinks } from "./channelLinks.mjs";
 import { parseFileName, semanticKey } from "./fileParser.mjs";
 import { findTmdbApproval, TmdbLookupError } from "./tmdbApproval.mjs";
 import { isCamOrTheaterPrint } from "./sourceMetadata.mjs";
@@ -205,26 +205,20 @@ async function scanJob(job) {
       if (hasBlockedReleaseTag) {
         console.log(`[indexer] skipped cam/theatrical-print release in ${chatId}:${messageId}`);
       } else {
-        for (const url of extractDdlProviderUrls(message)) {
-          try {
-            const result = await ingestChannelLink(url, {
-              apiBaseUrl,
-              botIngestKey,
-              titleHint: message.message || "",
-            });
-            if (result.skipped) {
-              console.warn(`[indexer] skipped unapproved link in ${chatId}:${messageId}: ${result.reason}`);
-            } else {
-              discovered++;
-              console.log(
-                `[indexer] sent channel link from ${chatId}:${messageId} to bypass (${result.bypassService}; ${result.title})`,
-              );
-            }
-          } catch (error) {
+        const outcomes = await ingestMessageLinks(message, { apiBaseUrl, botIngestKey });
+        for (const outcome of outcomes) {
+          if (outcome.error) {
             failed++;
             retryableLinkFailures++;
             console.error(
-              `[indexer] link ingest failed for ${chatId}:${messageId}: ${error?.message || "Unknown error"}`,
+              `[indexer] link ingest failed for ${chatId}:${messageId}: ${outcome.error}`,
+            );
+          } else if (outcome.result?.skipped) {
+            console.warn(`[indexer] skipped unapproved link in ${chatId}:${messageId}: ${outcome.result.reason}`);
+          } else if (outcome.result) {
+            discovered++;
+            console.log(
+              `[indexer] sent channel link from ${chatId}:${messageId} to bypass (${outcome.result.bypassService}; ${outcome.result.title})`,
             );
           }
         }

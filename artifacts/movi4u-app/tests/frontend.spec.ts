@@ -143,6 +143,53 @@ test("catalog pages use five complete seven-card rows", async ({ page }) => {
   expect(Math.abs(layout.lastRowCenter - layout.gridCenter)).toBeLessThan(2);
 });
 
+test("franchise search starts one live search without per-title duplicate jobs", async ({ page }) => {
+  let liveSearchRequests = 0;
+  let onDemandRequests = 0;
+  await page.route("**/api/auth/me", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ user: null }),
+  }));
+  await page.route("**/api/indexed-media*", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({
+      results: [{ id: "batman-2022", tmdbId: 414906, mediaType: "movie", title: "The Batman", releaseYear: 2022, overview: "", sourceCount: 1 }],
+      page: 1,
+      totalPages: 1,
+      totalResults: 1,
+    }),
+  }));
+  await page.route("**/api/catalog?*", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({
+      results: [
+        { id: 1, title: "Batman", releaseDate: "1989-06-23", posterPath: null },
+        { id: 2, title: "Batman Begins", releaseDate: "2005-06-15", posterPath: null },
+        { id: 3, title: "The Batman", releaseDate: "2022-03-04", posterPath: null },
+      ],
+    }),
+  }));
+  await page.route("**/api/fzsearch?*", (route) => {
+    liveSearchRequests++;
+    return route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({ status: "searching" }),
+    });
+  });
+  await page.route("**/api/on-demand?*", (route) => {
+    onDemandRequests++;
+    return route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({ status: "searching", jobId: "test-job" }),
+    });
+  });
+
+  await page.goto("/?query=Batman");
+  await expect(page.getByRole("heading", { name: 'Results for "Batman"' })).toBeVisible({ timeout: 2000 });
+  await expect.poll(() => liveSearchRequests).toBe(1);
+  expect(onDemandRequests).toBe(0);
+});
+
 test("Telegram source deep links open their original Telegram post", async ({ page }) => {
   await page.route("https://t.me/c/1234567890/42", (route) => route.fulfill({
     contentType: "text/html",

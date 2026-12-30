@@ -205,9 +205,23 @@ function CatalogCard({ item }: { item: IndexedMedia }) {
 
 function TmdbPlaceholderCard({ item, onRequest }: {
   item: { id: number; title: string; releaseYear: number | null; mediaType: string; posterPath: string | null };
-  onRequest: () => void;
+  onRequest: () => Promise<void>;
 }) {
   const [requested, setRequested] = useState(false);
+  const [requestError, setRequestError] = useState("");
+
+  async function requestSources() {
+    setRequested(true);
+    setRequestError("");
+    try {
+      await onRequest();
+    } catch (error) {
+      console.warn("Could not start source search.", error);
+      setRequested(false);
+      setRequestError("Could not start the search. Please try again.");
+    }
+  }
+
   return (
     <article className="m4u-card m4u-card--unindexed" style={{ opacity: 0.65 }}>
       <div className="m4u-card-media">
@@ -239,10 +253,11 @@ function TmdbPlaceholderCard({ item, onRequest }: {
           className="m4u-btn-secondary"
           style={{ marginTop: 6, fontSize: 11, padding: "3px 10px" }}
           disabled={requested}
-          onClick={() => { setRequested(true); onRequest(); }}
+          onClick={() => { void requestSources(); }}
         >
           {requested ? "Searching…" : "Find sources"}
         </button>
+        {requestError && <p role="alert" style={{ fontSize: 11 }}>{requestError}</p>}
       </div>
     </article>
   );
@@ -287,21 +302,61 @@ export default function DiscoverHome() {
         if (!response.ok) throw new Error("Indexed media unavailable.");
         let data = await response.json() as IndexedResponse;
         if (query && (data.totalResults ?? 0) === 0) {
-          for (const fallbackQuery of buildFallbackSearchQueries(query)) {
-            const fallbackParams = new URLSearchParams(params);
-            fallbackParams.set("query", fallbackQuery);
-            const fallbackResponse = await fetch(`/api/indexed-media?${fallbackParams.toString()}`, {
-              signal: controller.signal,
-            });
-            if (!fallbackResponse.ok) continue;
-            const fallbackData = await fallbackResponse.json() as IndexedResponse;
-            if ((fallbackData.totalResults ?? 0) > 0) {
-              data = fallbackData;
-              break;
+          const fallbackQueries = buildFallbackSearchQueries(query);
+          const fallbackResults: IndexedResponse[] = [];
+          for (let index = 0; index < fallbackQueries.length; index += 4) {
+            const batch = fallbackQueries.slice(index, index + 4);
+            const batchResults = await Promise.all(batch.map(async (fallbackQuery) => {
+              const fallbackParams = new URLSearchParams(params);
+              fallbackParams.set("query", fallbackQuery);
+              try {
+                const fallbackResponse = await fetch(`/api/indexed-media?${fallbackParams.toString()}`, {
+                  signal: controller.signal,
+                });
+                if (!fallbackResponse.ok) return null;
+                const fallbackData = await fallbackResponse.json() as IndexedResponse;
+                return (fallbackData.totalResults ?? 0) > 0 ? fallbackData : null;
+              } catch {
+                return null;
+              }
+            }));
+            fallbackResults.push(...batchResults.filter((result): result is IndexedResponse => result !== null));
+          }
+          if (fallbackResults.length) {
+            const merged = new Map<string, IndexedMedia>();
+            for (const fallbackData of fallbackResults) {
+              for (const item of fallbackData.results ?? []) merged.set(item.id, item);
             }
+            const first = fallbackResults[0];
+            const totalResults = Math.max(merged.size, ...fallbackResults.map((result) => result.totalResults ?? 0));
+            data = {
+              ...first,
+              results: [...merged.values()].slice(0, Number(params.get("limit")) || 35),
+              totalResults,
+              totalPages: Math.max(
+                ...fallbackResults.map((result) => result.totalPages ?? 1),
+                Math.ceil(totalResults / (Number(params.get("limit")) || 35)),
+              ),
+            };
           }
         }
         setCatalog(data);
+        setLoading(false);
+
+        const qWords = query.toLowerCase().split(/\s+/).filter((word) => word.length > 2);
+        const matchingResults = (data.results ?? []).filter((item) => {
+          const title = item.title.toLowerCase();
+          return qWords.length > 0 && qWords.filter((word) => title.includes(word)).length / qWords.length >= 0.6;
+        });
+        const shouldEnrich = Boolean(
+          query &&
+          page === 1 &&
+          (matchingResults.length === 0 || qWords.length <= 2),
+        );
+        if (shouldEnrich) {
+          setOnDemandStatus("searching");
+          setOnDemandTitle(query);
+        }
 
         const catalogSearchQueries = [query, ...buildFallbackSearchQueries(query)].slice(0, 4);
         async function fetchCatalogSearchResults(mediaType: string, pageNumber: number) {
@@ -347,6 +402,61 @@ export default function DiscoverHome() {
           return { results: [...merged.values()] };
         }
 
+        const fzSearchPromise = shouldEnrich
+          ? (async (): Promise<"found" | null> => {
+              const resolvedMediaType = type || "movie";
+              const yearParam = filters.year ? `&year=${filters.year}` : "";
+              const fzRes = await fetch(
+                `/api/fzsearch?query=${encodeURIComponent(query)}&type=${resolvedMediaType}${yearParam}`,
+                { signal: controller.signal },
+              );
+              if (!fzRes.ok) return null;
+              const fzData = await fzRes.json() as { status: string };
+              if (fzData.status === "not_configured") return null;
+
+              let matchCount = 0;
+              let lastMatchTotal = 0;
+              let stableRounds = 0;
+              for (let attempt = 0; attempt < 45; attempt++) {
+                await new Promise<void>((resolve) => setTimeout(resolve, 4000));
+                if (controller.signal.aborted) return null;
+                let pollResponse: Response;
+                try {
+                  pollResponse = await fetch(`/api/indexed-media?${params.toString()}`, {
+                    signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]),
+                  });
+                } catch {
+                  if (controller.signal.aborted) return null;
+                  continue;
+                }
+                if (!pollResponse.ok) continue;
+                const pollData = await pollResponse.json() as IndexedResponse;
+                const matchingCount = (pollData.results ?? []).filter((item) => {
+                  const title = item.title.toLowerCase();
+                  return qWords.length > 0 &&
+                    qWords.filter((word) => title.includes(word)).length / qWords.length >= 0.6;
+                }).length;
+                if (matchingCount > 0) {
+                  setCatalog(pollData);
+                  matchCount = matchingCount;
+                  if (matchingCount === lastMatchTotal) {
+                    stableRounds++;
+                    if (stableRounds >= 2) return "found";
+                  } else {
+                    stableRounds = 0;
+                    lastMatchTotal = matchingCount;
+                  }
+                }
+              }
+              return matchCount > 0 ? "found" : null;
+            })().catch((error) => {
+              if (!controller.signal.aborted) {
+                console.warn("Live catalog search failed.", error);
+              }
+              return null;
+            })
+          : null;
+
         // Also fetch TMDB results for the query and show films not yet indexed
         if (query && page === 1 && !controller.signal.aborted) {
           const resolvedType = type || "movie";
@@ -377,147 +487,10 @@ export default function DiscoverHome() {
           }
         }
 
-        // On-demand fetch: fire when catalog results don't cover the full scope
-        // of the query. This handles:
-        //   1. Zero catalog results — obvious miss
-        //   2. Partial results — e.g. "avengers" finds only the 2026 film but
-        //      the 2012/2015/2018/2019 films haven't been ingested yet
-        if (query && page === 1 && !controller.signal.aborted) {
-          const qWords = query.toLowerCase().split(/\s+/).filter(w => w.length > 2);
-          const matchingResults = (data.results ?? []).filter(item => {
-            const t = item.title.toLowerCase();
-            return qWords.length > 0 && qWords.filter(w => t.includes(w)).length / qWords.length >= 0.6;
-          });
-          const catalogHasMatch = matchingResults.length > 0;
-          // Always enrich for short queries (franchise/series searches like "avengers", "batman")
-          // — there are always more films than what's currently indexed.
-          // For longer specific queries, only enrich if no match found.
-          const looksLikeFranchise = qWords.length <= 2;
-          const shouldEnrich = !catalogHasMatch || looksLikeFranchise;
-
-          if (shouldEnrich) {
-            setOnDemandStatus("searching");
-            setOnDemandTitle(query);
-            try {
-              // Run TMDB on-demand path AND FZBypassBot direct search in parallel.
-              // Use whichever finds sources first.
-              const resolvedMediaType = type || "movie";
-              const yearParam = filters.year ? `&year=${filters.year}` : "";
-
-              // Path A: TMDB → trigger fzsearch+on-demand for ALL matching results
-              // This handles franchise searches like "avengers" — enqueue each film
-              const tmdbPath = (async () => {
-                const tmdbData = await fetchCatalogSearchResults(resolvedMediaType, 1);
-                let hits = tmdbData.results ?? [];
-                // For franchise searches with many results, also fetch page 2
-                if (hits.length >= 15 && looksLikeFranchise) {
-                  const page2Data = await fetchCatalogSearchResults(resolvedMediaType, 2);
-                  hits = [...hits, ...(page2Data.results ?? [])];
-                }
-                if (hits.length === 0 && !type) {
-                  const tvData = await fetchCatalogSearchResults("tv", 1);
-                  hits = tvData.results ?? [];
-                }
-                if (!hits.length) return null;
-                // Take up to 15 results — both missing AND already-in-catalog
-                // so we always enrich with more sources from all sites
-                const toEnrich = hits.slice(0, 15);
-                // Fire on-demand for all missing results in parallel (fire-and-forget)
-                let anyFound = false;
-                await Promise.allSettled(toEnrich.map(async (hit) => {
-                  if (controller.signal.aborted) return;
-                  const resolvedType = type || (hit.name && !hit.title ? "tv" : "movie");
-                  const year = hit.releaseDate?.slice(0, 4) ?? "";
-                  const hitTitle = hit.title ?? hit.name ?? query;
-                  // Fire /api/on-demand (TMDB-id-based lookup)
-                  const onDemandRes = await fetch(
-                    `/api/on-demand?tmdbId=${hit.id}&type=${resolvedType}&title=${encodeURIComponent(hitTitle)}&year=${year}`,
-                    { signal: controller.signal },
-                  );
-                  const odData = await onDemandRes.json() as { status: string };
-                  if (odData.status === "found") anyFound = true;
-                  // Also fire /api/fzsearch (runs full runSearchJob with all inline scrapers)
-                  void fetch(
-                    `/api/fzsearch?query=${encodeURIComponent(hitTitle)}&year=${year}&type=${resolvedType}`,
-                    { signal: controller.signal },
-                  ).catch(() => {});
-                }));
-                return anyFound ? "found" : null;
-              })();
-
-              // Path B: VexoraBypassBot /search direct — fires immediately,
-              // then polls indexed-media until results appear (background job).
-              const fzPath = (async () => {
-                const fzRes = await fetch(
-                  `/api/fzsearch?query=${encodeURIComponent(query)}&type=${resolvedMediaType}${yearParam}`,
-                  { signal: controller.signal },
-                );
-                if (!fzRes.ok) return null;
-                const fzData = await fzRes.json() as { status: string };
-                if (fzData.status === "not_configured") return null;
-
-                // Poll indexed-media every 4s for up to 300s while the background job runs.
-                // Keep polling for a few extra rounds after the first match so parallel
-                // ingest jobs for other films in the same franchise finish too.
-                let matchCount = 0;
-                let lastMatchTotal = 0;
-                let stableRounds = 0;
-                for (let attempt = 0; attempt < 75; attempt++) {
-                  await new Promise<void>(resolve => setTimeout(resolve, 4000));
-                  if (controller.signal.aborted) return null;
-                  const pollRes = await fetch(`/api/indexed-media?${params.toString()}`, { signal: controller.signal });
-                  if (!pollRes.ok) continue;
-                  const pollData = await pollRes.json() as IndexedResponse;
-                  const qWords = query.toLowerCase().split(/\s+/).filter(w => w.length > 2);
-                  const matchingCount = (pollData.results ?? []).filter(item => {
-                    const t = item.title.toLowerCase();
-                    return qWords.length > 0 && qWords.filter(w => t.includes(w)).length / qWords.length >= 0.6;
-                  }).length;
-                  if (matchingCount > 0) {
-                    // Found at least one match — update the UI immediately
-                    setCatalog(pollData);
-                    matchCount = matchingCount;
-                    // Keep polling until count stabilises (no new films added for 2 consecutive rounds)
-                    if (matchingCount === lastMatchTotal) {
-                      stableRounds++;
-                      if (stableRounds >= 2) return "found";
-                    } else {
-                      stableRounds = 0;
-                      lastMatchTotal = matchingCount;
-                    }
-                  }
-                }
-                return matchCount > 0 ? "found" : null;
-              })();
-
-              // Wait for both; show found if either succeeds
-              const [tmdbResult, fzResult] = await Promise.all([
-                tmdbPath.catch(() => null),
-                fzPath.catch(() => null),
-              ]);
-
-              if (tmdbResult === "found" || fzResult === "found") {
-                setOnDemandStatus("found");
-                // Do a final refresh after a short delay to catch any late-finishing jobs
-                if (!controller.signal.aborted) {
-                  await new Promise<void>(resolve => setTimeout(resolve, 3000));
-                  if (!controller.signal.aborted) {
-                    const refreshRes = await fetch(`/api/indexed-media?${params.toString()}`, { signal: controller.signal });
-                    if (refreshRes.ok) setCatalog(await refreshRes.json());
-                  }
-                  // One more refresh 8s later for slow ingest jobs
-                  await new Promise<void>(resolve => setTimeout(resolve, 8000));
-                  if (!controller.signal.aborted) {
-                    const refreshRes2 = await fetch(`/api/indexed-media?${params.toString()}`, { signal: controller.signal });
-                    if (refreshRes2.ok) setCatalog(await refreshRes2.json());
-                  }
-                }
-              } else {
-                setOnDemandStatus("not_found");
-              }
-            } catch {
-              if (!controller.signal.aborted) setOnDemandStatus("not_found");
-            }
+        if (fzSearchPromise) {
+          const searchResult = await fzSearchPromise;
+          if (!controller.signal.aborted) {
+            setOnDemandStatus(searchResult === "found" ? "found" : "not_found");
           }
         }
       } catch (cause) {
@@ -851,11 +824,17 @@ export default function DiscoverHome() {
               ))}
               {/* TMDB results not yet indexed — shown as placeholders */}
               {query && tmdbSearchResults.map((item) => (
-                <TmdbPlaceholderCard key={`tmdb-${item.id}`} item={item} onRequest={() => {
+                <TmdbPlaceholderCard key={`tmdb-${item.id}`} item={item} onRequest={async () => {
                   const t = type || item.mediaType || "movie";
                   const y = item.releaseYear ? String(item.releaseYear) : "";
-                  void fetch(`/api/on-demand?tmdbId=${item.id}&type=${t}&title=${encodeURIComponent(item.title)}&year=${y}`);
-                  void fetch(`/api/fzsearch?query=${encodeURIComponent(item.title)}&year=${y}&type=${t}`);
+                  const response = await fetch(
+                    `/api/on-demand?tmdbId=${item.id}&type=${t}&title=${encodeURIComponent(item.title)}&year=${y}`,
+                  );
+                  if (!response.ok) throw new Error(`Source search request failed (${response.status}).`);
+                  const result = await response.json() as { status?: string };
+                  if (result.status !== "searching" && result.status !== "found") {
+                    throw new Error("Source search could not be started.");
+                  }
                 }} />
               ))}
             </div>

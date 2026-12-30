@@ -97,21 +97,33 @@ export function extractDdlProviderUrls(message) {
   });
 }
 
+async function mapWithConcurrency(items, concurrency, mapper) {
+  const results = new Array(items.length);
+  let nextIndex = 0;
+  const workerCount = Math.min(concurrency, items.length);
+  await Promise.all(Array.from({ length: workerCount }, async () => {
+    while (true) {
+      const index = nextIndex++;
+      if (index >= items.length) return;
+      results[index] = await mapper(items[index], index);
+    }
+  }));
+  return results;
+}
+
 export async function ingestMessageLinks(message, options) {
-  const outcomes = [];
   const titleHint = String(message?.message ?? message?.text ?? message?.caption ?? "")
     .slice(0, 1000);
-  for (const url of extractDdlProviderUrls(message)) {
+  return mapWithConcurrency(extractDdlProviderUrls(message), 2, async (url) => {
     try {
-      outcomes.push({ url, result: await ingestChannelLink(url, { ...options, titleHint }) });
+      return { url, result: await ingestChannelLink(url, { ...options, titleHint }) };
     } catch (error) {
-      outcomes.push({
+      return {
         url,
         error: error instanceof Error ? error.message : String(error || "Unknown error"),
-      });
+      };
     }
-  }
-  return outcomes;
+  });
 }
 
 export async function ingestChannelLink(

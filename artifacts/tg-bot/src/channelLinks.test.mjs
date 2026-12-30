@@ -246,6 +246,35 @@ test("sends only DDL provider links in a message to the authenticated API", asyn
   assert.ok(outcomes.every((outcome) => outcome.result?.title === "Movie"));
 });
 
+test("ingests provider links with bounded concurrency while preserving their order", async () => {
+  const urls = [
+    "https://hubcloud.example/one",
+    "https://drivehub.example/two",
+    "https://hubdrive.example/three",
+    "https://appdrive.example/four",
+  ];
+  let activeRequests = 0;
+  let maxActiveRequests = 0;
+  const outcomes = await ingestMessageLinks({ text: urls.join("\n") }, {
+    apiBaseUrl: "http://127.0.0.1:8080/api",
+    botIngestKey: "test-key",
+    fetchImpl: async (url) => {
+      activeRequests++;
+      maxActiveRequests = Math.max(maxActiveRequests, activeRequests);
+      await new Promise((resolve) => setTimeout(resolve, url.includes("/one") ? 15 : 2));
+      activeRequests--;
+      return {
+        ok: true,
+        status: 201,
+        json: async () => ({ media: { title: "Movie" } }),
+      };
+    },
+  });
+
+  assert.equal(maxActiveRequests, 2);
+  assert.deepEqual(outcomes.map((outcome) => outcome.url), urls);
+});
+
 test("treats unsupported links as skipped and retries server failures", async () => {
   const skipped = await ingestChannelLink("https://unsupported.example", {
     apiBaseUrl: "http://localhost:8080/api",
