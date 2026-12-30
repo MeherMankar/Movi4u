@@ -62,7 +62,7 @@ import {
 } from "@workspace/db/mongo";
 import { bypassUrl, type BypassLink } from "../lib/bypassClient";
 import { resolveBypassLinks } from "../lib/bypassResolution";
-import { saveResolvedSources } from "../lib/mediaSourceRefresh";
+import { refreshMediaSources, saveResolvedSources } from "../lib/mediaSourceRefresh";
 import { optionalAuth, requireAuth, requireOwner, type AuthenticatedRequest } from "../lib/auth";
 import { createPlaybackToken, getPlaybackSessionTtlSeconds } from "../lib/playbackToken";
 import { createHash, randomUUID } from "node:crypto";
@@ -949,7 +949,6 @@ router.post("/media/:id/refresh-links", refreshLinksLimiter, optionalAuth, async
   const sources = await getMediaSourcesByMediaId(mediaId);
   const directSources = sources.filter((source) =>
     source.provider === "direct" &&
-    source.isActive !== false &&
     (typeof source.originUrl === "string" || typeof source.sourceReference === "string")
   );
   const references = [...new Set(directSources
@@ -972,6 +971,7 @@ router.post("/media/:id/refresh-links", refreshLinksLimiter, optionalAuth, async
       (typeof source.originUrl === "string" && source.originUrl.trim() === reference) ||
       (typeof source.sourceReference === "string" && source.sourceReference.trim() === reference)
     );
+    const savedIds = new Set<string>();
     try {
       const bypassResult = await bypassUrl(reference, { force: true });
       if (!bypassResult.success || !bypassResult.links.length) {
@@ -1004,6 +1004,9 @@ router.post("/media/:id/refresh-links", refreshLinksLimiter, optionalAuth, async
           language: null,
           isSeries: media.mediaType === "tv",
         });
+        for (const source of outcome.saved) {
+          savedIds.add(String(source.id));
+        }
         resolved += outcome.saved.length;
         refreshed += 1;
         if (bypassResolution.failed.length) {
@@ -1021,14 +1024,26 @@ router.post("/media/:id/refresh-links", refreshLinksLimiter, optionalAuth, async
         reason: error instanceof Error ? error.message : "Could not refresh this link.",
       });
     }
-    await Promise.all(matchedSources.map((source) =>
-      updateMediaSource(String(source.id), {
-        isActive: false,
-        isAvailable: false,
-        status: "unavailable",
-        isResolvedDdl: false,
-      })
-    ));
+    if (savedIds.size > 0) {
+      await Promise.all(matchedSources
+        .filter((source) => !savedIds.has(String(source.id)))
+        .map((source) =>
+          updateMediaSource(String(source.id), {
+            isActive: false,
+            isAvailable: false,
+            status: "unavailable",
+            isResolvedDdl: false,
+          })
+        ));
+    }
+  }
+  try {
+    await refreshMediaSources({ identifier: mediaId, force: true });
+  } catch (error) {
+    failures.push({
+      url: "title-search",
+      reason: error instanceof Error ? error.message : "Could not search all sites for this title.",
+    });
   }
   res.json({ mediaId, references: references.length, refreshed, resolved, failed, failures: failures.slice(0, 20) });
 });

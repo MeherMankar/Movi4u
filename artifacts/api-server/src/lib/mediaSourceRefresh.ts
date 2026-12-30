@@ -130,7 +130,10 @@ export async function saveResolvedSources({
   const adapter = new DirectMediaAdapter();
   const savedSources: SavedSourceEntry[] = [];
   const skippedSources: SkippedSourceEntry[] = failedLinks;
-  const resolvedSourcesByUrl = new Map(resolved.map(({ link, validation }) => [link.url, validation.source]));
+  const resolvedSourcesByUrl = new Map(resolved.map(({ link, validation }) => [
+    link.url,
+    { source: validation.source, status: validation.status },
+  ]));
 
   for (const link of links) {
     if (!adapter.canResolve(link.url)) {
@@ -147,20 +150,23 @@ export async function saveResolvedSources({
       (fileName && extractVideoContainer(fileName) ? fileName : undefined) ||
       null;
     const container = extractVideoContainer(originalFilename ?? undefined, link.name);
-    const checkedSource = resolvedSourcesByUrl.get(link.url);
-    if (!checkedSource) {
+    const checked = resolvedSourcesByUrl.get(link.url);
+    if (!checked) {
       skippedSources.push({ url: link.url, reason: "Direct media validation result is missing." });
       continue;
     }
     const streamCheck = {
-      status: "available",
-      supportsStreaming: true,
-      mimeType: checkedSource.mimeType ?? null,
-      supportsRange: checkedSource.supportsRange,
+      status: checked.status,
+      supportsStreaming: checked.status === "available",
+      mimeType: checked.source.mimeType ?? null,
+      supportsRange: checked.source.supportsRange,
     };
 
     if (existing) {
       const changes: Record<string, unknown> = {};
+      changes.isActive = true;
+      changes.isAvailable = true;
+      changes.isResolvedDdl = true;
       if (!existing.originUrl && originUrl) changes.originUrl = originUrl;
       if (qualityLabel && existing.quality !== qualityLabel) changes.quality = qualityLabel;
       if (resolution && existing.resolution !== resolution) changes.resolution = resolution;
@@ -212,11 +218,13 @@ export async function saveResolvedSources({
           link.url,
           {
             originUrl: equivalent.originUrl || originUrl,
+            isActive: true,
             isAvailable: true,
-            supportsStreaming: true,
+            isResolvedDdl: true,
+            supportsStreaming: streamCheck.supportsStreaming,
             supportsRange: streamCheck.supportsRange,
             mimeType: streamCheck.mimeType,
-            status: "available",
+            status: streamCheck.status,
             expiresAt: parseCdnExpiresAt(link.url) ?? null,
             lastCheckedAt: new Date(),
           },
@@ -381,11 +389,11 @@ export async function refreshMediaSources({
   for (const page of pagesFound) {
     const pageUrl = typeof page.page_url === "string" ? page.page_url : "";
     const links = Array.isArray(page.links) ? page.links.filter((url): url is string => typeof url === "string" && url.length > 0) : [];
-    if (!page.ok || !pageUrl || !links.length) {
+    if (!pageUrl) {
       failed += 1;
       failedReasons.push({
         url: pageUrl,
-        reason: page.error || "FZBypass did not resolve any direct links for this page.",
+        reason: page.error || "FZBypass did not return a page URL.",
       });
       continue;
     }
@@ -396,10 +404,15 @@ export async function refreshMediaSources({
           Boolean(entry) && typeof entry.url === "string" && typeof entry.label === "string")
         .map((entry) => [entry.url, entry.label]),
     );
-    const initialLinks: BypassLink[] = links.map((url) => ({
-      url,
-      name: labels.get(url),
-    }));
+    const initialLinks: BypassLink[] = page.ok && links.length
+      ? links.map((url) => ({
+          url,
+          name: labels.get(url),
+        }))
+      : [{
+          url: pageUrl,
+          name: typeof page.title === "string" ? page.title : undefined,
+        }];
 
     const bypassResolution = await resolveBypassLinks(initialLinks, {
       bypass: (candidateUrl) => bypassUrl(candidateUrl, { force }),
