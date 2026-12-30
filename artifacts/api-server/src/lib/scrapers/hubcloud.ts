@@ -28,6 +28,23 @@ function labelFromHost(href: string): string {
   }
 }
 
+function pageTitle(html: string): string | undefined {
+  const match = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(html);
+  if (!match) return undefined;
+  return match[1]
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&quot;/gi, "\"")
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .trim() || undefined;
+}
+
+function isMediaFileName(value: string | undefined): value is string {
+  return Boolean(value && /\.(?:mkv|mp4|avi|mov|wmv|flv|webm|ts)(?:$|[?#])/i.test(value));
+}
+
 export async function scrapeHubcloud(url: string): Promise<BypassResponse> {
   // Rewrite known alias hostnames to hubcloud.ist
   let requestUrl = url;
@@ -114,8 +131,10 @@ export async function scrapeHubcloud(url: string): Promise<BypassResponse> {
     return { success: false, error: "hubcloud: token expired", errorCode: "hubcloud_token_expired" };
   }
 
-  const titleMatch = /<title[^>]*>([^<]+)/i.exec(step2Html);
-  const fileName = titleMatch ? titleMatch[1].trim() : undefined;
+  const initialPageTitle = pageTitle(step1Html);
+  const fileName = isMediaFileName(initialPageTitle)
+    ? initialPageTitle
+    : pageTitle(step2Html) ?? initialPageTitle;
 
   const links: BypassLink[] = [];
   const seen = new Set<string>();

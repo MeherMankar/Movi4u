@@ -7,6 +7,7 @@ process.env.REDIS_URL = "";
 
 import { scrapeVegamoviez } from "./scrapers/vegamoviez";
 import { scrapeHblinks } from "./scrapers/hblinks";
+import { scrapeHubcloud } from "./scrapers/hubcloud";
 import { normalizeInlineSearchUrl, searchInlineSites } from "./inlineScraper";
 
 if (previousRedisUrl === undefined) delete process.env.REDIS_URL;
@@ -58,6 +59,30 @@ test("scrapeHblinks returns hubcloud links and skips internal/ad links", async (
     assert.equal(result.service, "hblinks");
     assert.equal(result.links.length, 2);
     assert.equal(result.links[0].url, "https://hubcloud.ist/drive/file1");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("scrapeHubcloud uses the initial page's media filename for TMDB metadata", async () => {
+  const originalFetch = globalThis.fetch;
+  let requestCount = 0;
+  globalThis.fetch = (async () => {
+    requestCount += 1;
+    const body = requestCount === 1
+      ? `<html><head><title>Test.Film.2024.1080p.mkv</title></head><body>
+<script>var url = "https://gamerxyt.com/hubcloud.php?id=123";</script></body></html>`
+      : `<html><head><title>Download links</title></head><body>
+<a href="https://cdn.example/test-film.mkv">Download [FSL]</a></body></html>`;
+    return new Response(body, { status: 200, headers: { "Content-Type": "text/html" } });
+  }) as typeof fetch;
+
+  try {
+    const result = await scrapeHubcloud("https://hubcloud.mov/box/test");
+    assert.equal(result.success, true);
+    if (!result.success) return;
+    assert.equal(result.fileName, "Test.Film.2024.1080p.mkv");
+    assert.equal(result.links[0].fileName, "Test.Film.2024.1080p.mkv");
   } finally {
     globalThis.fetch = originalFetch;
   }
