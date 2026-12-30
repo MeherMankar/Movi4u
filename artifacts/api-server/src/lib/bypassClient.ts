@@ -571,7 +571,124 @@ async function bypassMultiCloudLinks(rawUrl: string, opts: BypassOptions = {}): 
   };
 }
 
+const DUDUX_HOST_LABELS = new Set(["dudux"]);
+
+function isDuduxUrl(rawUrl: string): boolean {
+  try {
+    const labels = new URL(rawUrl).hostname.toLowerCase().replace(/\.$/, "").split(".");
+    return labels.length >= 2 && DUDUX_HOST_LABELS.has(labels[labels.length - 2]);
+  } catch {
+    return false;
+  }
+}
+
+async function bypassDudux(rawUrl: string, opts: BypassOptions = {}): Promise<BypassResponse> {
+  let pageUrl: URL;
+  try {
+    pageUrl = new URL(rawUrl);
+  } catch {
+    return { success: false, error: "Invalid Dudux URL.", errorCode: "dudux_error" };
+  }
+
+  const segment = pageUrl.pathname.split("/").filter(Boolean).at(-1);
+  if (!segment) {
+    return { success: false, error: "Dudux post ID is missing.", errorCode: "dudux_error" };
+  }
+
+  let post: Record<string, unknown>;
+  try {
+    const postResponse = await fetch(`${pageUrl.origin}/api/posts/${encodeURIComponent(segment)}`, {
+      headers: { Accept: "application/json", "User-Agent": "Movi4uBot/1.0" },
+      signal: opts.signal ?? AbortSignal.timeout(20_000),
+    });
+    if (!postResponse.ok) {
+      return {
+        success: false,
+        error: `Dudux post lookup returned HTTP ${postResponse.status}.`,
+        errorCode: "dudux_post_error",
+      };
+    }
+    post = await postResponse.json() as Record<string, unknown>;
+  } catch (error) {
+    return {
+      success: false,
+      error: `Dudux post lookup failed: ${(error as Error).message}`,
+      errorCode: "dudux_post_error",
+    };
+  }
+
+  const title = typeof post.title === "string" ? post.title : undefined;
+  const rawFiles = Array.isArray(post.files) ? post.files : [];
+  const links: BypassLink[] = [];
+
+  for (const rawFile of rawFiles) {
+    if (!rawFile || typeof rawFile !== "object") continue;
+    const file = rawFile as Record<string, unknown>;
+    const fileId = typeof file.id === "string" ? file.id : "";
+    const downloadName = typeof file.downloadName === "string" ? file.downloadName : undefined;
+    if (!fileId) continue;
+
+    const mirror = file.hasR2Mirror === true
+      ? "r2"
+      : file.hasPhotosMirror === true
+        ? "photos"
+        : "";
+    if (!mirror) continue;
+
+    try {
+      const downloadResponse = await fetch(`${pageUrl.origin}/api/downloads`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          Origin: pageUrl.origin,
+          Referer: pageUrl.toString(),
+          "User-Agent": "Mozilla/5.0 (compatible; Movi4uBot/1.0)",
+        },
+        body: JSON.stringify({ fileId, mirror }),
+        signal: opts.signal ?? AbortSignal.timeout(20_000),
+      });
+      if (!downloadResponse.ok) continue;
+      const download = await downloadResponse.json() as { url?: unknown; expiresAt?: unknown };
+      if (typeof download.url !== "string") continue;
+      links.push({
+        url: download.url,
+        name: downloadName,
+        fileName: downloadName,
+        size: typeof file.sizeBytes === "string" ? file.sizeBytes : undefined,
+        quality: (downloadName?.match(/\b(?:2160p|1440p|1080p|720p|480p|360p|4k)\b/i)?.[0]),
+      });
+    } catch {
+      continue;
+    }
+  }
+
+  if (!links.length) {
+    return {
+      success: false,
+      error: "Dudux did not return any playable download links.",
+      errorCode: "dudux_no_links",
+    };
+  }
+
+  return {
+    success: true,
+    service: "dudux",
+    title,
+    fileName: title,
+    links,
+    executionTime: "",
+  };
+}
+
 async function bypassUrlUncached(url: string, opts: BypassOptions = {}): Promise<BypassResponse> {
+  // Dudux exposes a public post/file API and a signed download mint endpoint.
+  if (isDuduxUrl(url)) {
+    const native = await bypassDudux(url, opts);
+    if (native.success) return native;
+    console.warn(`[bypassClient] native Dudux resolver failed, falling through: ${native.error}`);
+  }
+
   // ── MultiCloudLinks native scraper ─
   if (isMultiCloudLinksUrl(url)) {
     const native = await bypassMultiCloudLinks(url, opts);

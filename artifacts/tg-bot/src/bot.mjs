@@ -2228,6 +2228,64 @@ async function callFzBypassApi(url) {
 /**
  * Call the bypass API and return resolved links.
  */
+async function callDuduxNative(rawUrl, signal = AbortSignal.timeout(20000)) {
+  try {
+    const pageUrl = new URL(rawUrl);
+    const segment = pageUrl.pathname.split('/').filter(Boolean).at(-1);
+    if (!segment) return null;
+    const postResponse = await fetch(`${pageUrl.origin}/api/posts/${encodeURIComponent(segment)}`, {
+      headers: { Accept: 'application/json', 'User-Agent': 'Movi4uBot/1.0' },
+      signal,
+    });
+    if (!postResponse.ok) return null;
+    const post = await postResponse.json();
+    const links = [];
+    for (const file of Array.isArray(post.files) ? post.files : []) {
+      if (!file?.id) continue;
+      const mirror = file.hasR2Mirror === true ? 'r2' : file.hasPhotosMirror === true ? 'photos' : '';
+      if (!mirror) continue;
+      try {
+        const downloadResponse = await fetch(`${pageUrl.origin}/api/downloads`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            Origin: pageUrl.origin,
+            Referer: pageUrl.toString(),
+            'User-Agent': 'Mozilla/5.0 (compatible; Movi4uBot/1.0)',
+          },
+          body: JSON.stringify({ fileId: file.id, mirror }),
+          signal: AbortSignal.timeout(20000),
+        });
+        if (!downloadResponse.ok) continue;
+        const download = await downloadResponse.json();
+        if (typeof download.url === 'string') {
+          links.push({
+            url: download.url,
+            name: typeof file.downloadName === 'string' ? file.downloadName : undefined,
+            fileName: typeof file.downloadName === 'string' ? file.downloadName : undefined,
+            size: typeof file.sizeBytes === 'string' ? file.sizeBytes : undefined,
+            quality: (typeof file.downloadName === 'string'
+              ? file.downloadName.match(/\b(?:2160p|1440p|1080p|720p|480p|360p|4k)\b/i)?.[0]
+              : undefined),
+          });
+        }
+      } catch { /* try remaining mirrors/files */ }
+    }
+    if (!links.length) return null;
+    return {
+      success: true,
+      service: 'dudux',
+      title: typeof post.title === 'string' ? post.title : undefined,
+      fileName: typeof post.title === 'string' ? post.title : undefined,
+      links,
+      executionTime: '',
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function callBypassApi(url, force = false) {
   if (!BYPASS_API_KEY) throw new Error('BYPASS_API_KEY is not configured.');
   const normalizedUrl = String(url);
@@ -2246,6 +2304,16 @@ async function callBypassApi(url, force = false) {
   if (pending) return pending;
 
   const request = (async () => {
+    // Dudux has a public post API and signed download endpoint; use it before
+    // external bypass services so Dudux links remain usable when those services are unavailable.
+    if (/^https?:\/\/[^/]*dudux\./i.test(normalizedUrl)) {
+      const duduxResult = await callDuduxNative(normalizedUrl);
+      if (duduxResult?.success) {
+        if (!force) bypassResponseCache.set(normalizedUrl, { expiresAt: Date.now() + BYPASS_CACHE_MS, value: duduxResult });
+        return duduxResult;
+      }
+    }
+
     // ── FZBypass first for DDL sites that betafiles doesn't handle ──────────
     if (isFzPrimaryUrl(normalizedUrl) && FZBOT_API_BASE && FZBOT_API_KEY) {
       try {
