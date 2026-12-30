@@ -15,11 +15,10 @@ import type { BypassLink, BypassResponse } from "./bypassClient";
 
 const BASE_URL = (process.env.FZBYPASS_API_URL ?? "").replace(/\/$/, "");
 const API_KEY = process.env.FZBYPASS_API_KEY ?? "";
-// Long bypasses may need more time; title search fallback requests use a shorter deadline.
 const TIMEOUT_MS = Number(process.env.FZBYPASS_TIMEOUT_MS ?? 160_000);
 const SEARCH_TIMEOUT_MS = Math.min(
-  Math.max(Number(process.env.FZBYPASS_SEARCH_TIMEOUT_MS ?? 15_000), 5_000),
-  TIMEOUT_MS,
+  Math.max(Number(process.env.FZBYPASS_SEARCH_TIMEOUT_MS ?? 45_000), 5_000),
+  45_000,
 );
 
 export interface FzSearchHit {

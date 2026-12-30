@@ -3,8 +3,8 @@
  *
  * GET /api/fzsearch?query=<title>&year=<year>&type=movie|tv
  *
- * Fires the built-in scrapers in the background and uses the external search
- * API only when they return no candidate pages.
+ * Searches built-in scrapers first, then merges candidates from the configured
+ * FZBypassBot /search API before resolving and indexing usable sources.
  * The frontend polls /api/indexed-media and /api/fzsearch/status until the
  * background job completes or the UI's bounded wait expires.
  *

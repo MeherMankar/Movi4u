@@ -1,7 +1,7 @@
 import {
   buildFzSearchVariants,
   fzConfigured,
-  fzSearchAndBypass,
+  fzSearch,
   type FzBypassedResult,
 } from "./fzbypassClient";
 import { searchInlineSites } from "./inlineScraper";
@@ -16,8 +16,15 @@ export async function searchInlineFirst(
   title: string,
   year?: string | number,
 ): Promise<SourceSearchResult> {
-  const yearText = year ? String(year) : "";
-  const variants = buildFzSearchVariants(title).slice(0, 3);
+  const requestedTitle = title.trim();
+  const providedYear = year ? String(year).trim() : "";
+  const trailingYear = providedYear ? null : /\b((?:19|20)\d{2})\s*$/.exec(requestedTitle);
+  const titleWithoutYear = trailingYear
+    ? requestedTitle.slice(0, trailingYear.index).trim()
+    : requestedTitle;
+  const searchTitle = titleWithoutYear || requestedTitle;
+  const yearText = providedYear || trailingYear?.[1] || "";
+  const variants = buildFzSearchVariants(searchTitle).slice(0, 3);
   const settled = await Promise.allSettled(
     variants.map((variant) => searchInlineSites(variant, yearText || undefined)),
   );
@@ -46,10 +53,19 @@ export async function searchInlineFirst(
     return { pages: inlinePages, source: inlinePages.length ? "inline" : "none" };
   }
 
-  let apiPages = await fzSearchAndBypass(title, yearText || undefined);
-  if (apiPages.length === 0 && yearText) {
-    apiPages = await fzSearchAndBypass(title);
-  }
+  const apiHits = await fzSearch(searchTitle, yearText || undefined, 10);
+  const apiPages: FzBypassedResult[] = apiHits
+    .filter((hit) => Boolean(hit.url))
+    .map((hit) => ({
+      site: hit.site,
+      page_url: hit.url,
+      title: hit.title || searchTitle,
+      clean_title: hit.clean_title || searchTitle,
+      year: hit.year || yearText,
+      ok: false,
+      links: [],
+      error: "fzsearch:needs-bypass",
+    }));
   const mergedPages = new Map(inlinePages.map((page) => [page.page_url, page]));
   for (const page of apiPages) {
     if (page.page_url) mergedPages.set(page.page_url, page);
