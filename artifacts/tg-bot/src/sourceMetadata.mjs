@@ -38,8 +38,11 @@ export function isCamOrTheaterPrint(...values) {
 
 export function extractVideoQuality(...values) {
   for (const value of values) {
-    const match = String(value || "").match(/\b(2160p|1440p|1080p|720p|480p|360p|4k)\b/i);
-    if (match) return match[1].toLowerCase() === "4k" ? "2160p" : match[1].toLowerCase();
+    const match = String(value || "").match(/\b(2160p|1440p|1080p|720p|480p|360p|4k|2k)\b/i);
+    if (match) {
+      const quality = match[1].toLowerCase();
+      return quality === "4k" ? "2160p" : quality === "2k" ? "1440p" : quality;
+    }
   }
   return null;
 }

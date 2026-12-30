@@ -15,6 +15,7 @@ import {
   extractDdlProviderUrls,
   ingestCatalogLink,
   ingestMessageLinks,
+  discoverAdditionalQualities,
   refreshMediaSources,
   refreshProviderLinks,
   resolveBotIngestApiBaseUrl,
@@ -2453,7 +2454,7 @@ async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, 
   } catch { /* the existing bypass flow reports invalid URLs */ }
 
   if (inputHost === 'hubcloud' && BOT_INGEST_KEY) {
-    return ingestCatalogLink(inputUrl, {
+    const result = await ingestCatalogLink(inputUrl, {
       apiBaseUrl: BOT_INGEST_API_BASE_URL,
       botIngestKey: BOT_INGEST_KEY,
       mediaType,
@@ -2461,6 +2462,11 @@ async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, 
       language,
       force,
     });
+    result.qualityDiscovery = await runAutoQualityDiscovery(
+      result.media?.id,
+      result.sources?.saved,
+    );
+    return result;
   }
 
   // ── 1. Bypass ──────────────────────────────────────────────────────────────
@@ -2763,7 +2769,7 @@ async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, 
     }
   }
 
-  return {
+  const result = {
     media: {
       id: mediaId,
       tmdbId: mediaItem.tmdbId ?? null,
@@ -2779,6 +2785,40 @@ async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, 
     },
     sources: { saved, skipped },
   };
+  result.qualityDiscovery = await runAutoQualityDiscovery(mediaId, saved);
+  return result;
+}
+
+async function runAutoQualityDiscovery(mediaId, savedSources) {
+  if (!mediaId || !Array.isArray(savedSources) || !savedSources.some((source) => !source.duplicate)) {
+    return null;
+  }
+
+  try {
+    const catalogSources = await getMediaSourcesByMediaId(String(mediaId));
+    return await discoverAdditionalQualities(String(mediaId), catalogSources, {
+      apiBaseUrl: BOT_INGEST_API_BASE_URL,
+      botIngestKey: BOT_INGEST_KEY,
+    });
+  } catch (error) {
+    const reason = error?.message || 'Unknown source discovery error.';
+    console.warn(`[quality discovery] ${reason}`);
+    return { status: 'failed', error: reason };
+  }
+}
+
+function appendQualityDiscoveryMessage(message, qualityDiscovery) {
+  if (!qualityDiscovery) return message;
+  if (qualityDiscovery.status === 'completed') {
+    message += `\n🔎 <b>Other qualities:</b> ${qualityDiscovery.added} added`;
+    if (qualityDiscovery.failed) message += ` · ${qualityDiscovery.failed} failed`;
+    if (!qualityDiscovery.added && !qualityDiscovery.failed) message += ' · no new matches';
+  } else if (qualityDiscovery.status === 'skipped') {
+    message += '\n🔎 Catalog already has multiple qualities; no extra search needed.';
+  } else {
+    message += `\n⚠️ <b>Other-quality search failed:</b> ${h(String(qualityDiscovery.error || 'Unknown error').slice(0, 250))}`;
+  }
+  return message;
 }
 
 bot.command('save', async (ctx) => {
@@ -2808,7 +2848,7 @@ bot.command('save', async (ctx) => {
   const quality   = parts[2] || null;
   const language  = parts[3] || null;
 
-  const status = await ctx.reply('⏳ Sending to bypass API...');
+  const status = await ctx.reply('⏳ Saving link and searching for other qualities...');
 
   try {
     const result = await ingestToSite(url, { mediaType, quality, language });
@@ -2827,6 +2867,7 @@ bot.command('save', async (ctx) => {
     msg += `💾 <b>Saved:</b> ${savedCount} new source(s)`;
     if (dupCount) msg += ` · ${dupCount} already existed`;
     if (skippedCount) msg += ` · ${skippedCount} skipped`;
+    msg = appendQualityDiscoveryMessage(msg, result.qualityDiscovery);
     const streamLinks = sources.saved.filter((source) => source.streamUrl).slice(0, 5);
     if (streamLinks.length) {
       msg += `\n\n<b>Streaming links:</b>`;
@@ -3203,7 +3244,7 @@ bot.on('message:text', async (ctx, next) => {
   const quality   = parts[2] || null;
   const language  = parts[3] || null;
 
-  const status = await ctx.reply('⏳ Bypassing and saving…', { parse_mode: 'HTML' });
+  const status = await ctx.reply('⏳ Saving link and searching for other qualities…', { parse_mode: 'HTML' });
 
   try {
     const result = await ingestToSite(url, { mediaType, quality, language });
@@ -3220,6 +3261,7 @@ bot.on('message:text', async (ctx, next) => {
     msg += `💾 <b>Saved:</b> ${savedCount} new source(s)`;
     if (dupCount) msg += ` · ${dupCount} already existed`;
     if (skippedCount) msg += ` · ${skippedCount} skipped`;
+    msg = appendQualityDiscoveryMessage(msg, result.qualityDiscovery);
 
     const keyboard = [];
     const streamSources = sources.saved.filter((source) => source.streamUrl && source.id).slice(0, 5);

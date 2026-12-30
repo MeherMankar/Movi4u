@@ -28,6 +28,7 @@ test("extracts file sizes embedded in link labels or filenames", () => {
 test("extracts resolution and container metadata from bypass filenames", () => {
   const filename = "Por.Thozil.2023.1440p.SONY.WEB-DL.Tamil.DDP.5.1.Atmos.448K.HEVC.H265-JeRi.mkv";
   assert.equal(extractVideoQuality(filename), "1440p");
+  assert.equal(extractVideoQuality("Movie.2026.2K.WEB-DL.mkv"), "1440p");
   assert.equal(extractVideoContainer(filename), "mkv");
 });
 

@@ -6,6 +6,7 @@ import {
   ingestCatalogLink,
   ingestChannelLink,
   ingestMessageLinks,
+  discoverAdditionalQualities,
   refreshProviderLinks,
   resolveBotIngestApiBaseUrl,
 } from "./channelLinks.mjs";
@@ -50,6 +51,58 @@ test("refreshes all links for a provider through the authenticated bot API", asy
   assert.equal(request.options.headers["X-Bot-Key"], "test-key");
   assert.deepEqual(JSON.parse(request.options.body), { provider: "vcloud" });
   assert.deepEqual(result, { matched: 4, updated: 4, failed: 0 });
+});
+
+test("discovers more qualities through source refresh when the catalog has one quality", async () => {
+  let request;
+  const result = await discoverAdditionalQualities("media-1", [{ quality: "2160p" }], {
+    apiBaseUrl: "https://api.example/api",
+    botIngestKey: "test-key",
+    fetchImpl: async (url, options) => {
+      request = { url, options };
+      return new Response(JSON.stringify({ added: 3, skipped: 1, failed: 0 }), { status: 200 });
+    },
+  });
+
+  assert.equal(request.url, "https://api.example/api/bot/refresh-sources");
+  assert.deepEqual(JSON.parse(request.options.body), { mediaId: "media-1" });
+  assert.deepEqual(result, { status: "completed", added: 3, skipped: 1, failed: 0 });
+});
+
+test("skips quality discovery when the catalog already has multiple qualities", async () => {
+  let requested = false;
+  const result = await discoverAdditionalQualities("media-1", [
+    { quality: "2160p" },
+    { quality: "1080p" },
+  ], {
+    apiBaseUrl: "https://api.example/api",
+    botIngestKey: "test-key",
+    fetchImpl: async () => {
+      requested = true;
+      return new Response(JSON.stringify({ added: 0, skipped: 0, failed: 0 }), { status: 200 });
+    },
+  });
+
+  assert.deepEqual(result, { status: "skipped", reason: "multiple-qualities" });
+  assert.equal(requested, false);
+});
+
+test("treats 2K and 1440p as the same quality for discovery", async () => {
+  let requested = false;
+  const result = await discoverAdditionalQualities("media-1", [
+    { quality: "2K" },
+    { quality: "1440p" },
+  ], {
+    apiBaseUrl: "https://api.example/api",
+    botIngestKey: "test-key",
+    fetchImpl: async () => {
+      requested = true;
+      return new Response(JSON.stringify({ added: 0, skipped: 0, failed: 0 }), { status: 200 });
+    },
+  });
+
+  assert.deepEqual(result, { status: "completed", added: 0, skipped: 0, failed: 0 });
+  assert.equal(requested, true);
 });
 
 test("extracts and deduplicates URLs from text and Telegram URL entities", () => {

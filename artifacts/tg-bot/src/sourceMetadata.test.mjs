@@ -17,6 +17,7 @@ test("parses reported byte and unit-based file sizes", () => {
 test("extracts resolution and container metadata from bypass filenames", () => {
   const filename = "Por.Thozil.2023.1440p.SONY.WEB-DL.Tamil.mkv";
   assert.equal(extractVideoQuality(filename), "1440p");
+  assert.equal(extractVideoQuality("Movie.2026.2K.WEB-DL.mkv"), "1440p");
   assert.equal(extractVideoContainer(filename), "mkv");
 });
 

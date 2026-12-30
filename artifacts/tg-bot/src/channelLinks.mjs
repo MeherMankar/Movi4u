@@ -236,6 +236,42 @@ export async function refreshMediaSources(
   return result;
 }
 
+export async function discoverAdditionalQualities(
+  mediaId,
+  sources,
+  options = {},
+) {
+  const qualities = new Set(
+    sources
+      .map((source) => {
+        const label = String(source?.quality || source?.resolution || "");
+        const match = label.match(/\b(2160p|4k|1440p|2k|1080p|720p|480p|360p)\b/i);
+        if (!match) return label.trim().toLowerCase();
+        const quality = match[1].toLowerCase();
+        return quality === "4k" ? "2160p" : quality === "2k" ? "1440p" : quality;
+      })
+      .filter(Boolean),
+  );
+  if (qualities.size > 1) {
+    return { status: "skipped", reason: "multiple-qualities" };
+  }
+
+  const result = await refreshMediaSources({ mediaId }, options);
+  if (
+    !Number.isFinite(result?.added) ||
+    !Number.isFinite(result?.skipped) ||
+    !Number.isFinite(result?.failed)
+  ) {
+    throw new Error("Media source refresh returned an invalid result.");
+  }
+  return {
+    status: "completed",
+    added: result.added,
+    skipped: result.skipped,
+    failed: result.failed,
+  };
+}
+
 export async function refreshProviderLinks(
   provider,
   { apiBaseUrl, botIngestKey, fetchImpl = fetch } = {},
