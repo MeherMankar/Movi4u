@@ -1,5 +1,6 @@
 import { Bot, InputFile } from 'grammy';
 import { run } from '@grammyjs/runner';
+import { sanitizeTelegramErrorMessage } from './sanitizeTelegramError.mjs';
 import { randomUUID } from 'node:crypto';
 import { mkdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -3434,7 +3435,7 @@ bot.on('callback_query:data', async (ctx) => {
 
 // ── Bot error handler ─────────────────────────────────────────────────────────
 bot.catch((err) => {
-  const msg = err?.message || String(err);
+  const msg = sanitizeTelegramErrorMessage(err, TOKEN);
   if (msg.includes('404') || msg.includes('401')) {
     console.error('[Bot] Invalid token or bot not found. Check TELEGRAM_BOT_TOKEN.');
   } else if (msg.includes('409')) {
@@ -3487,13 +3488,31 @@ async function registerBotCommands() {
 try {
   await registerBotCommands();
 } catch (error) {
-  console.error('[setMyCommands]', error?.message || error);
+  console.error('[setMyCommands]', sanitizeTelegramErrorMessage(error, TOKEN));
 }
 
 // ── Start with concurrent runner ──────────────────────────────────────────────
 // @grammyjs/runner processes multiple updates concurrently (unlike the default
 // sequential long-polling), so many users are served simultaneously without blocking.
-const runner = run(bot);
+let lastPollingErrorLogAt = 0;
+const getUpdates = bot.api.getUpdates.bind(bot.api);
+bot.api.getUpdates = async (...args) => {
+  try {
+    return await getUpdates(...args);
+  } catch (error) {
+    const now = Date.now();
+    if (now - lastPollingErrorLogAt >= 30_000) {
+      lastPollingErrorLogAt = now;
+      const code = error?.error?.code ?? error?.code;
+      console.error('[grammY runner] Polling failed; retrying', {
+        networkCode: typeof code === 'string' && /^[A-Z0-9_-]{1,32}$/.test(code) ? code : undefined,
+        telegramErrorCode: Number.isInteger(error?.error_code) ? error.error_code : undefined,
+      });
+    }
+    throw error;
+  }
+};
+const runner = run(bot, { runner: { silent: true } });
 
 let botShutdownStarted = false;
 async function shutdownBot(signal) {
