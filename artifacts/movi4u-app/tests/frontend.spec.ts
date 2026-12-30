@@ -1401,8 +1401,9 @@ test("player exposes distinct codec variants with bitrate labels", async ({ page
   await expect(player).toHaveAttribute("data-last-quality-change", hevcTrackId || "");
 });
 
-test("player exposes one rendition per unique variant plus adaptive Auto", async ({ page }) => {
+test("player defaults to a fixed rendition and offers adaptive Auto", async ({ page }) => {
   test.setTimeout(60000);
+  await page.addInitScript(() => localStorage.setItem("movi:quality-auto", "1"));
   let downloadSourceId = "";
   const artworkQueries: string[] = [];
   const artworkRequests: string[] = [];
@@ -1691,10 +1692,10 @@ test("player exposes one rendition per unique variant plus adaptive Auto", async
   await qualityButton.click();
   await expect(qualityLabels).toHaveCount(4);
   await expect(qualityLabels.nth(0)).toContainText("Auto");
-  await expect(player.locator('.movi-quality-item[data-src="__auto__"]')).toHaveClass(/movi-quality-active/);
   await expect(qualityLabels.nth(1)).toContainText("1080p");
   await expect(qualityLabels.nth(2)).toContainText("720p");
   await expect(qualityLabels.nth(3)).toHaveText("480p");
+  await expect(player.locator('.movi-quality-item[data-src="__auto__"]')).not.toHaveClass(/movi-quality-active/);
   await expect.poll(() => player.evaluate((element) => element.classList.contains("movi-native-video"))).toBe(true);
   await player.evaluate((element) => {
     const sources = Array.from(element.querySelectorAll(":scope > source"));
