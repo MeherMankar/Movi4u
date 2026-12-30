@@ -31,6 +31,68 @@ test("selects only TMDB results matching the expected title and year", async () 
   assert.equal(match.type, "movie");
 });
 
+test("approves a unique exact-year subtitle title-prefix match", async () => {
+  const match = await findTmdbApproval("Ramayana", {
+    year: 2026,
+    apiKey: "test",
+    imdbKitEnabled: false,
+    fetchImpl: async (rawUrl) => {
+      const url = new URL(rawUrl);
+      return {
+        ok: true,
+        json: async () => ({
+          results: url.pathname.endsWith("/search/movie")
+            ? [{ id: 656908, title: "Ramayana: Rise of a Legend", release_date: "2026-11-05" }]
+            : [],
+        }),
+      };
+    },
+  });
+  assert.equal(match?.hit.id, 656908);
+  assert.equal(match?.type, "movie");
+});
+
+test("does not approve an ambiguous or wrong-year title-prefix match", async () => {
+  const ambiguous = await findTmdbApproval("Ramayana", {
+    year: 2026,
+    apiKey: "test",
+    imdbKitEnabled: false,
+    fetchImpl: async (rawUrl) => {
+      const url = new URL(rawUrl);
+      return {
+        ok: true,
+        json: async () => ({
+          results: url.pathname.endsWith("/search/movie")
+            ? [
+              { id: 1, title: "Ramayana: Rise of a Legend", release_date: "2026-11-05" },
+              { id: 2, title: "Ramayana: Another Legend", release_date: "2026-10-01" },
+            ]
+            : [],
+        }),
+      };
+    },
+  });
+  assert.equal(ambiguous, null);
+
+  const wrongYear = await findTmdbApproval("Ramayana", {
+    year: 2026,
+    apiKey: "test",
+    imdbKitEnabled: false,
+    fetchImpl: async (rawUrl) => {
+      const url = new URL(rawUrl);
+      return {
+        ok: true,
+        json: async () => ({
+          results: url.pathname.endsWith("/search/movie")
+            ? [{ id: 1, title: "Ramayana: Rise of a Legend", release_date: "2025-11-05" }]
+            : [],
+        }),
+      };
+    },
+  });
+  assert.equal(wrongYear, null);
+});
+
 test("matches filename titles where TMDB uses an apostrophe", async () => {
   const match = await findTmdbApproval("Chiranjeevis Megaverse", {
     year: 2026,

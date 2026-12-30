@@ -196,6 +196,27 @@ export async function findTmdbApproval(
         hit: strictMatches[0],
         score: strictTitleScore(searchQuery, strictMatches[0]),
       } : null;
+      if (!selected && searchYear && filterByYear) {
+        const normalizedQuery = normalizeTitle(searchQuery);
+        const prefixMatches = normalizedQuery.length >= 6
+          ? candidates.filter((hit) => {
+            const matchedYear = resultYear(hit, type);
+            return matchedYear === searchYear &&
+              [
+                hit?.title,
+                hit?.name,
+                hit?.original_title,
+                hit?.original_name,
+              ].some((candidate) =>
+                typeof candidate === "string" &&
+                normalizeTitle(candidate).startsWith(`${normalizedQuery} `),
+              );
+          })
+          : [];
+        if (prefixMatches.length === 1) {
+          selected = { hit: prefixMatches[0], score: 0.88 };
+        }
+      }
       if (!selected) {
         const fuzzyMatches = candidates
           .filter((hit) => {
