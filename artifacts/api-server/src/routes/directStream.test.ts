@@ -1,6 +1,22 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fetchSourceProbe } from "./directStream";
+import { fetchSourceProbe, streamContentDisposition } from "./directStream";
+
+test("stream responses advertise the original video filename and extension", () => {
+  const source = {
+    label: "2160p",
+    originalFilename: "Test.Video.2160p.mkv",
+    container: "mkv",
+  };
+  assert.equal(
+    streamContentDisposition("source-1", "video/mkv", source, false),
+    "inline; filename=\"Test.Video.2160p.mkv\"; filename*=UTF-8''Test.Video.2160p.mkv",
+  );
+  assert.equal(
+    streamContentDisposition("source-1", "video/mkv", source, true),
+    "attachment; filename=\"Test.Video.2160p.mkv\"; filename*=UTF-8''Test.Video.2160p.mkv",
+  );
+});
 
 test("falls back to a ranged GET when a provider HEAD probe stalls", async () => {
   const methods: string[] = [];

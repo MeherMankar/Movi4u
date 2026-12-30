@@ -81,6 +81,16 @@ function downloadFilename(label: unknown, sourceId: string, contentType: string,
   return `${base}.${extension}`;
 }
 
+export function streamContentDisposition(
+  sourceId: string,
+  contentType: string,
+  source: Record<string, unknown>,
+  download: boolean,
+): string {
+  const fileName = downloadFilename(source.label, sourceId, contentType, source);
+  return `${download ? "attachment" : "inline"}; filename="${fileName}"; filename*=UTF-8''${encodeURIComponent(fileName)}`;
+}
+
 function canRefreshSource(source: Record<string, unknown>): boolean {
   return canRefreshSourceReference(source);
 }
@@ -412,10 +422,7 @@ async function handle(req: AuthenticatedRequest, res: ExpressResponse, headOnly:
 
     const contentType = head.headers.get("content-type")?.split(";")[0].trim()
       || String(source.mimeType || "application/octet-stream");
-    if (download) {
-      const fileName = downloadFilename(source.label, sourceId, contentType, source);
-      res.setHeader("Content-Disposition", `attachment; filename="${fileName}"; filename*=UTF-8''${encodeURIComponent(fileName)}`);
-    }
+    res.setHeader("Content-Disposition", streamContentDisposition(sourceId, contentType, source, download));
     const lengthHeader = head.headers.get("content-length");
     const totalFromRange = head.headers.get("content-range")?.match(/\/(\d+)$/)?.[1];
     const size = totalFromRange ? Number(totalFromRange) : lengthHeader ? Number(lengthHeader) : NaN;
