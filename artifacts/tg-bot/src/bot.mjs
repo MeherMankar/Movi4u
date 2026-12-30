@@ -2329,8 +2329,23 @@ async function callBypassApi(url, force = false) {
  */
 function extractSaveTitle(raw) {
   if (!raw || raw.length < 2) return null;
-  const generics = ['google drive files sharing', 'gdrive', 'file sharing', 'download page', 'index of', 'untitled', 'unknown'];
+  const text = String(raw).trim();
+  const generics = [
+    'google drive files sharing',
+    'gdrive',
+    'file sharing',
+    'download page',
+    'index of',
+    'untitled',
+    'unknown',
+    'hubcloud',
+    'hubdrive',
+  ];
   if (generics.some(g => raw.toLowerCase().includes(g))) return null;
+  if (/^https?:\/\//i.test(text)) return null;
+  // Provider box IDs are opaque storage identifiers, not movie titles.
+  if (/^[a-z0-9]{12,}$/i.test(text.replace(/[\s._-]/g, ''))) return null;
+  if (/^[a-f\d]{8,}$/i.test(text) && !text.includes(' ')) return null;
 
   // Detect series before stripping — S01, S01E01, Season 1, E(01-08) etc.
   const isSeries = /\b(s\d{1,2}|season\s*\d|e\d{1,2}|episode\s*\d|\d+x\d+)/i.test(raw);
@@ -2420,19 +2435,29 @@ async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, 
   }
 
   // ── 2. Auto-detect TMDB ───────────────────────────────────────────────────
-  const rawTitle = bypass.fileName ?? bypass.title;
+  const rawCandidates = [
+    bypass.fileName,
+    bypass.title,
+    ...bypass.links.flatMap((link) => [link.fileName, link.name]),
+  ].filter((value) => typeof value === 'string' && value.trim());
+
+  const uniqueCandidates = [...new Set(rawCandidates)];
+  let rawTitle = uniqueCandidates.find((candidate) => extractSaveTitle(candidate)) ?? null;
   const extracted = extractSaveTitle(rawTitle);
   let tmdbHit = null;
   let resolvedType = mediaType;
 
-  if (extracted) {
-    // If filename contains S01/Season markers, search tv first regardless of hint
-    const preferredType = extracted.isSeries ? 'tv' : mediaType;
-    const year = extractSaveYear(rawTitle);
-    const found = await tmdbSaveSearch(extracted.title, preferredType, year);
-    if (found) {
+  for (const candidate of uniqueCandidates) {
+    const candidateExtracted = extractSaveTitle(candidate);
+    if (!candidateExtracted) continue;
+    const preferredType = candidateExtracted.isSeries ? 'tv' : mediaType;
+    const year = extractSaveYear(candidate);
+    const found = await tmdbSaveSearch(candidateExtracted.title, preferredType, year);
+    if (found?.hit?.id) {
+      rawTitle = candidate;
       tmdbHit = found.hit;
       resolvedType = found.type;
+      break;
     }
   }
 

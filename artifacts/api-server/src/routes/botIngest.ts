@@ -251,6 +251,10 @@ interface TmdbResult {
 function extractSearchTitle(raw: string | undefined): string | null {
   if (!raw || raw.length < 2) return null;
 
+  if (/^https?:\/\//i.test(raw.trim())) return null;
+  if (/^[a-z0-9]{12,}$/i.test(raw.trim().replace(/[\s._-]/g, ""))) return null;
+  if (/^[a-f\d]{8,}$/i.test(raw.trim()) && !raw.includes(" ")) return null;
+
   // Strip common generic hosting page titles, button labels, and UI text that
   // appear as link names / anchor text on DDL sites and Telegram channel posts.
   // These would otherwise produce false TMDB matches because TMDB has real
@@ -264,6 +268,8 @@ function extractSearchTitle(raw: string | undefined): string | null {
     "index of",
     "untitled",
     "unknown",
+    "hubcloud",
+    "hubdrive",
     // Site button/anchor labels (hblinks, multicloudlinks, hdhub4u, etc.)
     "watch free online",
     "watch online",
