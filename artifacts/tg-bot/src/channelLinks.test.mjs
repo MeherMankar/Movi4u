@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   extractDdlProviderUrls,
   extractMessageUrls,
+  ingestCatalogLink,
   ingestChannelLink,
   ingestMessageLinks,
   refreshProviderLinks,
@@ -176,6 +177,36 @@ test("posts channel links to the authenticated API ingest endpoint", async () =>
   assert.equal(request.options.headers["X-Bot-Key"], "test-key");
   assert.deepEqual(JSON.parse(request.options.body), { url: "https://files.example/movie" });
   assert.deepEqual(result, { skipped: false, title: "Movie", bypassService: "test-host" });
+});
+
+test("ingests catalog links through the authenticated API and preserves source details", async () => {
+  let request;
+  const result = await ingestCatalogLink("https://hubcloud.mov/box/example", {
+    apiBaseUrl: "http://127.0.0.1:8080/api/",
+    botIngestKey: "test-key",
+    mediaType: "movie",
+    fetchImpl: async (url, options) => {
+      request = { url, options };
+      return {
+        ok: true,
+        status: 201,
+        json: async () => ({
+          media: { title: "Test Film", tmdbId: 123 },
+          bypass: { service: "hubcloud", resolvedLinks: 1 },
+          sources: { saved: [{ id: "source-1" }], skipped: [] },
+        }),
+      };
+    },
+  });
+
+  assert.equal(request.url, "http://127.0.0.1:8080/api/bot/ingest");
+  assert.equal(request.options.headers["X-Bot-Key"], "test-key");
+  assert.deepEqual(JSON.parse(request.options.body), {
+    url: "https://hubcloud.mov/box/example",
+    mediaType: "movie",
+  });
+  assert.equal(result.media.title, "Test Film");
+  assert.equal(result.sources.saved[0].id, "source-1");
 });
 
 test("truncates long Telegram captions to the API title-hint limit", async () => {

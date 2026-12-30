@@ -12,6 +12,7 @@ import { parsePrivateMessageLink, videoExtensionFor } from './importSupport.mjs'
 import { parseChannelInput } from './channelInput.mjs';
 import {
   extractDdlProviderUrls,
+  ingestCatalogLink,
   ingestMessageLinks,
   refreshMediaSources,
   refreshProviderLinks,
@@ -2484,6 +2485,23 @@ async function generatePlaybackStreamUrl(mediaId, sourceId) {
  * Does NOT require API_BASE_URL — calls DB functions directly.
  */
 async function ingestToSite(inputUrl, { mediaType = 'movie', quality, language, force = false } = {}) {
+  let inputHost = '';
+  try {
+    const labels = new URL(inputUrl).hostname.toLowerCase().replace(/\.$/, '').split('.');
+    inputHost = labels.length >= 2 ? labels[labels.length - 2] : '';
+  } catch { /* the existing bypass flow reports invalid URLs */ }
+
+  if (inputHost === 'hubcloud' && BOT_INGEST_KEY) {
+    return ingestCatalogLink(inputUrl, {
+      apiBaseUrl: BOT_INGEST_API_BASE_URL,
+      botIngestKey: BOT_INGEST_KEY,
+      mediaType,
+      quality,
+      language,
+      force,
+    });
+  }
+
   // ── 1. Bypass ──────────────────────────────────────────────────────────────
   const bypass = await callBypassApi(inputUrl, force);
   if (!bypass.success) {
