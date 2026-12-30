@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link } from "wouter";
-import { CheckCircle2, ChevronLeft, ChevronRight, Clapperboard, Film, Info, Play, SlidersHorizontal, Star, Tv, X } from "lucide-react";
+import { CheckCircle2, ChevronLeft, ChevronRight, Clapperboard, Film, Info, Play, SlidersHorizontal, Tv, X } from "lucide-react";
 import Navbar from "./Navbar";
 import { PosterArt, useTmdbPreviewMeta } from "./PosterArt";
 
@@ -104,7 +104,7 @@ function SpotlightBanner({ item }: { item: IndexedMedia }) {
     : "";
 
   return (
-    <section className="m4u-spotlight" aria-label="Featured title">
+    <section className="m4u-spotlight" aria-label="Catalog highlight">
       {backdropSrc ? (
         <div
           className="m4u-spotlight-bg"
@@ -129,19 +129,13 @@ function SpotlightBanner({ item }: { item: IndexedMedia }) {
         </div>
 
         <div className="m4u-spotlight-copy">
-          <div className="m4u-spotlight-badges">
-            <span className="m4u-badge is-accent">Featured</span>
-            <span className="m4u-badge">
-              {item.mediaType === "tv" ? "Series" : "Movie"}
-            </span>
-            {item.releaseYear ? <span className="m4u-badge is-mono">{item.releaseYear}</span> : null}
+          <div className="m4u-spotlight-meta">
+            <span>{item.mediaType === "tv" ? "Series" : "Movie"}</span>
+            {item.releaseYear ? <span>{item.releaseYear}</span> : null}
             {meta?.rating ? (
-              <span className="m4u-badge is-rating is-mono">
-                <Star size={12} strokeWidth={1.5} fill="currentColor" aria-hidden="true" />
-                {meta.rating.toFixed(1)}
-              </span>
+              <span>TMDB {meta.rating.toFixed(1)}</span>
             ) : null}
-            <span className="m4u-badge is-mono">
+            <span className={`m4u-spotlight-source-count${item.sourceCount > 0 ? " is-available" : ""}`}>
               {item.sourceCount} {item.sourceCount === 1 ? "source" : "sources"}
             </span>
           </div>
@@ -191,7 +185,7 @@ function CatalogCard({ item }: { item: IndexedMedia }) {
           </a>
         </div>
 
-        <span className="m4u-card-source-pill">
+        <span className={`m4u-card-source-pill${item.sourceCount > 0 ? " is-count" : ""}`}>
           {item.sourceCount} {item.sourceCount === 1 ? "source" : "sources"}
         </span>
 
@@ -734,10 +728,10 @@ export default function DiscoverHome() {
           <SpotlightBanner item={featuredItem} />
         ) : (
           <section className="m4u-hero-intro" aria-labelledby="discover-title">
-            <p className="m4u-eyebrow">Screening room</p>
+            <p className="m4u-eyebrow">Browse</p>
             <h1 id="discover-title">Movies and series</h1>
             <p className="m4u-subtitle">
-              Stream from your indexed catalog or open a local video file
+              Find titles in the catalog, or open a video from your device
             </p>
           </section>
         )}

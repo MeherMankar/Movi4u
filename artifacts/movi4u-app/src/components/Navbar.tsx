@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Bookmark, Compass, Menu, Play, Search, X } from "lucide-react";
+import { Bookmark, Compass, Menu, Search, X } from "lucide-react";
 import AuthBar from "./AuthBar";
 import LocalVideoPlayer from "./LocalVideoPlayer";
 import ThemeToggle from "./ThemeToggle";
@@ -83,9 +83,7 @@ export default function Navbar({
 
         <div className="m4u-navbar-left">
           <a className="m4u-brand" href={baseUrl} aria-label="Movi4u home">
-            <span className="m4u-brand-mark" aria-hidden="true">
-              <Play size={12} fill="currentColor" strokeWidth={0} />
-            </span>
+            <span className="m4u-brand-mark" aria-hidden="true" />
             <span className="m4u-brand-word">Movi4u</span>
           </a>
 
