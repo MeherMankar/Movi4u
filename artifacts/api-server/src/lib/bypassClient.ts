@@ -29,6 +29,7 @@ export interface BypassLink {
   quality?: string;
   sourcePageUrl?: string;
   sourceSite?: string;
+  resolverPageUrl?: string;
   sourceGroupKey?: string;
   releaseSource?: string;
 }
@@ -71,6 +72,7 @@ const BYPASS_SERVICE_HOST_LABELS = new Set([
   "bollyflix",
   "cinevood",
   "dotflix",
+  "drivecloud",
   "drivehub",
   "drivenext",
   "driveseed",
@@ -86,6 +88,7 @@ const BYPASS_SERVICE_HOST_LABELS = new Set([
   "filmycab",
   "fourkhdhub",
   "gdflix",
+  "gdtot",
   "gdshare",
   "gcloud",
   "goflix",
@@ -109,6 +112,7 @@ const BYPASS_SERVICE_HOST_LABELS = new Set([
   "drivehub",
   "oladrive",
   "pressbee",
+  "sharer",
   "sharespark",
   "skymovieshd",
   "tendrive",

@@ -159,6 +159,14 @@ test("known file-host landing pages require bypass resolution", () => {
   assert.equal(requiresProviderPageResolution("https://filesdl.example/abc"), true);
   assert.equal(requiresProviderPageResolution("https://drivehub.example/abc"), true);
   assert.equal(requiresProviderPageResolution("https://filebee.example/abc"), true);
+  for (const host of [
+    "appdrive", "drivefire", "hubcloud", "hubdrive", "katdrive", "gdtot",
+    "gdshare", "gcloud", "filepress", "pressbee", "vifix", "dotflix",
+    "dtflix", "eonmovies", "sharer", "toxcloud", "multiup", "multiup2",
+    "goflix", "drivecloud",
+  ]) {
+    assert.equal(requiresProviderPageResolution(`https://${host}.example/file`), true, host);
+  }
   assert.equal(requiresProviderPageResolution("https://example.com/movie.mkv"), false);
   assert.equal(requiresProviderPageResolution("https://buzzheavier.com.example.org/file"), false);
   assert.equal(requiresProviderPageResolution("https://filebee.example.org.attacker.net/file"), false);

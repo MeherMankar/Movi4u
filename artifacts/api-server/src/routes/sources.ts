@@ -178,7 +178,8 @@ function sourceTelegramUrl(source: Record<string, unknown>): string | null {
 export function isUnresolvedBypassSource(source: Record<string, unknown>): boolean {
   return source.provider === "direct" &&
     typeof source.sourceReference === "string" &&
-    isBypassResolverUrl(source.sourceReference);
+    isBypassResolverUrl(source.sourceReference) &&
+    !requiresProviderPageResolution(source.sourceReference);
 }
 
   function sourceQualityKey(source: Record<string, unknown>): string {

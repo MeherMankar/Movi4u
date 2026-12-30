@@ -79,6 +79,12 @@ test("treats a bypass page URL as unresolved even when isResolvedDdl is stale", 
     sourceReference: "https://cdn.example/movie.mp4",
     isResolvedDdl: true,
   }), false);
+  assert.equal(isUnresolvedBypassSource({
+    provider: "direct",
+    sourceReference: "https://appdrive.example/file/123",
+    originUrl: "https://index.example/title",
+    isResolvedDdl: true,
+  }), false);
 });
 
 test("deduplicates identical quality/site/language/file-size variants", () => {

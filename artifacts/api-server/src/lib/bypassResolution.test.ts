@@ -108,6 +108,39 @@ test("carries search-site provenance and release metadata through nested bypasse
   assert.equal(result.resolved[0].link.releaseSource, "WEB-DL - Amazon");
 });
 
+test("keeps the deepest recognized DDL provider page as the source reference", async () => {
+  const indexUrl = "https://index.example/title";
+  const appDriveUrl = "https://appdrive.example/file";
+  const driveFireUrl = "https://drivefire.example/file";
+  const result = await resolveBypassLinks(
+    [{
+      url: indexUrl,
+      sourcePageUrl: indexUrl,
+      sourceSite: "test-index",
+    }],
+    {
+      ensurePublic: async (url) => new URL(url),
+      resolveDirect: async (url) =>
+        directResult(url, url.endsWith(".mp4") ? "available" : "unsupported"),
+      bypass: async (url) => ({
+        success: true,
+        service: "test",
+        links: [{
+          url: url === indexUrl ? appDriveUrl : url === appDriveUrl
+            ? driveFireUrl
+            : "https://cdn.example/video.mp4",
+        }],
+        executionTime: "",
+      }),
+    },
+  );
+
+  assert.equal(result.resolved.length, 1);
+  assert.equal(result.resolved[0].link.url, "https://cdn.example/video.mp4");
+  assert.equal(result.resolved[0].link.sourcePageUrl, indexUrl);
+  assert.equal(result.resolved[0].link.resolverPageUrl, driveFireUrl);
+});
+
 test("stops cyclic links and enforces a maximum bypass depth", async () => {
   const result = await resolveBypassLinks(
     [{ url: "https://page.example/one" }],

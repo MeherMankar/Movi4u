@@ -234,6 +234,10 @@ test("validates bypass host labels for provider-wide refresh requests", () => {
   assert.equal(isSupportedBypassHostLabel("filebee"), true);
   assert.equal(isSupportedBypassHostLabel("filesdl"), true);
   assert.equal(isSupportedBypassHostLabel("drivehub"), true);
+  assert.equal(isSupportedBypassHostLabel("drivecloud"), true);
+  assert.equal(isSupportedBypassHostLabel("gdtot"), true);
+  assert.equal(isSupportedBypassHostLabel("sharer"), true);
+  assert.equal(isSupportedBypassHostLabel("multiup2"), true);
   assert.equal(isSupportedBypassHostLabel("greenmotors"), true);
   assert.equal(isSupportedBypassHostLabel("buzzheavier"), true);
   assert.equal(isSupportedBypassHostLabel("hubcdn"), true);

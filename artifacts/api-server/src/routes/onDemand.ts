@@ -41,7 +41,11 @@ import {
   getOnDemandJob,
   updateOnDemandJob,
 } from "@workspace/db/mongo";
-import { DirectMediaAdapter, assertPublicDestination } from "../lib/sourceAdapters";
+import {
+  DirectMediaAdapter,
+  assertPublicDestination,
+  requiresProviderPageResolution,
+} from "../lib/sourceAdapters";
 import { logger } from "../lib/logger";
 import {
   extractVideoQuality,
@@ -218,11 +222,11 @@ async function runOnDemandJob(
 
     const allLinks = bypassResolution.resolved.map(({ link, validation }) => {
       const filename = link.fileName || undefined;
-      const extended = link as unknown as { sourcePageUrl?: string; sourceSite?: string };
       return {
         url: link.url,
-        pageUrl: extended.sourcePageUrl || "",
-        site: extended.sourceSite || "",
+        sourceReference: link.resolverPageUrl || link.url,
+        pageUrl: link.sourcePageUrl || "",
+        site: link.sourceSite || "",
         label: link.name || "",
         quality: extractVideoQuality(link.quality, filename, link.name) ?? undefined,
         language: extractLanguage(filename, link.name) ?? undefined,
@@ -230,6 +234,9 @@ async function runOnDemandJob(
         fileSize: extractReportedFileSize(link.size) ?? undefined,
         originalFilename: filename,
         container: extractVideoContainer(filename, link.name) ?? undefined,
+        mimeType: validation.source.mimeType ?? null,
+        status: validation.status,
+        supportsRange: validation.source.supportsRange,
       };
     });
 
@@ -261,18 +268,20 @@ async function runOnDemandJob(
     if (!mediaItem?.id) throw new Error("Failed to save media item.");
     const mediaId = String(mediaItem.id);
 
-    // Save resolved CDN sources
+    // Keep the deepest provider page as the source reference so it can be re-resolved later.
     let savedCount = 0;
     for (const link of allLinks) {
-      if (await findMediaSourceByReference("direct", link.url)) { savedCount++; continue; }
+      if (await findMediaSourceByReference("direct", link.sourceReference)) { savedCount++; continue; }
       try {
         await createMediaSource({
-          mediaId, provider: "direct", sourceType: "direct_https", sourceReference: link.url,
+          mediaId, provider: "direct", sourceType: "direct_https", sourceReference: link.sourceReference,
           originUrl: link.pageUrl, label: link.label || null, quality: link.quality ?? null,
-          language: link.language ?? null, container: link.container ?? null, mimeType: null,
+          language: link.language ?? null, container: link.container ?? null,
+          mimeType: link.mimeType ?? null,
           fileSize: link.fileSize ?? null, duration: null, originalFilename: link.originalFilename ?? null,
-          isActive: true, isAvailable: true, status: "available", supportsRange: false,
-          streamable: isStreamable(link.url), isResolvedDdl: true, expiresAt: null,
+          isActive: true, isAvailable: true, status: link.status, supportsStreaming: true,
+          supportsRange: link.supportsRange, streamable: isStreamable(link.sourceReference),
+          isResolvedDdl: true, expiresAt: null,
           audioLanguages: link.languages?.length ? link.languages : link.language ? [link.language] : [], subtitleLanguages: [],
           format: null, resolution: link.quality ?? null,
         });
@@ -312,7 +321,8 @@ router.get("/on-demand", async (req, res) => {
     const sources = await getMediaSourcesByMediaId(String(existing.id));
     const active = sources.filter(s =>
       s.isActive !== false && s.isAvailable !== false && s.isResolvedDdl === true &&
-      !isBypassResolverUrl(String(s.sourceReference || "")) &&
+      (!isBypassResolverUrl(String(s.sourceReference || "")) ||
+        requiresProviderPageResolution(String(s.sourceReference || ""))) &&
       (!s.expiresAt || new Date(String(s.expiresAt)).getTime() > Date.now())
     );
     if (active.length > 0) {

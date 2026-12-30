@@ -1,5 +1,5 @@
 import type { BypassLink, BypassResponse } from "./bypassClient";
-import type { ResolvedSource, SourceStatus } from "./sourceAdapters";
+import { requiresProviderPageResolution, type ResolvedSource, type SourceStatus } from "./sourceAdapters";
 
 export interface BypassLinkValidation {
   status: SourceStatus;
@@ -120,7 +120,10 @@ export async function resolveBypassLinks(
       return;
     }
 
-    await Promise.all(next.links.map((child) => visit(child, depth + 1, current)));
+    const childInherited = requiresProviderPageResolution(url)
+      ? { ...current, resolverPageUrl: url }
+      : current;
+    await Promise.all(next.links.map((child) => visit(child, depth + 1, childInherited)));
   }
 
   await Promise.all(initialLinks.map((link) => visit(link, 0, link)));

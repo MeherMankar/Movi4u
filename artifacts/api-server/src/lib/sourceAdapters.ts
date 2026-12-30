@@ -60,9 +60,10 @@ export function requiresProviderPageResolution(reference: string): boolean {
     const labels = hostname.replace(/\.$/, "").split(".");
     return (
       (labels.length >= 2 && [
-        "drivehub", "filebee", "filesdl",
-        "nexdrive", "hubcloud", "gdflix", "filepress",
-        "hubdrive", "katdrive", "drivefire", "appdrive",
+        "appdrive", "drivefire", "drivehub", "hubcloud", "hubdrive", "katdrive",
+        "gdflix", "gdtot", "gdshare", "gcloud", "filepress", "pressbee", "vifix",
+        "dotflix", "dtflix", "eonmovies", "filesdl", "sharer", "toxcloud",
+        "multiup", "multiup2", "goflix", "drivecloud", "filebee", "nexdrive",
         "uploadhub", "extralink",
       ].includes(labels[labels.length - 2])) ||
       ["buzzheavier.com", "vikingfile.com", "nexdrive.fit", "nexdrive.beer"]
