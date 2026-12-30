@@ -85,7 +85,7 @@ export async function searchInlineSites(title: string, year?: string): Promise<F
     try {
       const res = await fetch(
         `https://vegamoviez.im/ts-search.php?q=${encodedTitle}&page=1`,
-        { signal: AbortSignal.timeout(12_000) },
+        { signal: AbortSignal.timeout(8_000) },
       );
       if (!res.ok) return [];
       const data = await res.json() as {
@@ -113,7 +113,7 @@ export async function searchInlineSites(title: string, year?: string): Promise<F
     try {
       const res = await fetch(
         `https://hblinks.lol/wp-json/wp/v2/posts?search=${encodedTitle}&per_page=20`,
-        { signal: AbortSignal.timeout(12_000) },
+        { signal: AbortSignal.timeout(8_000) },
       );
       if (!res.ok) return [];
       const data = await res.json() as Array<{ link: string; title: { rendered: string }; date?: string }>;
@@ -137,7 +137,7 @@ export async function searchInlineSites(title: string, year?: string): Promise<F
     try {
       const res = await fetch(
         `https://webfind.filmyflydla.space/search?q=${encodedTitle}&page=1&per_page=20`,
-        { signal: AbortSignal.timeout(12_000) },
+        { signal: AbortSignal.timeout(8_000) },
       );
       if (!res.ok) return [];
       const data = await res.json() as { results?: Array<{ url?: string; link?: string; title?: string; date?: string }> };

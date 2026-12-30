@@ -15,10 +15,10 @@ import type { BypassLink, BypassResponse } from "./bypassClient";
 
 const BASE_URL = (process.env.FZBYPASS_API_URL ?? "").replace(/\/$/, "");
 const API_KEY = process.env.FZBYPASS_API_KEY ?? "";
-// Default 160s — /search-and-bypass with max_hits=10 scrapes + resolves up to 10 pages concurrently
+// Long bypasses may need more time; title search fallback requests use a shorter deadline.
 const TIMEOUT_MS = Number(process.env.FZBYPASS_TIMEOUT_MS ?? 160_000);
 const SEARCH_TIMEOUT_MS = Math.min(
-  Math.max(Number(process.env.FZBYPASS_SEARCH_TIMEOUT_MS ?? 30_000), 5_000),
+  Math.max(Number(process.env.FZBYPASS_SEARCH_TIMEOUT_MS ?? 15_000), 5_000),
   TIMEOUT_MS,
 );
 
@@ -281,7 +281,7 @@ export async function fzSearchAndBypass(
       method: "POST",
       headers: headers(),
       body: JSON.stringify({ title, year: year ? String(year) : "" }),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.timeout(SEARCH_TIMEOUT_MS),
     });
     if (res.ok) {
       const data = await res.json() as { ok: boolean; results?: FzBypassedResult[]; error?: string };
@@ -297,7 +297,7 @@ export async function fzSearchAndBypass(
       method: "POST",
       headers: headers(),
       body: JSON.stringify({ title, year: year ? String(year) : "", max_hits: 20 }),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.timeout(SEARCH_TIMEOUT_MS),
     });
     if (res.status !== 404) {
       const data = await res.json() as { ok: boolean; results?: FzBypassedResult[]; error?: string };

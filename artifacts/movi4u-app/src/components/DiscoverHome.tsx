@@ -282,6 +282,7 @@ export default function DiscoverHome() {
   useEffect(() => {
     const controller = new AbortController();
     async function loadCatalog() {
+      let pendingStatusTimer: ReturnType<typeof setTimeout> | undefined;
       setLoading(true);
       setError("");
       setOnDemandStatus("idle");
@@ -356,6 +357,9 @@ export default function DiscoverHome() {
         if (shouldEnrich) {
           setOnDemandStatus("searching");
           setOnDemandTitle(query);
+          pendingStatusTimer = setTimeout(() => {
+            if (!controller.signal.aborted) setOnDemandStatus("pending");
+          }, 4000);
         }
 
         const catalogSearchQueries = [query, ...buildFallbackSearchQueries(query)].slice(0, 4);
@@ -465,7 +469,6 @@ export default function DiscoverHome() {
                     statusData?.status === "not_configured") {
                   return matchCount > 0 ? "found" : null;
                 }
-                if (attempt === 7) setOnDemandStatus("pending");
               }
               return matchCount > 0 ? "found" : null;
             })().catch((error) => {
@@ -508,6 +511,7 @@ export default function DiscoverHome() {
 
         if (fzSearchPromise) {
           const searchResult = await fzSearchPromise;
+          if (pendingStatusTimer) clearTimeout(pendingStatusTimer);
           if (!controller.signal.aborted) {
             setOnDemandStatus(searchResult === "found" ? "found" : "not_found");
           }
@@ -518,6 +522,7 @@ export default function DiscoverHome() {
           setError(cause instanceof Error ? cause.message : "Indexed media unavailable.");
         }
       } finally {
+        if (pendingStatusTimer) clearTimeout(pendingStatusTimer);
         if (!controller.signal.aborted) setLoading(false);
       }
     }
