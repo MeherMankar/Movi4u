@@ -1,6 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { sourceReferenceForResolvedLink } from "./mediaSourceRefresh";
+import { sourceBelongsToMedia, sourceReferenceForResolvedLink } from "./mediaSourceRefresh";
+
+test("does not reuse a globally matching source owned by another media item", () => {
+  assert.equal(sourceBelongsToMedia({ mediaId: "media-1" }, "media-1"), true);
+  assert.equal(sourceBelongsToMedia({ mediaId: "media-2" }, "media-1"), false);
+  assert.equal(sourceBelongsToMedia({}, "media-1"), false);
+});
 
 test("keeps the submitted DDL provider page as the saved source reference", () => {
   const providerUrl = "https://hubcloud.example/box/123";

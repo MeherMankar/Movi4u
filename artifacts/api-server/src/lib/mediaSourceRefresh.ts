@@ -35,22 +35,6 @@ import {
   getMediaSourcesByMediaId,
   updateMediaSource,
 } from "@workspace/db/mongo";
-
-/** Check if an AWS-style signed URL has provably expired based on its query params. */
-function isSignedUrlExpired(rawUrl: string): boolean {
-  try {
-    const url = new URL(rawUrl);
-    const date = url.searchParams.get("X-Amz-Date");
-    const expires = url.searchParams.get("X-Amz-Expires");
-    if (!date || !expires) return false;
-    const issued = Date.parse(
-      `${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6, 8)}T${date.slice(9, 11)}:${date.slice(11, 13)}:${date.slice(13, 15)}Z`,
-    );
-    return Number.isFinite(issued) && Date.now() > issued + Number(expires) * 1000;
-  } catch {
-    return false;
-  }
-}
 import { logger } from "./logger";
 
 export class MediaSourceRefreshError extends Error {
@@ -98,6 +82,28 @@ export interface SaveResolvedSourcesInput {
 export function sourceReferenceForResolvedLink(originUrl: string, link: BypassLink): string {
   if (requiresProviderPageResolution(originUrl)) return originUrl;
   return link.resolverPageUrl || link.url;
+}
+
+export function sourceBelongsToMedia(source: Record<string, unknown>, mediaId: string): boolean {
+  return String(source.mediaId ?? "") === mediaId;
+}
+
+async function mapWithConcurrency<T, R>(
+  values: readonly T[],
+  limit: number,
+  operation: (value: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(values.length);
+  let nextIndex = 0;
+  const workerCount = Math.min(Math.max(1, limit), values.length);
+  await Promise.all(Array.from({ length: workerCount }, async () => {
+    while (true) {
+      const index = nextIndex++;
+      if (index >= values.length) return;
+      results[index] = await operation(values[index]);
+    }
+  }));
+  return results;
 }
 
 async function createSourceStreamUrl(mediaId: string, sourceId: string) {
@@ -152,6 +158,13 @@ export async function saveResolvedSources({
 
     const sourceReference = sourceReferenceForResolvedLink(originUrl, link);
     const existing = await findMediaSourceByReference("direct", sourceReference);
+    if (existing && !sourceBelongsToMedia(existing, mediaId)) {
+      skippedSources.push({
+        url: link.url,
+        reason: "Source reference is already assigned to another media item.",
+      });
+      continue;
+    }
     const resolution = extractVideoQuality(link.quality, link.fileName, link.name, fileName ?? undefined);
     const qualityLabel = link.quality || resolution || qualityHint || null;
     const fileSize = parseReportedFileSize(link.size) ?? parseReportedFileSize(fileSizeHint ?? undefined);
@@ -396,68 +409,93 @@ export async function refreshMediaSources({
   let skipped = 0;
   let failed = 0;
 
-  for (const page of pagesFound) {
+  const resolvedPages = await mapWithConcurrency(pagesFound, 2, async (page) => {
     const pageUrl = typeof page.page_url === "string" ? page.page_url : "";
-    const links = Array.isArray(page.links) ? page.links.filter((url): url is string => typeof url === "string" && url.length > 0) : [];
-    if (!pageUrl) {
-      failed += 1;
-      failedReasons.push({
-        url: pageUrl,
-        reason: page.error || "FZBypass did not return a page URL.",
+    if (!pageUrl || !adapter.canResolve(pageUrl)) {
+      return {
+        page,
+        pageUrl,
+        error: typeof page.error === "string" && page.error
+          ? page.error
+          : "FZBypass returned an invalid page URL.",
+      };
+    }
+    try {
+      const links = Array.isArray(page.links)
+        ? page.links.filter((url): url is string => typeof url === "string" && url.length > 0)
+        : [];
+      const labels = new Map<string, string>(
+        (Array.isArray(page.link_labels) ? page.link_labels : [])
+          .filter((entry): entry is { url: string; label: string } =>
+            Boolean(entry) && typeof entry.url === "string" && typeof entry.label === "string")
+          .map((entry) => [entry.url, entry.label]),
+      );
+      const initialLinks: BypassLink[] = page.ok && links.length
+        ? links.map((url) => ({ url, name: labels.get(url) }))
+        : [{ url: pageUrl, name: typeof page.title === "string" ? page.title : undefined }];
+      const bypassResolution = await resolveBypassLinks(initialLinks, {
+        bypass: (candidateUrl) => bypassUrl(candidateUrl, { force }),
+        ensurePublic: (candidateUrl) => assertPublicDestination(candidateUrl),
+        resolveDirect: async (candidateUrl, candidateQuality) => {
+          const source = await adapter.resolve(candidateUrl, candidateQuality);
+          return adapter.validate(source);
+        },
       });
+      return { page, pageUrl, bypassResolution };
+    } catch (error) {
+      return {
+        page,
+        pageUrl,
+        error: error instanceof Error ? error.message : "Page resolution failed.",
+      };
+    }
+  });
+
+  for (const result of resolvedPages) {
+    const { page, pageUrl } = result;
+    const site = typeof page.site === "string" ? page.site : null;
+    if ("error" in result) {
+      const reason = result.error ?? "Page resolution failed.";
+      failed += 1;
+      failedReasons.push({ url: pageUrl, reason });
+      pages.push({ site, pageUrl, resolved: 0, failed: 1 });
+      logger.warn({ site, pageUrl, error: reason }, "Source refresh page failed.");
       continue;
     }
 
-    const labels = new Map<string, string>(
-      (Array.isArray(page.link_labels) ? page.link_labels : [])
-        .filter((entry): entry is { url: string; label: string } =>
-          Boolean(entry) && typeof entry.url === "string" && typeof entry.label === "string")
-        .map((entry) => [entry.url, entry.label]),
-    );
-    const initialLinks: BypassLink[] = page.ok && links.length
-      ? links.map((url) => ({
-          url,
-          name: labels.get(url),
-        }))
-      : [{
-          url: pageUrl,
-          name: typeof page.title === "string" ? page.title : undefined,
-        }];
-
-    const bypassResolution = await resolveBypassLinks(initialLinks, {
-      bypass: (candidateUrl) => bypassUrl(candidateUrl, { force }),
-      ensurePublic: (candidateUrl) => assertPublicDestination(candidateUrl),
-      resolveDirect: async (candidateUrl, candidateQuality) => {
-        const source = await adapter.resolve(candidateUrl, candidateQuality);
-        return adapter.validate(source);
-      },
-    });
-    const resolvedLinks = bypassResolution.resolved.map(({ link }) => link);
-
-    const outcome = await saveResolvedSources({
-      mediaId: mediaIdValue,
-      originUrl: pageUrl,
-      links: resolvedLinks,
-      resolved: bypassResolution.resolved,
-      failedLinks: bypassResolution.failed,
-      fileName: typeof page.title === "string" ? page.title : null,
-      fileSizeHint: null,
-      qualityHint: null,
-      language: null,
-      isSeries,
-    });
-
-    added += outcome.saved.filter((source) => !source.duplicate).length;
-    skipped += outcome.skipped.length;
-    failed += bypassResolution.failed.length;
-    sources.push(...outcome.saved);
-    skippedSources.push(...outcome.skipped);
-    failedReasons.push(...bypassResolution.failed);
+    const resolvedLinks = result.bypassResolution.resolved.map(({ link }) => link);
+    let pageFailed = result.bypassResolution.failed.length;
+    try {
+      const outcome = await saveResolvedSources({
+        mediaId: mediaIdValue,
+        originUrl: pageUrl,
+        links: resolvedLinks,
+        resolved: result.bypassResolution.resolved,
+        failedLinks: result.bypassResolution.failed,
+        fileName: typeof page.title === "string" ? page.title : null,
+        fileSizeHint: null,
+        qualityHint: null,
+        language: null,
+        isSeries,
+      });
+      added += outcome.saved.filter((source) => !source.duplicate).length;
+      skipped += outcome.skipped.length;
+      sources.push(...outcome.saved);
+      skippedSources.push(...outcome.skipped);
+    } catch (error) {
+      failed += 1;
+      pageFailed += 1;
+      const reason = error instanceof Error ? error.message : "Could not save resolved sources.";
+      failedReasons.push({ url: pageUrl, reason });
+      logger.error({ site, pageUrl, error }, "Could not save sources from resolved page.");
+    }
+    failed += result.bypassResolution.failed.length;
+    failedReasons.push(...result.bypassResolution.failed);
     pages.push({
-      site: typeof page.site === "string" ? page.site : null,
+      site,
       pageUrl,
       resolved: resolvedLinks.length,
-      failed: bypassResolution.failed.length,
+      failed: pageFailed,
     });
   }
 
@@ -465,28 +503,39 @@ export async function refreshMediaSources({
   // After a refresh pass, go through the existing sources for this media item
   // and mark any with provably-expired signed URLs (R2 X-Amz-Expires) so the
   // playback endpoint stops wasting time probing them.
-  if (added > 0) {
-    try {
-      const existingSources = await getMediaSourcesByMediaId(mediaIdValue);
-      const expireUpdates = existingSources
-        .filter((s) =>
-          s.status !== "expired" &&
-          s.isAvailable !== false &&
-          typeof s.sourceReference === "string" &&
-          isCdnUrlExpired(s.sourceReference),
-        )
-        .map((s) =>
-          updateMediaSource(String(s.id), {
-            status: "expired",
-            isAvailable: false,
-            lastCheckedAt: new Date(),
-          }).catch(() => {}),
-        );
-      await Promise.allSettled(expireUpdates);
-      skipped += expireUpdates.length;
-    } catch {
-      // Best-effort — don't fail the refresh if cleanup fails
-    }
+  try {
+    const existingSources = await getMediaSourcesByMediaId(mediaIdValue);
+    const expiredSources = existingSources.filter((source) =>
+      source.status !== "expired" &&
+      source.isAvailable !== false &&
+      typeof source.sourceReference === "string" &&
+      isCdnUrlExpired(source.sourceReference),
+    );
+    const expireResults = await Promise.allSettled(expiredSources.map((source) =>
+      updateMediaSource(String(source.id), {
+        status: "expired",
+        isAvailable: false,
+        lastCheckedAt: new Date(),
+      }),
+    ));
+    expireResults.forEach((result, index) => {
+      if (result.status === "fulfilled" && result.value) {
+        skipped += 1;
+        return;
+      }
+      failed += 1;
+      const source = expiredSources[index];
+      const reason = result.status === "rejected"
+        ? result.reason instanceof Error ? result.reason.message : "Could not mark expired source."
+        : "Expired source could not be updated.";
+      failedReasons.push({ url: String(source.sourceReference), reason });
+      logger.warn({ sourceId: source.id, error: reason }, "Could not mark expired source.");
+    });
+  } catch (error) {
+    failed += 1;
+    const reason = error instanceof Error ? error.message : "Could not check for expired sources.";
+    failedReasons.push({ url: "", reason });
+    logger.warn({ mediaId: mediaIdValue, error }, "Could not check expired media sources.");
   }
 
   return {
