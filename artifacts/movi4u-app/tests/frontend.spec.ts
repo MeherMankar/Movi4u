@@ -195,7 +195,7 @@ test("franchise search starts one live search without per-title duplicate jobs",
   expect(onDemandRequests).toBe(0);
 });
 
-test("search shows TMDB matches when no titles are indexed yet", async ({ page }) => {
+test("search only shows released TMDB matches when no titles are indexed yet", async ({ page }) => {
   await page.route("**/api/auth/me", (route) => route.fulfill({
     contentType: "application/json",
     body: JSON.stringify({ user: null }),
@@ -210,7 +210,10 @@ test("search shows TMDB matches when no titles are indexed yet", async ({ page }
       contentType: "application/json",
       body: JSON.stringify({
         results: type === "movie"
-          ? [{ id: 123, title: "Hridayam", releaseDate: "2022-01-21", posterPath: "/hridayam.jpg" }]
+          ? [
+              { id: 123, title: "Hridayam", releaseDate: "2022-01-21", posterPath: "/hridayam.jpg" },
+              { id: 124, title: "Upcoming Hridayam", releaseDate: "2999-01-01", posterPath: "/upcoming.jpg" },
+            ]
           : [],
       }),
     });
@@ -226,6 +229,7 @@ test("search shows TMDB matches when no titles are indexed yet", async ({ page }
 
   await page.goto("/?query=Hridayam");
   await expect(page.locator(".m4u-card--unindexed")).toHaveCount(1);
+  await expect(page.getByText("Upcoming Hridayam")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Find sources" })).toBeVisible();
   await expect(page.getByText(/isn't available/)).toHaveCount(0);
 });

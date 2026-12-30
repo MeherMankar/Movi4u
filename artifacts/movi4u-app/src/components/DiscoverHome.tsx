@@ -493,7 +493,17 @@ export default function DiscoverHome() {
             ...(tmdbData?.results ?? []).map(h => ({ ...h, mt: resolvedType })),
             ...(tvData?.results ?? []).map(h => ({ ...h, mt: "tv" })),
           ];
+          const now = new Date();
+          const today = [
+            now.getFullYear(),
+            String(now.getMonth() + 1).padStart(2, "0"),
+            String(now.getDate()).padStart(2, "0"),
+          ].join("-");
           const unindexed = allTmdbHits
+            .filter((hit) => {
+              const releaseDate = hit.releaseDate ?? hit.release_date ?? hit.first_air_date ?? "";
+              return /^\d{4}-\d{2}-\d{2}$/.test(releaseDate) && releaseDate <= today;
+            })
             .filter(h => h.id && !indexedTmdbIds.has(h.id))
             .map(h => ({
               id: h.id,
