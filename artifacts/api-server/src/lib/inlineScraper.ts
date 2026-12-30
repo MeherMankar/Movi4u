@@ -636,7 +636,8 @@ export async function searchInlineSites(title: string, year?: string): Promise<F
   );
   const combined: FzSearchHit[] = [];
   const seen = new Set<string>();
-  for (let index = 0; combined.length < 10; index++) {
+  const maxResults = INLINE_SITE_SEARCHES.length;
+  for (let index = 0; combined.length < maxResults; index++) {
     let added = false;
     for (const siteHits of perSiteHits) {
       const hit = siteHits[index];
@@ -645,7 +646,7 @@ export async function searchInlineSites(title: string, year?: string): Promise<F
       if (seen.has(hit.url)) continue;
       seen.add(hit.url);
       combined.push(hit);
-      if (combined.length >= 10) break;
+      if (combined.length >= maxResults) break;
     }
     if (!added) break;
   }

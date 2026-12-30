@@ -133,7 +133,35 @@ test("inline search covers FZBypass sites and balances hits across providers", a
         results: [{ filmyfly: "42", title: "Hridayam (2022)" }],
       });
     }
+    if (url.hostname === "e16.extraflix.mobi") {
+      return Response.json({
+        hits: [{ document: { u: "/hridayam-2022/", t: "Hridayam (2022)" } }],
+      });
+    }
+    if (url.hostname === "ddl.dudux.lol") {
+      return Response.json({
+        items: [{ slug: "hridayam-2022", title: "Hridayam (2022)", releaseDate: "2022-01-01" }],
+      });
+    }
+    if (url.hostname === "hblinks.lol") {
+      return Response.json([{
+        link: "https://hblinks.lol/archives/hridayam-2022/",
+        title: { rendered: "Hridayam (2022)" },
+      }]);
+    }
     if (url.hostname === "4khdhub.one") {
+      return new Response(
+        `<article><h2><a href="/hridayam-2022/">Hridayam (2022)</a></h2></article>`,
+        { status: 200, headers: { "Content-Type": "text/html" } },
+      );
+    }
+    if ([
+      "hdwebmovies.live",
+      "bollyflix.gd",
+      "movies4u.garden",
+      "new7.skymovieshd.clinic",
+      "rogmovies.hair",
+    ].includes(url.hostname)) {
       return new Response(
         `<article><h2><a href="/hridayam-2022/">Hridayam (2022)</a></h2></article>`,
         { status: 200, headers: { "Content-Type": "text/html" } },
@@ -144,13 +172,21 @@ test("inline search covers FZBypass sites and balances hits across providers", a
 
   try {
     const results = await searchInlineSites("Hridayam", "2022");
-    assert.deepEqual(results.slice(0, 4).map((hit) => hit.site), [
+    assert.deepEqual(results.map((hit) => hit.site), [
       "hdhub4u",
       "vegamoviez",
+      "extraflix",
       "filmyfly",
       "4khdhub",
+      "hdwebmovies",
+      "bollyflix",
+      "movies4u",
+      "skymovieshd",
+      "rogmovies",
+      "dudux",
+      "hblinks",
     ]);
-    assert.equal(results.length, 4);
+    assert.equal(results.length, 12);
     assert.equal(results[1].clean_title, "hridayam (2022)");
     for (const host of [
       "new18.hdhub4u.cl",
@@ -164,6 +200,7 @@ test("inline search covers FZBypass sites and balances hits across providers", a
       "new7.skymovieshd.clinic",
       "ddl.dudux.lol",
       "rogmovies.hair",
+      "hblinks.lol",
     ]) {
       assert.equal(requestedHosts.has(host), true, `expected inline search request to ${host}`);
     }
