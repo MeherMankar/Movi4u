@@ -234,6 +234,75 @@ test("search only shows released TMDB matches when no titles are indexed yet", a
   await expect(page.getByText(/isn't available/)).toHaveCount(0);
 });
 
+test("on-demand search stops showing Searching when its job completes", async ({ page }) => {
+  let onDemandComplete = false;
+  let statusPolls = 0;
+  await page.route("**/api/auth/me", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ user: null }),
+  }));
+  await page.route("**/api/movie-detail/**", (route) => route.fulfill({
+    status: 404,
+    contentType: "application/json",
+    body: JSON.stringify({ error: "No indexed movie details." }),
+  }));
+  await page.route("**/api/indexed-media*", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify(onDemandComplete
+      ? {
+          results: [{ id: "hridayam-2022", tmdbId: 123, mediaType: "movie", title: "Hridayam", releaseYear: 2022, overview: "", sourceCount: 1 }],
+          page: 1,
+          totalPages: 1,
+          totalResults: 1,
+        }
+      : { results: [], page: 1, totalPages: 1, totalResults: 0 }),
+  }));
+  await page.route("**/api/catalog?*", (route) => {
+    const type = new URL(route.request().url()).searchParams.get("type");
+    return route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        results: type === "movie"
+          ? [{ id: 123, title: "Hridayam", releaseDate: "2022-01-21", posterPath: null }]
+          : [],
+      }),
+    });
+  });
+  await page.route(/\/api\/fzsearch\?/, (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ status: "searching" }),
+  }));
+  await page.route(/\/api\/fzsearch\/status\?/, (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ status: "done" }),
+  }));
+  await page.route("**/api/on-demand?*", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ status: "searching", jobId: "hridayam-job" }),
+  }));
+  await page.route("**/api/on-demand/status?*", (route) => {
+    statusPolls++;
+    if (statusPolls === 1) {
+      return route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({ status: "searching" }),
+      });
+    }
+    onDemandComplete = true;
+    return route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({ status: "found", sourceCount: 1 }),
+    });
+  });
+
+  await page.goto("/?query=Hridayam");
+  await page.getByRole("button", { name: "Find sources" }).click();
+  await expect(page.getByRole("button", { name: "Searching…" })).toBeVisible();
+  await expect(page.locator(".m4u-card--unindexed")).toHaveCount(0, { timeout: 10_000 });
+  await expect(page.locator(".m4u-grid .m4u-card").filter({ hasText: "Hridayam" })).toBeVisible();
+  expect(statusPolls).toBeGreaterThanOrEqual(2);
+});
+
 test("Telegram source deep links open their original Telegram post", async ({ page }) => {
   await page.route("https://t.me/c/1234567890/42", (route) => route.fulfill({
     contentType: "text/html",

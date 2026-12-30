@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link } from "wouter";
 import { CheckCircle2, ChevronLeft, ChevronRight, Clapperboard, Film, Info, Play, SlidersHorizontal, Star, Tv, X } from "lucide-react";
 import Navbar from "./Navbar";
@@ -40,6 +40,31 @@ const EMPTY_CATALOG_FILTERS: CatalogFilters = {
   episode: "",
   tag: "",
 };
+
+function buildIndexedMediaParams(
+  page: number,
+  type: CatalogType,
+  query: string,
+  filters: CatalogFilters,
+) {
+  const params = new URLSearchParams({ page: String(page), limit: "35" });
+  if (type) params.set("type", type);
+  if (query) params.set("query", query);
+  if (filters.quality) params.set("quality", filters.quality);
+  if (filters.language) params.set("language", filters.language);
+  if (filters.year) params.set("year", filters.year);
+  if (filters.season) params.set("season", filters.season);
+  if (filters.episode) params.set("episode", filters.episode);
+  if (filters.tag) params.set("tag", filters.tag);
+  return params;
+}
+
+type OnDemandSearchStatus = "idle" | "searching" | "found" | "not_found" | "error";
+
+interface OnDemandSearchResponse {
+  status: "searching" | "found";
+  jobId?: string;
+}
 
 export function buildFallbackSearchQueries(query: string): string[] {
   const normalized = query.trim().toLowerCase().replace(/\s+/g, " ");
@@ -203,24 +228,112 @@ function CatalogCard({ item }: { item: IndexedMedia }) {
   );
 }
 
-function TmdbPlaceholderCard({ item, onRequest }: {
+function TmdbPlaceholderCard({ item, onRequest, onSourcesFound }: {
   item: { id: number; title: string; releaseYear: number | null; mediaType: string; posterPath: string | null };
-  onRequest: () => Promise<void>;
+  onRequest: () => Promise<OnDemandSearchResponse>;
+  onSourcesFound: () => void;
 }) {
-  const [requested, setRequested] = useState(false);
+  const [searchStatus, setSearchStatus] = useState<OnDemandSearchStatus>("idle");
+  const [jobId, setJobId] = useState("");
   const [requestError, setRequestError] = useState("");
 
+  useEffect(() => {
+    if (searchStatus !== "searching" || !jobId) return;
+
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let consecutiveFailures = 0;
+    const deadline = Date.now() + 5 * 60 * 1000;
+
+    const pollStatus = async () => {
+      try {
+        const response = await fetch(
+          `/api/on-demand/status?jobId=${encodeURIComponent(jobId)}`,
+          { signal: AbortSignal.timeout(10_000) },
+        );
+        if (response.status === 404) throw new Error("Search job expired.");
+        if (!response.ok) throw new Error(`Search status request failed (${response.status}).`);
+        const result = await response.json() as { status?: string };
+        if (!active) return;
+        consecutiveFailures = 0;
+
+        if (result.status === "found") {
+          setSearchStatus("found");
+          setJobId("");
+          onSourcesFound();
+          return;
+        }
+        if (result.status === "not_found") {
+          setSearchStatus("not_found");
+          setJobId("");
+          setRequestError("No playable sources were found. You can try again.");
+          return;
+        }
+        if (result.status === "error") {
+          setSearchStatus("error");
+          setJobId("");
+          setRequestError("The source search failed. You can try again.");
+          return;
+        }
+        if (result.status !== "searching") {
+          throw new Error("The source search returned an unknown status.");
+        }
+      } catch {
+        if (!active) return;
+        consecutiveFailures++;
+        if (consecutiveFailures >= 3) {
+          setSearchStatus("error");
+          setJobId("");
+          setRequestError("Could not check the search status. You can try again.");
+          return;
+        }
+      }
+
+      if (!active) return;
+      if (Date.now() >= deadline) {
+        setSearchStatus("error");
+        setJobId("");
+        setRequestError("The search is taking too long. You can try again.");
+        return;
+      }
+      timer = setTimeout(() => { void pollStatus(); }, 2_500);
+    };
+
+    void pollStatus();
+    return () => {
+      active = false;
+      if (timer) clearTimeout(timer);
+    };
+  }, [jobId, onSourcesFound, searchStatus]);
+
   async function requestSources() {
-    setRequested(true);
+    setSearchStatus("searching");
+    setJobId("");
     setRequestError("");
     try {
-      await onRequest();
+      const result = await onRequest();
+      if (result.status === "found") {
+        setSearchStatus("found");
+        onSourcesFound();
+      } else if (result.jobId) {
+        setJobId(result.jobId);
+      } else {
+        throw new Error("The source search did not return a job ID.");
+      }
     } catch (error) {
       console.warn("Could not start source search.", error);
-      setRequested(false);
+      setSearchStatus("error");
       setRequestError("Could not start the search. Please try again.");
     }
   }
+
+  const buttonLabel = searchStatus === "searching"
+    ? "Searching…"
+    : searchStatus === "found"
+      ? "Sources found"
+      : searchStatus === "not_found" || searchStatus === "error"
+        ? "Retry search"
+        : "Find sources";
 
   return (
     <article className="m4u-card m4u-card--unindexed" style={{ opacity: 0.65 }}>
@@ -235,7 +348,7 @@ function TmdbPlaceholderCard({ item, onRequest }: {
           )}
         </div>
         <span className="m4u-card-source-pill" style={{ background: "var(--surface-3, #333)" }}>
-          No sources
+          {searchStatus === "found" ? "Sources found" : "No sources"}
         </span>
       </div>
       <div className="m4u-card-body">
@@ -252,10 +365,10 @@ function TmdbPlaceholderCard({ item, onRequest }: {
           type="button"
           className="m4u-btn-secondary"
           style={{ marginTop: 6, fontSize: 11, padding: "3px 10px" }}
-          disabled={requested}
+          disabled={searchStatus === "searching" || searchStatus === "found"}
           onClick={() => { void requestSources(); }}
         >
-          {requested ? "Searching…" : "Find sources"}
+          {buttonLabel}
         </button>
         {requestError && <p role="alert" style={{ fontSize: 11 }}>{requestError}</p>}
       </div>
@@ -279,6 +392,16 @@ export default function DiscoverHome() {
   const [onDemandStatus, setOnDemandStatus] = useState<"idle" | "searching" | "pending" | "found" | "not_found">("idle");
   const [onDemandTitle, setOnDemandTitle] = useState("");
 
+  const refreshIndexedMedia = useCallback(async () => {
+    const params = buildIndexedMediaParams(page, type, query, filters);
+    try {
+      const response = await fetch(`/api/indexed-media?${params.toString()}`);
+      if (response.ok) setCatalog(await response.json() as IndexedResponse);
+    } catch (cause) {
+      console.warn("Could not refresh indexed search results.", cause);
+    }
+  }, [filters, page, query, type]);
+
   useEffect(() => {
     const controller = new AbortController();
     async function loadCatalog() {
@@ -287,15 +410,7 @@ export default function DiscoverHome() {
       setError("");
       setOnDemandStatus("idle");
       setTmdbSearchResults([]);
-      const params = new URLSearchParams({ page: String(page), limit: "35" });
-      if (type) params.set("type", type);
-      if (query) params.set("query", query);
-      if (filters.quality) params.set("quality", filters.quality);
-      if (filters.language) params.set("language", filters.language);
-      if (filters.year) params.set("year", filters.year);
-      if (filters.season) params.set("season", filters.season);
-      if (filters.episode) params.set("episode", filters.episode);
-      if (filters.tag) params.set("tag", filters.tag);
+      const params = buildIndexedMediaParams(page, type, query, filters);
       try {
         const response = await fetch(`/api/indexed-media?${params.toString()}`, {
           signal: controller.signal,
@@ -871,18 +986,21 @@ export default function DiscoverHome() {
                 <CatalogCard key={item.id} item={item} />
               ))}
               {/* TMDB results not yet indexed — shown as placeholders */}
-              {query && tmdbSearchResults.map((item) => (
-                <TmdbPlaceholderCard key={`tmdb-${item.id}`} item={item} onRequest={async () => {
+              {query && tmdbSearchResults
+                .filter((item) => !catalog.results.some((indexed) => indexed.tmdbId === item.id))
+                .map((item) => (
+                <TmdbPlaceholderCard key={`tmdb-${item.id}`} item={item} onSourcesFound={refreshIndexedMedia} onRequest={async () => {
                   const t = type || item.mediaType || "movie";
                   const y = item.releaseYear ? String(item.releaseYear) : "";
                   const response = await fetch(
                     `/api/on-demand?tmdbId=${item.id}&type=${t}&title=${encodeURIComponent(item.title)}&year=${y}`,
                   );
                   if (!response.ok) throw new Error(`Source search request failed (${response.status}).`);
-                  const result = await response.json() as { status?: string };
+                  const result = await response.json() as OnDemandSearchResponse;
                   if (result.status !== "searching" && result.status !== "found") {
                     throw new Error("Source search could not be started.");
                   }
+                  return result;
                 }} />
               ))}
             </div>
