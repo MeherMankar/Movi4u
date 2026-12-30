@@ -40,6 +40,7 @@ import {
 import { assertPublicDestination, DirectMediaAdapter } from "../lib/sourceAdapters";
 import { findBestTmdbMatch } from "../lib/tmdbMatch";
 import { assessTheaterPrint } from "../lib/theaterPrintAssessment";
+import { isCamOrTheaterPrint } from "../lib/sourceMetadata";
 import { logger } from "../lib/logger";
 import { isImdbKitEnabled, searchImdbKitCandidates } from "@workspace/imdb-kit-client";
 import { cacheKeyFor, getOrSetCachedJson } from "../lib/redisCache";
@@ -487,6 +488,13 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
     bypassResult.title,
     ...bypassResult.links.flatMap((link) => [link.fileName, link.name, link.quality]),
   ];
+  if (isCamOrTheaterPrint(...releaseMetadata)) {
+    res.status(422).json({
+      error: "Cam and theatrical-print sources are not accepted.",
+    });
+    return;
+  }
+
   // ── 2. Auto-detect TMDB ───────────────────────────────────────────────────
   let tmdb: TmdbResult | null = null;
   let tmdbType: "movie" | "tv" = mediaType;

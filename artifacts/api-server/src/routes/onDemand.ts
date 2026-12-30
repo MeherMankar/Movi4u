@@ -48,6 +48,7 @@ import {
   extractLanguage,
   extractLanguages,
   parseReportedFileSize as extractReportedFileSize,
+  isCamOrTheaterPrint,
 } from "../lib/sourceMetadata";
 
 const router: IRouter = Router();
@@ -231,6 +232,13 @@ async function runOnDemandJob(
     // Keep the deepest provider page as the source reference so it can be re-resolved later.
     let savedCount = 0;
     for (const link of allLinks) {
+      if (isCamOrTheaterPrint(
+        link.url,
+        link.originalFilename,
+        link.label,
+        link.quality,
+        title,
+      )) continue;
       if (await findMediaSourceByReference("direct", link.sourceReference)) { savedCount++; continue; }
       try {
         await createMediaSource({

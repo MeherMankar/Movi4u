@@ -1,7 +1,7 @@
 import type { BypassResponse } from "./bypassClient";
 import { resolveBypassLinks } from "./bypassResolution";
 import type { BypassLinkValidation } from "./bypassResolution";
-import { extractVideoQuality, rankVideoQualityLinks } from "./sourceMetadata";
+import { extractVideoQuality, isCamOrTheaterPrint, rankVideoQualityLinks } from "./sourceMetadata";
 import { persistRefreshedSourceReference } from "./sourceReferenceUpdate";
 
 type MediaSourceRecord = Record<string, unknown> & { id?: string };
@@ -154,7 +154,17 @@ export async function refreshSourcesForProvider(
       const rankedLinks = rankVideoQualityLinks(quality, candidates.map(({ link }) => link));
       const candidate = rankedLinks
         .map((ranked) => candidates.find(
-          (resolved) => resolved.link.url === ranked.url && !usedUrls.has(resolved.link.url),
+          (resolved) => resolved.link.url === ranked.url &&
+            !usedUrls.has(resolved.link.url) &&
+            !isCamOrTheaterPrint(
+              resolved.link.url,
+              resolved.link.fileName,
+              resolved.link.name,
+              resolved.link.quality,
+              source.originalFilename,
+              source.quality,
+              source.resolution,
+            ),
         ))
         .find((resolved) => resolved !== undefined);
       if (!candidate) {

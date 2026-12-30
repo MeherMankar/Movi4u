@@ -39,6 +39,7 @@ import {
   extractReleaseSource,
   extractVideoContainer,
   extractVideoQuality,
+  isCamOrTheaterPrint,
 } from "../lib/sourceMetadata";
 import { logger } from "../lib/logger";
 
@@ -414,6 +415,14 @@ async function runSearchJob(
       const mediaId = String(mediaItem.id);
 
       for (const link of group.links) {
+        if (isCamOrTheaterPrint(
+          link.url,
+          link.originalFilename,
+          link.label,
+          link.quality,
+          group.siteTitle,
+        )) continue;
+
         const existingSource = await findMediaSourceByReference("direct", link.url);
         if (existingSource) {
           if (existingSource.isResolvedDdl !== true) {

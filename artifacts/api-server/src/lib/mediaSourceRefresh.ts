@@ -21,6 +21,7 @@ import { parseCdnExpiresAt, isCdnUrlExpired } from "./cdnExpiry";
 import {
   extractVideoContainer,
   extractVideoQuality,
+  isCamOrTheaterPrint,
   parseReportedFileSize,
 } from "./sourceMetadata";
 import { persistRefreshedSourceReference } from "./sourceReferenceUpdate";
@@ -153,6 +154,18 @@ export async function saveResolvedSources({
   for (const link of links) {
     if (!adapter.canResolve(link.url)) {
       skippedSources.push({ url: link.url, reason: "not a valid public HTTP(S) URL" });
+      continue;
+    }
+
+    if (isCamOrTheaterPrint(
+      link.url,
+      link.fileName,
+      link.name,
+      link.quality,
+      fileName,
+      qualityHint,
+    )) {
+      skippedSources.push({ url: link.url, reason: "Cam and theatrical-print sources are not accepted." });
       continue;
     }
 
