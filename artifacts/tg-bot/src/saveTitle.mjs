@@ -50,6 +50,18 @@ export function extractSaveYear(raw) {
   return match ? Number(match[1]) : undefined;
 }
 
+export function saveTitleFromUrl(rawUrl) {
+  try {
+    const url = new URL(rawUrl);
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return null;
+    const slug = decodeURIComponent(url.pathname.split("/").filter(Boolean).at(-1) || "");
+    if (!/[-_]/.test(slug)) return null;
+    return slug.replace(/[-_]+/g, " ");
+  } catch {
+    return null;
+  }
+}
+
 export function mergeDuduxTitleMetadata(result, metadata) {
   if (!metadata?.title && !metadata?.fileName) return result;
   return {

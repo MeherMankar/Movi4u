@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { extractSaveTitle, extractSaveYear, mergeDuduxTitleMetadata } from './saveTitle.mjs';
+import { extractSaveTitle, extractSaveYear, mergeDuduxTitleMetadata, saveTitleFromUrl } from './saveTitle.mjs';
 
 test('parses Dudux release titles with a year instead of rejecting them as provider IDs', () => {
   const raw = 'ENE.Repeat.2026.2160p.NF.WEB-DL.DUAL.DDP5.1.H.265-DUDU';
@@ -10,6 +10,16 @@ test('parses Dudux release titles with a year instead of rejecting them as provi
 
 test('still rejects opaque provider IDs as title candidates', () => {
   assert.equal(extractSaveTitle('khxzx4bm6ub1ecj'), null);
+});
+
+test('extracts a title and year from an index-page URL slug but ignores opaque provider paths', () => {
+  const slug = saveTitleFromUrl(
+    'https://new19.hdhub4u.cl/ramayana-2026-hindi-webrip-full-movie/',
+  );
+  assert.equal(slug, 'ramayana 2026 hindi webrip full movie');
+  assert.deepEqual(extractSaveTitle(slug), { title: 'ramayana 2026', isSeries: false });
+  assert.equal(extractSaveYear(slug), 2026);
+  assert.equal(saveTitleFromUrl('https://hubcloud.mov/box/khxzx4bm6ub1ecj'), null);
 });
 
 test('preserves Dudux title metadata when another bypass service resolves the links', () => {
