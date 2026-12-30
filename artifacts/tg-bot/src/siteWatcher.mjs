@@ -215,8 +215,11 @@ async function readLimitedBody(response) {
 export async function fetchSiteUpdates(siteUrl, fetchImpl = fetch, lookupImpl = dnsLookup) {
   const initialUrl = new URL(siteUrl);
   let currentUrl = initialUrl;
+  const visited = new Set();
 
   for (let redirects = 0; redirects <= 3; redirects++) {
+    if (visited.has(currentUrl.toString())) throw new Error("SITE_REDIRECT_LOOP");
+    visited.add(currentUrl.toString());
     await assertPublicSiteDestination(currentUrl, lookupImpl);
     const response = await fetchImpl(currentUrl, {
       redirect: "manual",
@@ -231,12 +234,14 @@ export async function fetchSiteUpdates(siteUrl, fetchImpl = fetch, lookupImpl = 
       const location = response.headers.get("location");
       if (!location || redirects === 3) throw new Error("SITE_REDIRECT_LIMIT");
       const redirectedUrl = new URL(location, currentUrl);
-      if (redirectedUrl.hostname.toLowerCase() !== initialUrl.hostname.toLowerCase() ||
-          redirectedUrl.port !== initialUrl.port ||
-          !["http:", "https:"].includes(redirectedUrl.protocol) ||
-          initialUrl.protocol === "https:" && redirectedUrl.protocol !== "https:") {
+      if (!["http:", "https:"].includes(redirectedUrl.protocol) ||
+          redirectedUrl.username || redirectedUrl.password) {
         throw new Error("SITE_REDIRECT_HOST_CHANGED");
       }
+      if (initialUrl.protocol === "https:" && redirectedUrl.protocol !== "https:") {
+        throw new Error("SITE_REDIRECT_DOWNGRADE");
+      }
+      await response.body?.cancel();
       currentUrl = redirectedUrl;
       continue;
     }
@@ -246,7 +251,7 @@ export async function fetchSiteUpdates(siteUrl, fetchImpl = fetch, lookupImpl = 
     if (contentType && !/text\/html|application\/xhtml\+xml/i.test(contentType)) {
       throw new Error("SITE_NOT_HTML");
     }
-    return extractSiteUpdates(await readLimitedBody(response), siteUrl);
+    return extractSiteUpdates(await readLimitedBody(response), currentUrl);
   }
 
   throw new Error("SITE_REDIRECT_LIMIT");
@@ -258,7 +263,7 @@ function postKey(watcherId, postUrl) {
 
 function safeFailureCode(error) {
   const message = error instanceof Error ? error.message : "";
-  return /^SITE_(?:HTTP_\d{3}|REDIRECT_LIMIT|REDIRECT_HOST_CHANGED|NOT_HTML|PAGE_TOO_LARGE|DNS_FAILED|HOST_NOT_PUBLIC)$/.test(message)
+  return /^SITE_(?:HTTP_\d{3}|REDIRECT_LIMIT|REDIRECT_LOOP|REDIRECT_DOWNGRADE|REDIRECT_HOST_CHANGED|NOT_HTML|PAGE_TOO_LARGE|DNS_FAILED|HOST_NOT_PUBLIC)$/.test(message)
     ? message
     : "SITE_FETCH_FAILED";
 }

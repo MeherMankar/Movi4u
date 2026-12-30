@@ -66,7 +66,7 @@ test("site watcher extracts unique same-site post links and drops navigation and
   }]);
 });
 
-test("site watcher fetches HTML but rejects redirects to other hosts", async () => {
+test("site watcher follows public HTTPS redirects and parses the final site's links", async () => {
   const updates = await fetchSiteUpdates(
     "https://updates.example.com/",
     async () => new Response('<a href="/new-post/">New post</a>', {
@@ -80,16 +80,40 @@ test("site watcher fetches HTML but rejects redirects to other hosts", async () 
     url: "https://updates.example.com/new-post/",
   }]);
 
+  const requestedHosts = [];
+  const redirectedUpdates = await fetchSiteUpdates(
+    "https://updates.example.com/",
+    async (url) => {
+      requestedHosts.push(new URL(url).hostname);
+      if (requestedHosts.length === 1) {
+        return new Response(null, {
+          status: 302,
+          headers: { location: "https://canonical.example.net/releases/" },
+        });
+      }
+      return new Response('<a href="/new-release/">New release</a>', {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      });
+    },
+    async () => [{ address: "8.8.8.8", family: 4 }],
+  );
+  assert.deepEqual(requestedHosts, ["updates.example.com", "canonical.example.net"]);
+  assert.deepEqual(redirectedUpdates, [{
+    title: "New release",
+    url: "https://canonical.example.net/new-release/",
+  }]);
+
   await assert.rejects(
     fetchSiteUpdates(
       "https://updates.example.com/",
       async () => new Response(null, {
-          status: 302,
-          headers: { location: "https://other.example.com/" },
-        }),
+        status: 302,
+        headers: { location: "http://updates.example.com/" },
+      }),
       async () => [{ address: "8.8.8.8", family: 4 }],
     ),
-    /SITE_REDIRECT_HOST_CHANGED/,
+    /SITE_REDIRECT_DOWNGRADE/,
   );
 
   await assert.rejects(
@@ -99,6 +123,15 @@ test("site watcher fetches HTML but rejects redirects to other hosts", async () 
       async () => [{ address: "10.0.0.8", family: 4 }],
     ),
     /SITE_HOST_NOT_PUBLIC/,
+  );
+
+  await assert.rejects(
+    fetchSiteUpdates(
+      "https://updates.example.com/",
+      async () => new Response("Forbidden", { status: 403 }),
+      async () => [{ address: "8.8.8.8", family: 4 }],
+    ),
+    /SITE_HTTP_403/,
   );
 });
 
