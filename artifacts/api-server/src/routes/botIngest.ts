@@ -248,11 +248,14 @@ interface TmdbResult {
  *   "Breaking.Bad.S01E01.1080p"              → "Breaking Bad"  (TV)
  *   "Google Drive Files Sharing Platform"    → null (generic hosting title)
  */
-function extractSearchTitle(raw: string | undefined): string | null {
+export function extractSearchTitle(raw: string | undefined): string | null {
   if (!raw || raw.length < 2) return null;
 
   if (/^https?:\/\//i.test(raw.trim())) return null;
-  if (/^[a-z0-9]{12,}$/i.test(raw.trim().replace(/[\s._-]/g, ""))) return null;
+  const compact = raw.trim().replace(/[\s._-]/g, "");
+  const hasMediaExtension = /\.(?:mkv|mp4|avi|mov|wmv|flv|webm|ts)(?:$|[?#])/i.test(raw.trim());
+  const hasReleaseYear = /\b(?:19|20)\d{2}\b/.test(raw);
+  if (/^[a-z0-9]{12,}$/i.test(compact) && !hasMediaExtension && !hasReleaseYear) return null;
   if (/^[a-f\d]{8,}$/i.test(raw.trim()) && !raw.includes(" ")) return null;
 
   // Strip common generic hosting page titles, button labels, and UI text that
@@ -348,6 +351,7 @@ function extractSearchTitle(raw: string | undefined): string | null {
   // Extract year if present to help with disambiguation
   const yearMatch = raw.match(/\b(19\d{2}|20\d{2})\b/);
   if (yearMatch) {
+    title = title.replace(new RegExp(`\\b${yearMatch[1]}\\b\\s+uncut\\b`, "i"), yearMatch[1]);
     // Keep year for TMDB search accuracy but strip it from the title
     title = title.replace(yearMatch[1], "").trim();
   }
