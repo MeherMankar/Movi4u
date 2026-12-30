@@ -204,7 +204,10 @@ export async function fetchSourceProbe(
     signal.removeEventListener("abort", abortHead);
   }
 
-  if (response && !([400, 405, 501].includes(response.status) || response.status >= 500)) {
+  const retryWithRangeGet = !response ||
+    [400, 401, 403, 404, 405, 410, 501].includes(response.status) ||
+    response.status >= 500;
+  if (!retryWithRangeGet && response) {
     return response;
   }
   await response?.body?.cancel();

@@ -58,6 +58,31 @@ test("falls back to a ranged GET when a provider HEAD probe stalls", async () =>
   assert.deepEqual(ranges, [null, "bytes=0-0"]);
 });
 
+test("retries an expired HEAD probe with a ranged GET before treating the source as expired", async () => {
+  const methods: string[] = [];
+  const fetcher: typeof fetch = async (_input, init) => {
+    const method = String(init?.method);
+    methods.push(method);
+    if (method === "HEAD") return new Response(null, { status: 410 });
+    return new Response(new Uint8Array([0]), {
+      status: 206,
+      headers: {
+        "content-range": "bytes 0-0/100",
+        "content-type": "video/mp4",
+      },
+    });
+  };
+
+  const response = await fetchSourceProbe(
+    "https://media.example/video.mp4",
+    AbortSignal.timeout(1_000),
+    fetcher,
+  );
+
+  assert.equal(response.status, 206);
+  assert.deepEqual(methods, ["HEAD", "GET"]);
+});
+
 test("does not retry the range probe after the overall startup deadline", async () => {
   const controller = new AbortController();
   const methods: string[] = [];

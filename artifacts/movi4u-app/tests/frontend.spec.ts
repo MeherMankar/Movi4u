@@ -687,9 +687,24 @@ test("direct playback retries the same source through its authorized stream rela
   await page.goto("/?type=movie&id=453395&title=Test%20Video");
 
   const player = page.locator("movi-player.cine-media-player");
+  if (!(await player.isVisible())) {
+    await page.getByRole("button", { name: "Play source" }).click();
+  }
   await expect(player).toBeVisible();
   await expect(player.locator(":scope > source")).toHaveAttribute("src", "https://dummy-video.invalid/test.mp4");
-  await expect.poll(() => playbackRequests).toBe(1);
+  await expect.poll(() => playbackRequests).toBeGreaterThan(0);
+  const playbackRequestsBeforeFallback = playbackRequests;
+  await player.evaluate((element) => {
+    element.dataset.sourceReloadCount = "0";
+    element.addEventListener("loadstart", () => {
+      element.dataset.sourceReloadCount = String(Number(element.dataset.sourceReloadCount) + 1);
+    });
+  });
+  await page.waitForTimeout(0);
+  const reloadCountBeforeFallback = Number(await player.getAttribute("data-source-reload-count"));
+  await player.locator(":scope > source").evaluate((source) => {
+    source.setAttribute("data-initial-source-node", "true");
+  });
   await player.evaluate((element) => {
     element.dispatchEvent(new CustomEvent("errordisplay", {
       bubbles: true,
@@ -707,7 +722,99 @@ test("direct playback retries the same source through its authorized stream rela
     "src",
     /\/api\/playback\/media-453395\/stream\/source-1\?token=test-token$/,
   );
-  expect(playbackRequests).toBe(1);
+  await expect(player.locator(":scope > source")).not.toHaveAttribute("data-initial-source-node", "true");
+  await expect.poll(() => player.getAttribute("data-source-reload-count").then(Number)).toBeGreaterThan(
+    reloadCountBeforeFallback,
+  );
+  expect(playbackRequests).toBe(playbackRequestsBeforeFallback);
+});
+
+test("player switches to another quality after its active source expires", async ({ page }) => {
+  const authorizedSources: string[] = [];
+  const sources = [
+    { id: "source-480", provider: "direct", sourceType: "direct_https", quality: "480p", resolution: "480p", supportsStreaming: true },
+    { id: "source-2160", provider: "direct", sourceType: "direct_https", quality: "2160p", resolution: "2160p", container: "mkv", originalFilename: "test-2160.mkv", supportsStreaming: true },
+  ];
+  await page.route("**/api/auth/me", (route) => route.fulfill({
+    status: 401,
+    contentType: "application/json",
+    body: JSON.stringify({ error: "Authentication required." }),
+  }));
+  await page.route("**/api/media/by-tmdb/453395/movie", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({
+      media: { id: "media-453395" },
+      sources,
+    }),
+  }));
+  await page.route("**/api/media/media-453395/sources", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ media: { id: "media-453395" }, sources }),
+  }));
+  await page.route("**/api/media/media-453395/playback", async (route) => {
+    const sourceId = route.request().postDataJSON().sourceId as string;
+    authorizedSources.push(sourceId);
+    const token = `token-${sourceId}-${authorizedSources.filter((id) => id === sourceId).length}`;
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        playbackToken: token,
+        playbackType: "direct",
+        provider: "direct",
+        sourceId,
+        streamUrl: `/api/playback/media-453395/stream/${sourceId}?token=${token}`,
+        mimeType: sourceId === "source-2160" ? "video/x-matroska" : "video/mp4",
+      }),
+    });
+  });
+  await page.route("**/api/playback/media-453395/stream/**", (route) => route.fulfill({
+    status: 200,
+    contentType: "video/mp4",
+    body: Buffer.from([0, 1, 2, 3]),
+  }));
+
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto("/?type=movie&id=453395&title=Test%20Video");
+
+  const player = page.locator("movi-player.cine-media-player");
+  if (!(await player.isVisible())) {
+    await page.getByRole("button", { name: "Play source" }).click();
+  }
+  await expect(player).toBeVisible();
+  const activeSource = player.locator(':scope > source[data-default]');
+  await expect(activeSource).toHaveAttribute("src", /source-480/);
+
+  const dispatchPlaybackError = () => player.evaluate((element) => {
+    element.dispatchEvent(new CustomEvent("errordisplay", {
+      bubbles: true,
+      composed: true,
+      detail: {
+        title: "Access Expired",
+        message: "The link is no longer valid.",
+        canRetry: true,
+        canTrySoftware: false,
+      },
+    }));
+  });
+
+  const preload2160Authorizations = authorizedSources.filter((id) => id === "source-2160").length;
+  for (
+    let attempt = 0;
+    attempt < 3 && authorizedSources.filter((id) => id === "source-2160").length <= preload2160Authorizations;
+    attempt += 1
+  ) {
+    const previous480pAttempts = authorizedSources.filter((id) => id === "source-480").length;
+    await dispatchPlaybackError();
+    await expect.poll(() =>
+      authorizedSources.filter((id) => id === "source-2160").length > preload2160Authorizations ||
+      authorizedSources.filter((id) => id === "source-480").length > previous480pAttempts
+    ).toBe(true);
+  }
+
+  await expect.poll(() =>
+    authorizedSources.filter((id) => id === "source-2160").length > preload2160Authorizations
+  ).toBe(true);
+  await expect(activeSource).toHaveAttribute("src", /source-2160/);
 });
 
 test("HLS playback selects an adaptive engine for segmented streams", async ({ page }) => {

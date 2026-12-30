@@ -312,7 +312,10 @@ async function authorizeRegisteredSource(
 
   const playback = await response.json();
   const streamUrl = typeof playback.streamUrl === 'string' ? playback.streamUrl : '';
-  if (!streamUrl || !['direct', 'telegram'].includes(playback.playbackType)) return null;
+  if (!streamUrl || !['direct', 'telegram'].includes(playback.playbackType)) {
+    console.warn("Playback authorization did not return a supported stream URL.");
+    return null;
+  }
   const directProvider = playback.provider === 'direct';
   const activeSource = sources.find((item) => item.id === playback.sourceId) || source;
   const requestedHeight = registeredSourceHeight(source);
@@ -425,7 +428,8 @@ async function resolveRegisteredSources(tmdbId: string, type: string, sourceId?:
       activeSource: rendition.source,
       rendition,
     };
-  } catch {
+  } catch (error) {
+    console.warn("Could not resolve a registered playback source.", error);
     return null;
   }
 }
@@ -976,6 +980,7 @@ function CinePlayer(props: PlayerProps) {
   const autoBufferRecoveryRetriesRef = useRef(0);
   const [lockControlTarget, setLockControlTarget] = useState<HTMLElement | null>(null);
   const failedSourceIdsRef = useRef(new Set<string>());
+  const failedPlaybackSourceIdsRef = useRef(new Set<string>());
   const expiredLinkRefreshAttemptedRef = useRef(new Set<string>());
   const failedSourceQualityRef = useRef('');
   const relayFallbackAttemptedSourceIdsRef = useRef(new Set<string>());
@@ -1459,6 +1464,7 @@ function CinePlayer(props: PlayerProps) {
   useEffect(() => {
     relayFallbackAttemptedSourceIdsRef.current.clear();
     expiredLinkRefreshAttemptedRef.current.clear();
+    failedPlaybackSourceIdsRef.current.clear();
   }, [mediaId, currentSeason, currentEpisode]);
 
   const handleSourcePlaybackError = useCallback(() => {
@@ -1475,14 +1481,34 @@ function CinePlayer(props: PlayerProps) {
 
     const tryAlternateSource = () => {
       failedSourceIdsRef.current.add(activeRegisteredSource.id);
-      const qualityGroup = qualityGroups.find((group) => group.key === qualityKey);
-      const availableSources = qualityGroup?.sources.filter((source) =>
-        !failedSourceIdsRef.current.has(source.id)
-      ) || [];
-      const sameProviderSources = availableSources.filter(
-        (source) => source.provider === activeRegisteredSource.provider,
+      failedPlaybackSourceIdsRef.current.add(activeRegisteredSource.id);
+      const getPreferredSource = (sources: RegisteredSourceOption[]) => {
+        const sameProviderSources = sources.filter(
+          (source) => source.provider === activeRegisteredSource.provider,
+        );
+        return pickRandomSource(sameProviderSources.length ? sameProviderSources : sources);
+      };
+      const activeGroup = qualityGroups.find((group) => group.key === qualityKey);
+      const availableInGroup = (group: (typeof qualityGroups)[number]) => group.sources.filter((source) =>
+        !failedSourceIdsRef.current.has(source.id) &&
+        !failedPlaybackSourceIdsRef.current.has(source.id)
       );
-      const fallback = pickRandomSource(sameProviderSources.length ? sameProviderSources : availableSources);
+      let fallback = activeGroup ? getPreferredSource(availableInGroup(activeGroup)) : null;
+      if (!fallback) {
+        const activeHeight = registeredSourceHeight(activeRegisteredSource);
+        const alternateGroups = qualityGroups
+          .filter((group) => group.key !== qualityKey)
+          .sort((left, right) => {
+            const leftHeight = Math.max(...left.sources.map(registeredSourceHeight));
+            const rightHeight = Math.max(...right.sources.map(registeredSourceHeight));
+            return Math.abs(leftHeight - activeHeight) - Math.abs(rightHeight - activeHeight) ||
+              leftHeight - rightHeight;
+          });
+        for (const group of alternateGroups) {
+          fallback = getPreferredSource(availableInGroup(group));
+          if (fallback) break;
+        }
+      }
       if (!fallback) {
         setPlaybackError(true);
         return;
@@ -1490,13 +1516,15 @@ function CinePlayer(props: PlayerProps) {
 
       sourceFallbackInProgressRef.current = true;
       expiredLinkRefreshAttemptedRef.current.add(fallback.id);
+      failedPlaybackSourceIdsRef.current.add(fallback.id);
       void Promise.resolve(onRegisteredSourceSelect(fallback))
         .then((selected) => {
-          if (selected === false) setPlaybackError(true);
-        })
-        .catch(() => setPlaybackError(true))
-        .finally(() => {
           sourceFallbackInProgressRef.current = false;
+          if (selected === false) tryAlternateSource();
+        })
+        .catch(() => {
+          sourceFallbackInProgressRef.current = false;
+          tryAlternateSource();
         });
     };
 
@@ -1728,7 +1756,7 @@ function CinePlayer(props: PlayerProps) {
           </div>
           {qualityRenditions.length > 1 ? qualityRenditions.map((rendition) => (
             <source
-              key={rendition.source.id}
+              key={`${rendition.source.id}:${rendition.src}`}
               src={rendition.src}
               type={moviSourceMimeType(rendition.mimeType, rendition.source)}
               data-height={rendition.height}
@@ -1741,7 +1769,7 @@ function CinePlayer(props: PlayerProps) {
               data-codec={registeredSourceCodec(rendition.source)?.codec}
               data-default={rendition.source.id === activeRegisteredSource?.id ? '' : undefined}
             />
-          )) : <source src={src?.src} type={src?.type} />}
+          )) : <source key={src?.src || 'empty'} src={src?.src} type={src?.type} />}
           {subtitleTracks.map((track) => (
             <track
               key={track.id}
@@ -1794,6 +1822,7 @@ function CinePlayer(props: PlayerProps) {
               className="m4u-btn-primary is-compact"
               onClick={() => {
                 failedSourceIdsRef.current.clear();
+                failedPlaybackSourceIdsRef.current.clear();
                 sourceFallbackInProgressRef.current = false;
                 relayFallbackAttemptedSourceIdsRef.current.clear();
                 setPlaybackError(false);
@@ -2419,7 +2448,7 @@ export default function App() {
     setActiveRegisteredSource(registered.activeSource || source);
     if (registered.rendition) {
       setQualityRenditions((current) => {
-        if (current.length < 2) return [];
+        if (current.length < 2) return [registered.rendition];
         const sameRendition = (rendition: RegisteredQualityRendition) =>
           registeredSourceVariantKey(rendition.source) === registeredSourceVariantKey(registered.rendition.source) &&
           registeredSourceRenditionLabel(rendition.source, null) ===
