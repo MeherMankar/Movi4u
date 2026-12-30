@@ -52,6 +52,7 @@ import { telegramExternalUrl } from "../lib/telegramStream";
 import { logger } from "../lib/logger";
 import { canRefreshSourceReference, persistRefreshedSourceReference } from "../lib/sourceReferenceUpdate";
 import { parseCorsOrigins } from "../lib/corsConfig";
+import { isValidWebTorrentMagnet } from "../lib/webTorrentMagnet";
 
 const router: IRouter = Router();
 const playbackLimiter = createRateLimiter({
@@ -110,8 +111,8 @@ router.get("/playback/continue", requireAuth, async (req: AuthenticatedRequest, 
 });
 
 const sourceCreateSchema = z.object({
-  provider: z.enum(["telegram", "direct"]),
-  sourceType: z.enum(["telegram", "direct_http", "direct_https"]),
+  provider: z.enum(["telegram", "direct", "torrent"]),
+  sourceType: z.enum(["telegram", "direct_http", "direct_https", "webtorrent"]),
   sourceReference: z.string().min(1).max(4096),
   label: z.string().trim().max(100).optional(),
   originalFilename: z.string().trim().max(500).nullable().optional(),
@@ -288,10 +289,14 @@ export function isUnresolvedBypassSource(source: Record<string, unknown>): boole
         selectedIds.add(String(source.id));
       }
     }
-    return sources.filter((source) => selectedIds.has(String(source.id)));
+    return sources.filter((source) => selectedIds.has(String(source.id)) || source.provider === "torrent");
   }
 
 function safeSource(source: Record<string, unknown>) {
+  const torrentMagnet = typeof source.sourceReference === "string" &&
+    isValidWebTorrentMagnet(source.sourceReference)
+    ? source.sourceReference
+    : null;
   const providerPageResolvable = source.provider === "direct" &&
     typeof source.sourceReference === "string" &&
     requiresProviderPageResolution(source.sourceReference);
@@ -303,6 +308,8 @@ function safeSource(source: Record<string, unknown>) {
     !isTelegramBotLink &&
     canRefreshSourceReference(source);
   const supportsStreaming = unverifiedBypassPage
+    ? false
+    : source.provider === "torrent"
     ? false
     : source.provider === "telegram"
     ? telegramStreamingEnabled
@@ -316,6 +323,8 @@ function safeSource(source: Record<string, unknown>) {
     ? source.supportsStreaming
     : null;
   const streamable = isTelegramBotLink
+    ? false
+    : source.provider === "torrent"
     ? false
     : unverifiedBypassPage
     ? false
@@ -349,6 +358,7 @@ function safeSource(source: Record<string, unknown>) {
     supportsRange: source.supportsRange === true,
     supportsStreaming,
     streamable,
+    torrentMagnet: source.provider === "torrent" ? torrentMagnet : null,
     originUrl: source.originUrl ?? null,
     expiresAt: source.expiresAt ?? null,
     telegramUrl,
@@ -1036,6 +1046,20 @@ router.get("/media/:mediaId/sources", async (req, res) => {
   });
 });
 
+router.get("/media/:mediaId/torrent-sources", requireAuth, requireOwner, async (req, res) => {
+  const mediaId = typeof req.params.mediaId === "string" ? req.params.mediaId : "";
+  if (!await getMediaItemById(mediaId)) {
+    res.status(404).json({ error: "Media item not found." });
+    return;
+  }
+  const sources = await getMediaSourcesByMediaId(mediaId);
+  res.json({
+    sources: sources
+      .filter((source) => source.provider === "torrent")
+      .map(safeSource),
+  });
+});
+
 router.get("/playback/:mediaId/sources", async (req, res) => {
   const mediaId = typeof req.params.mediaId === "string" ? req.params.mediaId : "";
   const sources = await getMediaSourcesByMediaId(mediaId);
@@ -1068,7 +1092,15 @@ router.post("/media/:mediaId/sources", requireAuth, requireOwner, async (req: Au
     res.status(422).json({ error: "Cam and theatrical-print sources are not accepted." });
     return;
   }
-  if (data.provider === "telegram") {
+  if (data.provider === "torrent") {
+    if (data.sourceType !== "webtorrent" || !isValidWebTorrentMagnet(data.sourceReference)) {
+      res.status(400).json({ error: "Provide a valid BitTorrent magnet link for browser playback." });
+      return;
+    }
+  } else if (data.sourceType === "webtorrent") {
+    res.status(400).json({ error: "WebTorrent source type requires the torrent provider." });
+    return;
+  } else if (data.provider === "telegram") {
     if (!new TelegramMediaAdapter().canResolve(data.sourceReference)) {
       res.status(400).json({ error: "Invalid Telegram source reference." });
       return;
@@ -1105,6 +1137,7 @@ router.post("/media/:mediaId/sources", requireAuth, requireOwner, async (req: Au
     isActive: data.isActive !== false,
     isAvailable: true,
     status: "unknown",
+    supportsStreaming: data.provider === "torrent" ? false : undefined,
     supportsRange: false,
     expiresAt: data.expiresAt ? new Date(data.expiresAt) : null,
   });
@@ -1182,6 +1215,10 @@ router.post("/sources/:sourceId/check", requireAuth, requireOwner, async (req, r
   const source = await getMediaSourceById(sourceId);
   if (!source) {
     res.status(404).json({ error: "Source not found." });
+    return;
+  }
+  if (source.provider === "torrent") {
+    res.status(422).json({ error: "Torrent sources are streamed directly by the browser." });
     return;
   }
   const provider = String(source.provider);

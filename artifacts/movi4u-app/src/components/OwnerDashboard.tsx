@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -27,6 +27,14 @@ type UsersData = {
 };
 
 type PagedData = { page: number; totalPages: number; total: number };
+type BrowserTorrentSource = {
+  id: string;
+  provider?: string;
+  quality?: string | null;
+  label?: string | null;
+  isActive?: boolean;
+  torrentMagnet?: string | null;
+};
 
 function csrfToken() {
   return document.cookie.split("; ").find((entry) => entry.startsWith("movi4u_csrf="))?.slice("movi4u_csrf=".length) || "";
@@ -70,6 +78,92 @@ export default function OwnerDashboard() {
   const [auditPage, setAuditPage] = useState(1);
   const [refreshingMediaId, setRefreshingMediaId] = useState("");
   const [refreshNotice, setRefreshNotice] = useState("");
+  const [torrentMedia, setTorrentMedia] = useState<Record<string, unknown> | null>(null);
+  const [torrentSources, setTorrentSources] = useState<BrowserTorrentSource[]>([]);
+  const [torrentMagnet, setTorrentMagnet] = useState("");
+  const [torrentQuality, setTorrentQuality] = useState("1080p");
+  const [torrentLabel, setTorrentLabel] = useState("");
+  const [torrentBusy, setTorrentBusy] = useState(false);
+  const [torrentNotice, setTorrentNotice] = useState("");
+
+  async function loadTorrentSources(mediaId: string) {
+    const response = await api(`/media/${encodeURIComponent(mediaId)}/torrent-sources`);
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(String(result.error || "Could not load browser torrents."));
+    setTorrentSources((result.sources || []).filter((source: BrowserTorrentSource) =>
+      source.provider === "torrent" && typeof source.torrentMagnet === "string"
+    ));
+  }
+
+  async function manageTorrents(item: Record<string, unknown>) {
+    const mediaId = String(item.id || "");
+    if (!mediaId) return;
+    setTorrentMedia(item);
+    setTorrentSources([]);
+    setTorrentNotice("");
+    setTorrentBusy(true);
+    try {
+      await loadTorrentSources(mediaId);
+    } catch (caught) {
+      setTorrentNotice(caught instanceof Error ? caught.message : "Could not load browser torrents.");
+    } finally {
+      setTorrentBusy(false);
+    }
+  }
+
+  async function addTorrent(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!torrentMedia) return;
+    setTorrentBusy(true);
+    setTorrentNotice("");
+    try {
+      const response = await api(`/media/${encodeURIComponent(String(torrentMedia.id))}/sources`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          provider: "torrent",
+          sourceType: "webtorrent",
+          sourceReference: torrentMagnet.trim(),
+          quality: torrentQuality.trim() || null,
+          label: torrentLabel.trim() || null,
+        }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(String(result.error || "Could not add browser torrent."));
+      setTorrentMagnet("");
+      setTorrentLabel("");
+      await loadTorrentSources(String(torrentMedia.id));
+      setTorrentNotice("Browser torrent added.");
+    } catch (caught) {
+      setTorrentNotice(caught instanceof Error ? caught.message : "Could not add browser torrent.");
+    } finally {
+      setTorrentBusy(false);
+    }
+  }
+
+  async function updateTorrent(source: BrowserTorrentSource, remove = false) {
+    if (remove && !window.confirm("Remove this browser torrent from the catalog?")) return;
+    if (!torrentMedia) return;
+    setTorrentBusy(true);
+    setTorrentNotice("");
+    try {
+      const response = await api(`/sources/${encodeURIComponent(source.id)}`, remove
+        ? { method: "DELETE" }
+        : {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ isActive: source.isActive === false }),
+          });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(String(result.error || "Could not update browser torrent."));
+      await loadTorrentSources(String(torrentMedia.id));
+      setTorrentNotice(remove ? "Browser torrent removed." : "Browser torrent listing updated.");
+    } catch (caught) {
+      setTorrentNotice(caught instanceof Error ? caught.message : "Could not update browser torrent.");
+    } finally {
+      setTorrentBusy(false);
+    }
+  }
 
   async function loadAudit(nextPage = auditPage) {
     const params = new URLSearchParams({ page: String(nextPage), limit: "20" });
@@ -83,6 +177,12 @@ export default function OwnerDashboard() {
     const response = await api(`/owner/users?page=${nextPage}&limit=20&query=${encodeURIComponent(query)}`);
     if (!response.ok) throw new Error("Could not load users.");
     setUsers(await response.json());
+  }
+
+  async function loadMedia(nextPage = media.page) {
+    const response = await api(`/owner/media?page=${nextPage}&limit=20`);
+    if (!response.ok) throw new Error("Could not load media catalog.");
+    setMedia(await response.json());
   }
 
   useEffect(() => {
@@ -144,7 +244,7 @@ export default function OwnerDashboard() {
         `${String(item.title || "Media")}: Added ${Number(result.added) || 0} sources, ` +
         `${Number(result.skipped) || 0} skipped, ${Number(result.failed) || 0} failed.`,
       );
-      const mediaResponse = await api("/owner/media?page=1&limit=20");
+      const mediaResponse = await api(`/owner/media?page=${media.page}&limit=20`);
       if (mediaResponse.ok) setMedia(await mediaResponse.json());
     } catch (caught) {
       setRefreshNotice(caught instanceof Error ? caught.message : "Source refresh failed.");
@@ -458,6 +558,9 @@ export default function OwnerDashboard() {
                             )}
                             <span>{refreshingMediaId === String(item.id) ? "Refreshing…" : "Refresh Sources"}</span>
                           </button>
+                          <button type="button" disabled={torrentBusy} onClick={() => void manageTorrents(item)}>
+                            Manage torrents
+                          </button>
                         </div>
                       </td>
                     </tr>
@@ -465,7 +568,96 @@ export default function OwnerDashboard() {
                 </tbody>
               </table>
             </div>
+            {media.totalPages > 1 ? (
+              <div className="owner-pagination">
+                <button type="button" disabled={media.page <= 1} onClick={() => void loadMedia(media.page - 1).catch((caught) => setError(caught.message))}>
+                  Previous
+                </button>
+                <span className="m4u-page-indicator">{media.page} / {media.totalPages}</span>
+                <button type="button" disabled={media.page >= media.totalPages} onClick={() => void loadMedia(media.page + 1).catch((caught) => setError(caught.message))}>
+                  Next
+                </button>
+              </div>
+            ) : null}
             {refreshNotice ? <p className="owner-refresh-notice" role="status">{refreshNotice}</p> : null}
+            {torrentMedia ? (
+              <div className="owner-torrent-panel">
+                <div className="owner-section-head">
+                  <h3>Browser torrents · {String(torrentMedia.title || "Media")}</h3>
+                  <button type="button" className="owner-torrent-close" onClick={() => setTorrentMedia(null)}>
+                    Close
+                  </button>
+                </div>
+                <form className="owner-torrent-form" onSubmit={(event) => void addTorrent(event)}>
+                  <label>
+                    Magnet link
+                    <input
+                      type="text"
+                      required
+                      value={torrentMagnet}
+                      onChange={(event) => setTorrentMagnet(event.target.value)}
+                      placeholder="magnet:?xt=urn:btih:…"
+                    />
+                  </label>
+                  <label>
+                    Quality
+                    <input
+                      value={torrentQuality}
+                      onChange={(event) => setTorrentQuality(event.target.value)}
+                      placeholder="1080p"
+                    />
+                  </label>
+                  <label>
+                    Label
+                    <input
+                      value={torrentLabel}
+                      onChange={(event) => setTorrentLabel(event.target.value)}
+                      placeholder="Optional"
+                    />
+                  </label>
+                  <button type="submit" className="m4u-btn-primary is-compact" disabled={torrentBusy}>
+                    Add torrent
+                  </button>
+                </form>
+                <p className="owner-torrent-note">
+                  Only list torrents you have rights to share. Playback connects viewers directly to peers; their IP addresses are visible to peers.
+                </p>
+                {torrentBusy && !torrentSources.length ? <p className="owner-muted-cell">Loading browser torrents…</p> : null}
+                {torrentSources.length ? (
+                  <div className="owner-table-wrap">
+                    <table>
+                      <thead>
+                        <tr><th>Quality</th><th>Label</th><th>Listing</th><th>Actions</th></tr>
+                      </thead>
+                      <tbody>
+                        {torrentSources.map((source) => (
+                          <tr key={source.id}>
+                            <td className="owner-cell-mono">{source.quality || "Torrent"}</td>
+                            <td>{source.label || "—"}</td>
+                            <td>
+                              <span className={`owner-status-pill ${source.isActive === false ? "is-danger" : "is-ok"}`}>
+                                {source.isActive === false ? "hidden" : "listed"}
+                              </span>
+                            </td>
+                            <td>
+                              <div className="owner-user-actions">
+                                <button type="button" disabled={torrentBusy} onClick={() => void updateTorrent(source)}>
+                                  {source.isActive === false ? "Publish" : "Hide"}
+                                </button>
+                                <button type="button" className="is-danger" disabled={torrentBusy} onClick={() => void updateTorrent(source, true)}>
+                                  Remove
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : null}
+                {torrentNotice ? <p className="owner-refresh-notice" role="status">{torrentNotice}</p> : null}
+              </div>
+            ) : null}
           </section>
 
           <section id="sources" className="owner-dashboard-section">

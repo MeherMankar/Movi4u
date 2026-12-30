@@ -13,7 +13,7 @@ export const mediaItemSchema = z.object({
 
 export const mediaSourceSchema = z.object({
   mediaId: z.string().min(1),
-  provider: z.enum(["telegram", "direct"]),
+  provider: z.enum(["telegram", "direct", "torrent"]),
   sourceType: z.string().min(1),
   sourceReference: z.string().min(1),
   telegramFileId: z.string().nullable().optional(),

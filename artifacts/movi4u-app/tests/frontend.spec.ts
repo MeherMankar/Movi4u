@@ -553,16 +553,19 @@ test("unauthenticated player can use a signed anonymous playback session", async
   await expect(page.getByRole("heading", { name: "Sign in to play this title" })).toHaveCount(0);
 });
 
-test("P2P boost can be stopped and destroys its torrent client", async ({ page }) => {
+test("managed browser torrents stream from the supplied magnet and stop cleanly", async ({ page }) => {
   await page.addInitScript(() => {
     Object.assign(window, {
       p2pDestroyCount: 0,
+      p2pMagnet: "",
       WebTorrent: class {
         on() {}
-        add(_magnet: string, ready: (torrent: unknown) => void) {
+        add(magnet: string, ready: (torrent: unknown) => void) {
+          (window as Window & { p2pMagnet: string }).p2pMagnet = magnet;
           setTimeout(() => ready({
             files: [{
               name: "mock-video.mp4",
+              length: 10,
               renderTo: (_video: HTMLVideoElement, done?: (error?: Error | null) => void) => done?.(null),
             }],
             progress: 0.5,
@@ -581,55 +584,123 @@ test("P2P boost can be stopped and destroys its torrent client", async ({ page }
     body: JSON.stringify({ error: "Authentication required." }),
   }));
   await page.route("**/api/media/by-tmdb/453395/movie", (route) => route.fulfill({
-    status: 404,
-    contentType: "application/json",
-    body: JSON.stringify({ error: "No registered sources." }),
-  }));
-  await page.route("**/api/on-demand?*", (route) => route.fulfill({
-    status: 404,
-    contentType: "application/json",
-    body: JSON.stringify({ error: "No sources found." }),
-  }));
-  await page.route("**/api/vidlink-stream?*", (route) => route.fulfill({
-    contentType: "application/json",
-    body: JSON.stringify({ url: "/api/hls-proxy?url=https%3A%2F%2Fcdn.example%2Fmovie.m3u8" }),
-  }));
-  await page.route("**/api/hls-proxy?*", (route) => route.fulfill({
-    contentType: "application/vnd.apple.mpegurl",
-    body: "#EXTM3U\n#EXT-X-ENDLIST\n",
-  }));
-  await page.route("**/yts.mx/api/v2/movie_details.json*", (route) => route.fulfill({
+    status: 200,
     contentType: "application/json",
     body: JSON.stringify({
-      status: "ok",
-      data: { movie: { torrents: [{ quality: "1080p", hash: "test-hash" }] } },
+      media: { id: "media-453395" },
+      sources: [{
+        id: "torrent-453395",
+        provider: "torrent",
+        sourceType: "webtorrent",
+        quality: "1080p",
+        supportsStreaming: false,
+        torrentMagnet: `magnet:?xt=urn:btih:${"a".repeat(40)}&tr=udp%3A%2F%2Ftracker.invalid%3A80&ws=http%3A%2F%2F127.0.0.1%2F`,
+      }],
     }),
   }));
 
   await page.setViewportSize({ width: 1366, height: 768 });
-  await page.goto("/?type=movie&id=453395&imdb=tt1234567&title=Doctor%20Strange");
-  await expect(page.getByRole("button", { name: "Try VidLink Player" })).toBeVisible();
-  await page.getByRole("button", { name: "Try VidLink Player" }).click();
-  const p2pToggle = page.getByRole("button", { name: "Toggle P2P boost" });
+  await page.goto("/?type=movie&id=453395&title=Rights-cleared%20film");
+  const p2pToggle = page.getByRole("button", { name: "Stream torrent in browser" });
   await expect(p2pToggle).toBeVisible();
   await p2pToggle.click();
-  await expect(p2pToggle).toHaveClass(/is-p2p/);
+  await expect(page.getByRole("button", { name: "Stop browser torrent" })).toHaveClass(/is-accent/);
   await expect(page.locator("video.cine-p2p-player")).toBeVisible();
+  const browserMagnet = await page.evaluate(() => (window as Window & { p2pMagnet: string }).p2pMagnet);
+  expect(browserMagnet).toContain("tracker.openwebtorrent.com");
+  expect(browserMagnet).not.toContain("tracker.invalid");
+  expect(browserMagnet).not.toContain("127.0.0.1");
 
-  await p2pToggle.click();
+  await page.getByRole("button", { name: "Stop browser torrent" }).click();
   await expect(page.locator("video.cine-p2p-player")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Try VidLink Player" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Stream torrent in browser" })).toBeVisible();
   await expect.poll(() => page.evaluate(() => (window as Window & { p2pDestroyCount: number }).p2pDestroyCount)).toBe(1);
-
-  await page.getByRole("button", { name: "Try VidLink Player" }).click();
-  await expect(p2pToggle).toBeVisible();
   await p2pToggle.click();
   await expect(page.locator("video.cine-p2p-player")).toBeVisible();
   await page.locator("video.cine-p2p-player").evaluate((video) => {
     video.dispatchEvent(new Event("error"));
   });
-  await expect(page.getByRole("button", { name: "Try VidLink Player" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Stream torrent in browser" })).toBeVisible();
   await expect.poll(() => page.evaluate(() => (window as Window & { p2pDestroyCount: number }).p2pDestroyCount)).toBe(2);
+});
+
+test("owner can add, hide, and publish managed browser torrents", async ({ page }) => {
+  let torrent: Record<string, unknown> | null = null;
+  await page.route("**/api/auth/me", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ user: { role: "owner" } }),
+  }));
+  await page.route("**/api/owner/dashboard", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ overview: {} }),
+  }));
+  await page.route("**/api/owner/users**", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ users: [], page: 1, totalPages: 1, total: 0 }),
+  }));
+  await page.route("**/api/owner/audit**", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ logs: [], page: 1, totalPages: 1, total: 0 }),
+  }));
+  await page.route("**/api/owner/playback-failures**", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ failures: [], summary: [], page: 1, totalPages: 1, total: 0 }),
+  }));
+  await page.route("**/api/owner/media?*", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({
+      media: [{ id: "media-1", title: "Rights-cleared film", mediaType: "movie", sourceCount: 0 }],
+      page: 1,
+      totalPages: 1,
+      total: 1,
+    }),
+  }));
+  await page.route("**/api/owner/media-sources**", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ sources: [], page: 1, totalPages: 1, total: 0 }),
+  }));
+  await page.route("**/api/owner/workers", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ workers: [] }),
+  }));
+  await page.route("**/api/owner/analytics", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({}),
+  }));
+  await page.route("**/api/media/media-1/torrent-sources", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ sources: torrent ? [torrent] : [] }),
+  }));
+  await page.route("**/api/media/media-1/sources", async (route) => {
+    const body = route.request().postDataJSON();
+    torrent = {
+      id: "torrent-1",
+      provider: body.provider,
+      quality: body.quality,
+      label: body.label,
+      torrentMagnet: body.sourceReference,
+      isActive: true,
+    };
+    await route.fulfill({ status: 201, contentType: "application/json", body: JSON.stringify({ source: torrent }) });
+  });
+  await page.route("**/api/sources/torrent-1", async (route) => {
+    if (route.request().method() === "PATCH" && torrent) {
+      torrent = { ...torrent, ...route.request().postDataJSON() };
+    }
+    await route.fulfill({ contentType: "application/json", body: JSON.stringify({ source: torrent }) });
+  });
+
+  await page.goto("/owner");
+  await page.getByRole("button", { name: "Manage torrents" }).click();
+  await page.getByLabel("Magnet link").fill(`magnet:?xt=urn:btih:${"a".repeat(40)}`);
+  await page.getByLabel("Quality").fill("720p");
+  await page.getByLabel("Label").fill("Web seed");
+  await page.getByRole("button", { name: "Add torrent" }).click();
+  await expect(page.getByText("Web seed")).toBeVisible();
+  await page.getByRole("button", { name: "Hide" }).click();
+  await expect(page.getByText("hidden")).toBeVisible();
+  await page.getByRole("button", { name: "Publish" }).click();
+  await expect(page.getByText("listed")).toBeVisible();
 });
 
 test("direct playback retries the same source through its authorized stream relay", async ({ page }) => {

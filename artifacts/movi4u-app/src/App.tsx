@@ -163,6 +163,14 @@ interface RegisteredSourceOption {
   supportsStreaming?: boolean | null;
   streamable?: boolean | null;
   originUrl?: string | null;
+  torrentMagnet?: string | null;
+}
+
+interface BrowserTorrentSource {
+  id: string;
+  quality: string;
+  magnetUri: string;
+  label: string;
 }
 
 interface RegisteredQualityRendition {
@@ -172,6 +180,29 @@ interface RegisteredQualityRendition {
   mimeType: string;
   playbackToken: string;
   height: number;
+}
+
+function browserTorrentSources(sources: RegisteredSourceOption[]): BrowserTorrentSource[] {
+  return sources.flatMap((source) =>
+    source.provider === "torrent" && source.torrentMagnet
+      ? [{
+          id: source.id,
+          quality: source.quality || source.resolution || "Torrent",
+          magnetUri: source.torrentMagnet,
+          label: source.label || source.quality || source.resolution || "Torrent",
+        }]
+      : []
+  );
+}
+
+function browserCompatibleMagnet(magnetUri: string, name: string): string {
+  const source = new URL(magnetUri);
+  const topic = source.searchParams.getAll("xt").find((value) => /^urn:btih:/i.test(value));
+  if (!topic) throw new Error("Torrent magnet has no BitTorrent info hash.");
+  const magnet = new URLSearchParams({ xt: topic, dn: name });
+  magnet.append("tr", "wss://tracker.openwebtorrent.com");
+  magnet.append("tr", "wss://tracker.btorrent.xyz");
+  return `magnet:?${magnet.toString()}`;
 }
 
 function moviSourceMimeType(mimeType: string, source: RegisteredSourceOption | null): string {
@@ -404,7 +435,8 @@ async function resolveRegisteredSources(tmdbId: string, type: string, sourceId?:
     const resolvedMediaId = (data?.media?.id as string | undefined) || mediaId;
     const sources = (data?.sources as RegisteredSourceOption[] | undefined) || [];
     const streamSources = sources.filter((item) =>
-      item.supportsStreaming === true || item.streamable === true
+      item.provider !== "torrent" &&
+      (item.supportsStreaming === true || item.streamable === true)
     );
     const directSources = streamSources.filter((item) => item.provider === 'direct');
     const preferredSources = directSources.length ? directSources : streamSources;
@@ -413,9 +445,21 @@ async function resolveRegisteredSources(tmdbId: string, type: string, sourceId?:
       ? preferredSources.filter((item) => sourceQuality(item).key === sourceQuality(defaultSource).key)
       : [];
     const source = sourceId
-      ? sources.find((item) => item.id === sourceId)
+      ? sources.find((item) => item.id === sourceId && item.provider !== "torrent")
       : pickPreferredSource(defaultQualitySources);
-    if (!resolvedMediaId || !source?.id) return null;
+    if (!resolvedMediaId) return null;
+    if (!source?.id) {
+      if (!browserTorrentSources(sources).length) return null;
+      return {
+        resolvedMediaId,
+        playbackToken: "",
+        src: "",
+        mimeType: "video/mp4",
+        sources,
+        activeSource: null,
+        rendition: null,
+      };
+    }
 
     const rendition = await authorizeRegisteredSource(resolvedMediaId, sources, source);
     if (!rendition) return null;
@@ -436,36 +480,6 @@ async function resolveRegisteredSources(tmdbId: string, type: string, sourceId?:
     return null;
   }
 }
-
-async function fetchYTSTorrents(imdbId: string) {
-  const base = `https://yts.mx/api/v2/movie_details.json?imdb_id=${imdbId}`;
-  const urls = [
-    base,
-    `https://api.allorigins.win/raw?url=${encodeURIComponent(base)}`,
-    `https://corsproxy.io/?${encodeURIComponent(base)}`,
-  ];
-  const tryOne = async (u: string) => {
-    const r = await fetch(u, { signal: AbortSignal.timeout(6000) });
-    if (!r.ok) throw new Error('bad');
-    const d = await r.json();
-    if (d.status !== 'ok' || !d.data?.movie?.torrents?.length) throw new Error('empty');
-    return d.data.movie;
-  };
-  return Promise.any(urls.map(tryOne)).catch(() => { throw new Error('NOT_FOUND'); });
-}
-
-function buildMagnet(hash: string, name: string) {
-  const tr = [
-    'udp://open.demonii.com:1337/announce',
-    'udp://tracker.openbittorrent.com:80',
-    'udp://tracker.opentrackr.org:1337/announce',
-    'udp://p4p.arenabg.com:1337',
-    'udp://tracker.leechers-paradise.org:6969',
-  ].map(t => `&tr=${encodeURIComponent(t)}`).join('');
-  return `magnet:?xt=urn:btih:${hash}&dn=${encodeURIComponent(name)}${tr}`;
-}
-
-interface Torrent { quality: string; hash: string; size_bytes: number; }
 
 // ── TMDB series types ──────────────────────────────────────────────────────────
 
@@ -934,9 +948,9 @@ interface PlayerProps {
   p2pProgress: number;
   p2pSpeed: number;
   onP2P?: () => void;
-  qualities: Torrent[];
+  qualities: BrowserTorrentSource[];
   activeQ: string;
-  onQuality: (q: string) => void;
+  onQuality: (sourceId: string) => void;
   isTV: boolean;
   currentSeason: number;
   currentEpisode: number;
@@ -1694,7 +1708,7 @@ function CinePlayer(props: PlayerProps) {
     isTV ? `S${String(currentSeason).padStart(2, '0')} · E${String(currentEpisode).padStart(2, '0')}` : '',
   ].filter(Boolean).join(' · ');
 
-  if (!src && !p2pActive) return null;
+  if (!src && !p2pActive && !canP2P) return null;
 
   return (
     <div
@@ -1788,6 +1802,11 @@ function CinePlayer(props: PlayerProps) {
             />
           ))}
         </MoviPlayer>
+      ) : canP2P ? (
+        <div className="watch-torrent-placeholder" role="status">
+          <strong>Browser torrent available</strong>
+          <span>Start the stream with the button above</span>
+        </div>
       ) : null}
 
       {lockControlTarget && createPortal(
@@ -1889,11 +1908,12 @@ function CinePlayer(props: PlayerProps) {
             <button
               type="button"
               onClick={onP2P}
-              title="P2P boost"
-              aria-label="Toggle P2P boost"
-              className={`watch-player-icon-btn${p2pActive ? ' is-p2p' : ''}`}
+              title={p2pActive ? "Stop browser torrent" : "Stream directly from peers; your IP is visible and your browser may upload pieces"}
+              aria-label={p2pActive ? "Stop browser torrent" : "Stream torrent in browser"}
+              className={`watch-player-pill-btn${p2pActive ? ' is-accent' : ''}`}
             >
-              <Zap size={15} />
+              <Zap size={15} aria-hidden="true" />
+              {p2pActive ? "Stop torrent" : "Stream torrent"}
             </button>
           )}
 
@@ -1908,15 +1928,20 @@ function CinePlayer(props: PlayerProps) {
         <div className="watch-p2p-qualities">
           {qualities.map(q => (
             <button
-              key={q.quality}
+              key={q.id}
               type="button"
-              onClick={() => onQuality(q.quality)}
-              className={`watch-player-pill-btn${activeQ === q.quality ? ' is-accent' : ''}`}
+              onClick={() => onQuality(q.id)}
+              className={`watch-player-pill-btn${activeQ === q.id ? ' is-accent' : ''}`}
             >
-              {q.quality}
+              {q.label}
             </button>
           ))}
         </div>
+      )}
+      {canP2P && !p2pActive && (
+        <p className="watch-p2p-privacy-note">
+          Browser connects directly to peers; your IP is visible and it may upload pieces.
+        </p>
       )}
 
       {p2pActive && p2pProgress < 5 && (
@@ -2163,7 +2188,7 @@ export default function App() {
   const [p2pMessage, setP2pMessage] = useState('');
   const [p2pProg, setP2pProg] = useState(0);
   const [p2pSpeed, setP2pSpeed] = useState(0);
-  const [qualities, setQualities] = useState<Torrent[]>([]);
+  const [qualities, setQualities] = useState<BrowserTorrentSource[]>([]);
   const [activeQ, setActiveQ] = useState('');
 
   const [currentSeason, setCurrentSeason] = useState(initSeason);
@@ -2226,6 +2251,9 @@ export default function App() {
     setQualityRenditions([]);
     setP2pActive(false);
     setP2pMessage('');
+    setCanP2P(false);
+    setQualities([]);
+    setActiveQ('');
 
     if (vidlinkUrlRef.current) {
       setHlsSrc(vidlinkUrlRef.current);
@@ -2271,6 +2299,9 @@ export default function App() {
     setQualityRenditions([]);
     setP2pActive(false);
     setP2pMessage('');
+    setCanP2P(false);
+    setQualities([]);
+    setActiveQ('');
     vidlinkUrlRef.current = '';
     setPlayerMode('iframe');
 
@@ -2313,6 +2344,10 @@ export default function App() {
               setRegisteredSources(retried.sources || []);
               setActiveRegisteredSource(retried.activeSource || null);
               setQualityRenditions(retried.rendition ? [retried.rendition] : []);
+              const torrents = browserTorrentSources(retried.sources || []);
+              setQualities(torrents);
+              setActiveQ(torrents[0]?.id ?? '');
+              setCanP2P(torrents.length > 0);
               setPlayerMode('movi');
               setAppMode('playing');
               return;
@@ -2330,6 +2365,10 @@ export default function App() {
       setRegisteredSources(registered.sources || []);
       setActiveRegisteredSource(registered.activeSource || null);
       setQualityRenditions(registered.rendition ? [registered.rendition] : []);
+      const torrents = browserTorrentSources(registered.sources || []);
+      setQualities(torrents);
+      setActiveQ(torrents[0]?.id ?? '');
+      setCanP2P(torrents.length > 0);
       setPlayerMode('movi');
       setAppMode('playing');
       if (registered.rendition) {
@@ -2358,9 +2397,22 @@ export default function App() {
       if (playbackLoadIdRef.current !== playbackLoadId) return;
       if (Array.isArray(registeredData?.sources) && (registeredData.media?.id || mediaId)) {
         setResolvedMediaId(String(registeredData.media?.id || mediaId));
-        setRegisteredSources(registeredData.sources);
-        setActiveRegisteredSource(registeredData.sources.find((source: RegisteredSourceOption) => source.supportsStreaming === true) || null);
-        setAppMode('error');
+        const sources = registeredData.sources as RegisteredSourceOption[];
+        const torrents = browserTorrentSources(sources);
+        const playableSource = sources.find((source) =>
+          source.provider !== "torrent" && source.supportsStreaming === true
+        ) || null;
+        setRegisteredSources(sources);
+        setActiveRegisteredSource(playableSource);
+        setQualities(torrents);
+        setActiveQ(torrents[0]?.id ?? '');
+        setCanP2P(torrents.length > 0);
+        if (torrents.length && !playableSource) {
+          setPlayerMode('movi');
+          setAppMode('playing');
+        } else {
+          setAppMode('error');
+        }
         return;
       }
     }
@@ -2408,18 +2460,6 @@ export default function App() {
       }
     }).catch(() => {});
 
-    if (type === 'movie' && imdbId) {
-      fetchYTSTorrents(imdbId).then(movie => {
-        if (playbackLoadIdRef.current !== playbackLoadId) return;
-        const list: Torrent[] = (movie.torrents || []).sort((a: Torrent, b: Torrent) => {
-          const o: Record<string, number> = { '2160p': 0, '1080p': 1, '720p': 2, '480p': 3 };
-          return (o[a.quality] ?? 9) - (o[b.quality] ?? 9);
-        });
-        setQualities(list);
-        setActiveQ(list[0]?.quality ?? '');
-        setCanP2P(true);
-      }).catch(() => {});
-    }
   }, [destroyP2PClient, sourceId, tmdbId, type, imdbId, isTV, mediaId, buildIframeSrc]);
 
   const fallbackRegisteredSourcesThroughRelay = useCallback((
@@ -2565,20 +2605,20 @@ export default function App() {
 
   const hasNextEpisode = isTV && (currentEpisode < totalEpisodes || currentSeason < totalSeasons);
 
-  const startP2P = useCallback(async (torrent: Torrent) => {
+  const startP2P = useCallback(async (torrent: BrowserTorrentSource) => {
     const requestId = ++p2pLoadIdRef.current;
     if (p2pMessageTimeoutRef.current) {
       clearTimeout(p2pMessageTimeoutRef.current);
       p2pMessageTimeoutRef.current = null;
     }
-    setP2pMessage('Loading peer-to-peer support…');
+    setP2pMessage('Loading browser torrent support…');
     let WT;
     try {
       WT = await loadWebTorrent();
     } catch (error) {
       if (p2pLoadIdRef.current !== requestId) return;
       console.error('[peer-to-peer]', error);
-      setP2pMessage('Peer-to-peer support could not load. Please try again.');
+      setP2pMessage('Browser torrent support could not load. Please try again.');
       p2pMessageTimeoutRef.current = setTimeout(() => setP2pMessage(''), 5000);
       return;
     }
@@ -2614,10 +2654,12 @@ export default function App() {
     };
     try {
       client.on('error', handleP2PFailure);
-      client.add(buildMagnet(torrent.hash, title), (t: any) => {
+      client.add(browserCompatibleMagnet(torrent.magnetUri, torrent.label), (t: any) => {
         if (wtRef.current !== client || p2pLoadIdRef.current !== sessionId) return;
         const files = Array.isArray(t?.files) ? t.files : [];
-        const file = files.find((f: any) => /\.(mp4|mkv|avi|mov|webm)$/i.test(f.name));
+        const file = files
+          .filter((f: any) => /\.(mp4|mkv|avi|mov|webm)$/i.test(f.name))
+          .sort((left: any, right: any) => (right.length || 0) - (left.length || 0))[0];
         if (!file) {
           handleP2PFailure(new Error('Torrent did not contain a supported video file.'));
           return;
@@ -2652,20 +2694,20 @@ export default function App() {
     } catch (error) {
       handleP2PFailure(error);
     }
-  }, [currentEpisode, currentSeason, destroyP2PClient, load, title]);
+  }, [currentEpisode, currentSeason, destroyP2PClient, load]);
 
   const triggerP2P = useCallback(() => {
     if (p2pActive) {
       void load(currentSeason, currentEpisode);
       return;
     }
-    const t = qualities.find(q => q.quality === activeQ) ?? qualities[0];
+    const t = qualities.find(q => q.id === activeQ) ?? qualities[0];
     if (t) startP2P(t);
   }, [p2pActive, load, currentSeason, currentEpisode, qualities, activeQ, startP2P]);
 
-  const switchQuality = useCallback((q: string) => {
-    const t = qualities.find(x => x.quality === q);
-    if (t) { setActiveQ(q); startP2P(t); }
+  const switchQuality = useCallback((sourceId: string) => {
+    const t = qualities.find((source) => source.id === sourceId);
+    if (t) { setActiveQ(sourceId); startP2P(t); }
   }, [qualities, startP2P]);
 
   if (!hasMedia) return p.get('library') === '1' ? <LibraryHome /> : <DiscoverHome />;

@@ -110,3 +110,15 @@ test("deduplicates identical quality/site/language/file-size variants", () => {
     ["site1-1080-a", "site1-720-a"].sort(),
   );
 });
+
+test("keeps every managed browser torrent alongside preferred direct sources", () => {
+  const selected = selectPreferredSources([
+    source("direct-720", "site1", "720p", "Movie.720p.English.mkv"),
+    { id: "torrent-720-a", provider: "torrent", quality: "720p", sourceReference: "magnet:?xt=urn:btih:one" },
+    { id: "torrent-720-b", provider: "torrent", quality: "720p", sourceReference: "magnet:?xt=urn:btih:two" },
+  ]);
+  assert.deepEqual(
+    selected.map((item) => item.id).sort(),
+    ["direct-720", "torrent-720-a", "torrent-720-b"].sort(),
+  );
+});
