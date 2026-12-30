@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   extractSiteUpdates,
   fetchSiteUpdates,
+  getSiteWatcherUrl,
   normalizeSiteWatchUrl,
   pollSiteWatcher,
 } from "./siteWatcher.mjs";
@@ -33,6 +34,17 @@ test("owner can add ordinary HTTPS sites without a host-list configuration", () 
       nodeEnv: "production",
     }),
     /query parameters/,
+  );
+});
+
+test("existing watcher records recover their site URL from the MongoDB ID", () => {
+  assert.equal(
+    getSiteWatcherUrl({ _id: "https://updates.example.com/" }),
+    "https://updates.example.com/",
+  );
+  assert.equal(
+    getSiteWatcherUrl({ _id: "https://old.example.com/", siteUrl: "https://new.example.com/" }),
+    "https://new.example.com/",
   );
 });
 

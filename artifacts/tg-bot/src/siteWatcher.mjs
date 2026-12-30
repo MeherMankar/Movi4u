@@ -50,6 +50,11 @@ export function normalizeSiteWatchUrl(rawUrl, {
   return url.toString();
 }
 
+export function getSiteWatcherUrl(watcher) {
+  if (typeof watcher?.siteUrl === "string" && watcher.siteUrl) return watcher.siteUrl;
+  return typeof watcher?._id === "string" ? watcher._id : "";
+}
+
 function isPublicIpv4(address) {
   const octets = address.split(".").map(Number);
   if (octets.length !== 4 || octets.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) {
@@ -271,7 +276,11 @@ export async function pollSiteWatcher(watcher, {
 }) {
   const intervalMs = Number(watcher.intervalMinutes) * 60_000;
   const nextPollAt = new Date(now.getTime() + intervalMs);
-  await repository.updateWatcher(watcher._id, { nextPollAt, lastError: null });
+  await repository.updateWatcher(watcher._id, {
+    siteUrl: watcher.siteUrl,
+    nextPollAt,
+    lastError: null,
+  });
 
   let updates;
   try {
@@ -359,8 +368,15 @@ export async function addSiteWatcher(rawUrl, intervalMinutes = DEFAULT_INTERVAL_
   const result = await watchers.updateOne(
     { _id: siteUrl },
     {
-      $set: { intervalMinutes: interval, active: true, updatedAt: now },
-      $setOnInsert: { addedAt: now, initialized: false, nextPollAt: now },
+      $set: {
+        siteUrl,
+        intervalMinutes: interval,
+        active: true,
+        updatedAt: now,
+        nextPollAt: now,
+        lastError: null,
+      },
+      $setOnInsert: { addedAt: now, initialized: false },
     },
     { upsert: true },
   );
@@ -369,7 +385,8 @@ export async function addSiteWatcher(rawUrl, intervalMinutes = DEFAULT_INTERVAL_
 
 export async function listSiteWatchers() {
   const { watchers } = await siteWatchCollections();
-  return watchers.find({}).sort({ addedAt: -1 }).toArray();
+  const records = await watchers.find({}).sort({ addedAt: -1 }).toArray();
+  return records.map((watcher) => ({ ...watcher, siteUrl: getSiteWatcherUrl(watcher) }));
 }
 
 export async function removeSiteWatcher(rawUrl) {
@@ -394,11 +411,18 @@ export async function runSiteWatcherCycle(onNewPost, now = new Date()) {
   const { watchers, seenPosts } = await siteWatchCollections();
   const dueWatchers = await watchers.find({
     active: true,
-    $or: [{ nextPollAt: { $exists: false } }, { nextPollAt: { $lte: now } }],
+    $or: [
+      { siteUrl: { $exists: false } },
+      { siteUrl: null },
+      { siteUrl: "" },
+      { nextPollAt: { $exists: false } },
+      { nextPollAt: { $lte: now } },
+    ],
   }).toArray();
 
   const results = [];
   for (const watcher of dueWatchers) {
+    watcher.siteUrl = getSiteWatcherUrl(watcher);
     try {
       normalizeSiteWatchUrl(watcher.siteUrl);
     } catch {
