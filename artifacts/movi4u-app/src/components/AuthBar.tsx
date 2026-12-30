@@ -82,12 +82,34 @@ export default function AuthBar({
     await refreshIndexing();
   }
 
-  useEffect(() => {
-    authRequest("/auth/me").then(async (response) => {
-      if (!response.ok) return;
+  async function refreshUser() {
+    try {
+      const response = await authRequest("/auth/me");
+      if (!response.ok) {
+        setUser(null);
+        return;
+      }
       const data = await response.json();
       setUser(data.user || null);
-    }).catch(() => {});
+    } catch {
+      setUser(null);
+    }
+  }
+
+  useEffect(() => {
+    void refreshUser();
+    const interval = window.setInterval(() => void refreshUser(), 5 * 60 * 1000);
+    const onFocus = () => void refreshUser();
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") void refreshUser();
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, []);
 
   useEffect(() => {

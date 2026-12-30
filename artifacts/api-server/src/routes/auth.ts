@@ -35,7 +35,7 @@ router.post("/auth/login", loginLimiter, async (req, res) => {
       res.status(401).json({ error: "Invalid credentials." });
       return;
     }
-    setAuthCookies(res, result.token, result.csrfToken, Number(process.env.SESSION_TTL_SECONDS || 28800) * 1000);
+    setAuthCookies(res, result.token, result.csrfToken, Number(process.env.SESSION_TTL_SECONDS || 604800) * 1000);
     res.json({ user: result.user });
   } catch (error) {
     res.status(500).json({ error: error instanceof Error ? error.message : "Login failed." });

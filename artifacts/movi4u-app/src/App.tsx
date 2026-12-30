@@ -2067,16 +2067,29 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
-    fetch('/api/auth/me', { credentials: 'include' })
-      .then((response) => response.ok ? response.json() : null)
-      .then((data) => {
-        if (active) setIsOwner(data?.user?.role === 'owner');
-      })
-      .catch(() => {
-        if (active) setIsOwner(false);
-      });
+    const refreshOwner = () => {
+      fetch('/api/auth/me', { credentials: 'include' })
+        .then((response) => response.ok ? response.json() : null)
+        .then((data) => {
+          if (active) setIsOwner(data?.user?.role === 'owner');
+        })
+        .catch(() => {
+          if (active) setIsOwner(false);
+        });
+    };
+    refreshOwner();
+    const interval = window.setInterval(refreshOwner, 5 * 60 * 1000);
+    const onFocus = () => refreshOwner();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') refreshOwner();
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       active = false;
+      window.clearInterval(interval);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, []);
   const vidlinkUrlRef = useRef<string>('');
@@ -2439,6 +2452,8 @@ export default function App() {
     });
     const result = await response.json().catch(() => null);
     if (!response.ok || result?.deleted !== true) {
+      if (response.status === 401) setIsOwner(false);
+      if (response.status === 401) throw new Error('Session expired. Sign in again.');
       throw new Error(result?.error || 'Could not delete this title.');
     }
     window.location.assign(import.meta.env.BASE_URL);

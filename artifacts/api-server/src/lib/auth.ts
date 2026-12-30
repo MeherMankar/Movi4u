@@ -7,6 +7,7 @@ import {
   getUserById,
   createAuthSession,
   getAuthSession,
+  touchAuthSession,
   revokeAuthSession,
 } from "@workspace/db/mongo";
 
@@ -33,7 +34,7 @@ function cookieOptions(maxAge: number) {
   return {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
-    sameSite: "strict" as const,
+    sameSite: process.env.NODE_ENV === "production" ? "none" as const : "strict" as const,
     path: "/",
     maxAge,
   };
@@ -56,7 +57,7 @@ export async function login(email: string, password: string) {
   if (user.status === "suspended") return null;
   if (!await bcrypt.compare(password, user.passwordHash)) return null;
 
-  const sessionTtl = Number(process.env.SESSION_TTL_SECONDS || 28800);
+  const sessionTtl = Number(process.env.SESSION_TTL_SECONDS || 604800);
   if (!Number.isSafeInteger(sessionTtl) || sessionTtl < 300 || sessionTtl > 604800) {
     throw new Error("Invalid SESSION_TTL_SECONDS value.");
   }
@@ -79,6 +80,23 @@ export function setAuthCookies(res: Response, token: string, csrfToken: string, 
     ...cookieOptions(maxAge),
     httpOnly: false,
   });
+}
+
+function refreshAuthCookies(res: Response, token: string, csrfToken: string, maxAge: number) {
+  res.cookie(SESSION_COOKIE, token, cookieOptions(maxAge));
+  if (csrfToken) {
+    res.cookie(CSRF_COOKIE, csrfToken, {
+      ...cookieOptions(maxAge),
+      httpOnly: false,
+    });
+  }
+}
+
+async function renewAuthSession(req: AuthenticatedRequest, res: Response, token: string, tokenHash: string, csrfToken: string) {
+  const sessionTtl = Number(process.env.SESSION_TTL_SECONDS || 604800);
+  const expiresAt = new Date(Date.now() + sessionTtl * 1000);
+  await touchAuthSession(tokenHash, expiresAt);
+  refreshAuthCookies(res, token, csrfToken, sessionTtl * 1000);
 }
 
 export async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
@@ -125,6 +143,7 @@ export async function requireAuth(req: AuthenticatedRequest, res: Response, next
     role: user.role === "owner" ? "owner" : "user",
   };
   req.sessionTokenHash = tokenHash;
+  await renewAuthSession(req, res, token, tokenHash, typeof req.cookies?.[CSRF_COOKIE] === "string" ? req.cookies[CSRF_COOKIE] : "");
   next();
 }
 
@@ -168,6 +187,7 @@ export async function optionalAuth(req: AuthenticatedRequest, res: Response, nex
       role: user.role === "owner" ? "owner" : "user",
     };
     req.sessionTokenHash = tokenHash;
+    await renewAuthSession(req, res, token, tokenHash, typeof req.cookies?.[CSRF_COOKIE] === "string" ? req.cookies[CSRF_COOKIE] : "");
   }
   next();
 }

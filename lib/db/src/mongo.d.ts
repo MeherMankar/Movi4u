@@ -114,6 +114,7 @@ export function getOwnerDashboardOverview(): Promise<Record<string, number>>;
 export function updateUserRole(id: string, role: "owner" | "user"): Promise<Record<string, unknown> | null>;
 export function createAuthSession(input: Record<string, unknown>): Promise<Record<string, unknown> | null>;
 export function getAuthSession(tokenHash: string): Promise<Record<string, unknown> | null>;
+export function touchAuthSession(tokenHash: string, expiresAt: Date): Promise<boolean>;
 export function revokeAuthSession(tokenHash: string): Promise<boolean>;
 export function revokeUserSessions(userId: string): Promise<number>;
 export function createPlaybackSession(input: Record<string, unknown>): Promise<Record<string, unknown> | null>;
