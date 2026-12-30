@@ -933,6 +933,53 @@ test("media with no registered sources does not fall back to external providers"
   expect(providerFallbackRequests).toBe(0);
 });
 
+test("legacy tmdb watch links still load metadata and registered sources", async ({ page }) => {
+  let detailRequested = false;
+  let sourcesRequested = false;
+  await page.route("**/api/movie-detail/181928", (route) => {
+    detailRequested = true;
+    return route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        id: 181928,
+        title: "Shadow",
+        originalTitle: "Shadow",
+        posterPath: "/shadow-poster.jpg",
+        backdropPath: null,
+        releaseDate: "2013-04-26",
+        runtime: 160,
+        rating: 5.4,
+        genres: [],
+        language: "te",
+        overview: "",
+        productionCountries: [],
+      }),
+    });
+  });
+  await page.route("**/api/media/by-tmdb/181928/movie", (route) => {
+    sourcesRequested = true;
+    return route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({ media: { id: "media-shadow" }, sources: [] }),
+    });
+  });
+  await page.route("**/api/on-demand?*", (route) => route.fulfill({
+    status: 404,
+    contentType: "application/json",
+    body: JSON.stringify({ error: "No sources." }),
+  }));
+  await page.route("**/api/watchmode-release-dates?*", (route) => route.fulfill({
+    status: 404,
+    contentType: "application/json",
+    body: JSON.stringify({ error: "No release data." }),
+  }));
+
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto("/?type=movie&title=Shadow&tmdb=181928");
+  await expect.poll(() => detailRequested).toBe(true);
+  await expect.poll(() => sourcesRequested).toBe(true);
+});
+
 test("mobile layout has no document horizontal overflow", async ({ page }) => {
   await page.route("**/api/indexed-media*", (route) => route.fulfill({
     contentType: "application/json",

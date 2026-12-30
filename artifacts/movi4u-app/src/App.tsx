@@ -1930,7 +1930,7 @@ export default function App() {
   const p = new URLSearchParams(window.location.search);
   const sourceId = p.get('source') || '';
   const type = p.get('type') || 'movie';
-  const tmdbId = p.get('id') || '';
+  const tmdbId = p.get('id') || p.get('tmdb') || '';
   const mediaId = p.get('mediaId') || '';
   const title = p.get('title') || '';
   const poster = p.get('poster') || '';

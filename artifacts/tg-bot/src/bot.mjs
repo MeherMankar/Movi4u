@@ -10,6 +10,7 @@ import { TelegramClient } from 'telegram';
 import { StringSession } from 'telegram/sessions/index.js';
 import { parsePrivateMessageLink, videoExtensionFor } from './importSupport.mjs';
 import { parseChannelInput } from './channelInput.mjs';
+import { createMiniAppWatchUrl } from './watchUrl.mjs';
 import {
   extractDdlProviderUrls,
   ingestCatalogLink,
@@ -2883,9 +2884,7 @@ bot.command('save', async (ctx) => {
       }]);
     }
     if (media.tmdbId) {
-      const watchUrl = MINI_APP_BASE
-        ? `${MINI_APP_BASE}?type=${media.mediaType}&title=${encodeURIComponent(media.title)}${media.tmdbId ? `&tmdb=${media.tmdbId}` : ''}`
-        : null;
+      const watchUrl = createMiniAppWatchUrl(MINI_APP_BASE, media);
       // Telegram rejects localhost/private URLs in inline keyboard buttons
       const isPublicUrl = watchUrl && /^https:\/\//i.test(watchUrl);
       if (isPublicUrl) keyboard.push([{ text: '▶️ Watch on Movi4u', url: watchUrl }]);
@@ -3271,7 +3270,7 @@ bot.on('message:text', async (ctx, next) => {
       }]);
     }
     if (media.tmdbId && MINI_APP_BASE) {
-      const watchUrl = `${MINI_APP_BASE}?type=${media.mediaType}&title=${encodeURIComponent(media.title)}&tmdb=${media.tmdbId}`;
+      const watchUrl = createMiniAppWatchUrl(MINI_APP_BASE, media);
       if (/^https:\/\//i.test(watchUrl)) {
         keyboard.push([{ text: '▶️ Watch on Movi4u', url: watchUrl }]);
       }
