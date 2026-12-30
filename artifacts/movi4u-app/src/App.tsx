@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState, useCallback } from 'react'
 import { createPortal } from 'react-dom';
 import type { MoviElement } from 'movi-player/react/slim';
 import moviWasmUrl from 'movi-player/movi.wasm?url';
-import { AlertCircle, ArrowLeft, Check, ChevronLeft, ChevronRight, Lock, Maximize2, Play, Share2, Unlock, X, Zap } from 'lucide-react';
+import { AlertCircle, ArrowLeft, Check, ChevronLeft, ChevronRight, Lock, Maximize2, PanelTopClose, PanelTopOpen, Play, Share2, Unlock, X, Zap } from 'lucide-react';
 import LibraryHome from './components/LibraryHome';
 import DiscoverHome from './components/DiscoverHome';
 import Navbar from './components/Navbar';
@@ -567,10 +567,35 @@ interface IframePlayerProps {
   currentSeason: number;
   currentEpisode: number;
   onSwitchPlayer: () => void;
+  theaterMode: boolean;
+  onToggleTheaterMode: () => void;
+}
+
+function TheaterModeButton({
+  theaterMode,
+  onToggle,
+}: {
+  theaterMode: boolean;
+  onToggle: () => void;
+}) {
+  const label = theaterMode ? 'Exit theater mode' : 'Enter theater mode';
+  return (
+    <button
+      type="button"
+      className="watch-player-icon-btn"
+      onClick={onToggle}
+      aria-label={label}
+      aria-pressed={theaterMode}
+      title={label}
+    >
+      {theaterMode ? <PanelTopClose size={15} /> : <PanelTopOpen size={15} />}
+    </button>
+  );
 }
 
 function IframePlayer({
   src, title, backdrop, year, isTV, currentSeason, currentEpisode, onSwitchPlayer,
+  theaterMode, onToggleTheaterMode,
 }: IframePlayerProps) {
   const [started, setStarted] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -617,9 +642,12 @@ function IframePlayer({
               <div className="watch-player-title">{title || 'Untitled'}</div>
               {subline ? <div className="watch-player-sub">{subline}</div> : null}
             </div>
-            <button type="button" className="watch-player-icon-btn" onClick={handleShare} aria-label="Share title">
-              {copied ? <Check size={15} /> : <Share2 size={15} />}
-            </button>
+            <div className="watch-player-top-actions">
+              <TheaterModeButton theaterMode={theaterMode} onToggle={onToggleTheaterMode} />
+              <button type="button" className="watch-player-icon-btn" onClick={handleShare} aria-label="Share title">
+                {copied ? <Check size={15} /> : <Share2 size={15} />}
+              </button>
+            </div>
           </div>
 
           <button
@@ -650,6 +678,7 @@ function IframePlayer({
             <button type="button" className="watch-player-pill-btn" onClick={onSwitchPlayer}>
               Switch source
             </button>
+            <TheaterModeButton theaterMode={theaterMode} onToggle={onToggleTheaterMode} />
             <button type="button" className="watch-player-icon-btn" onClick={handleFullscreen} aria-label="Fullscreen">
               <Maximize2 size={15} />
             </button>
@@ -880,6 +909,8 @@ function EpisodePanel({ tmdbId, currentSeason, currentEpisode, onSelect, onClose
 // ── Movi Player theater surface ────────────────────────────────────────────────
 
 interface PlayerProps {
+  theaterMode: boolean;
+  onToggleTheaterMode: () => void;
   mediaId?: string;
   playbackToken?: string;
   hlsSrc?: string;
@@ -925,6 +956,7 @@ interface PlayerProps {
 
 function CinePlayer(props: PlayerProps) {
   const {
+    theaterMode, onToggleTheaterMode,
     mediaId, playbackToken, hlsSrc, directSrc, directMimeType, p2pVideoRef, poster, backdrop, title, year,
     canP2P, p2pActive, p2pMessage, p2pProgress, p2pSpeed, onP2P, qualities, activeQ, onQuality,
     isTV, currentSeason, currentEpisode, hasNextEpisode, onNextEpisode, onOpenEpisodes,
@@ -1843,6 +1875,7 @@ function CinePlayer(props: PlayerProps) {
           <button type="button" className="watch-player-icon-btn" onClick={handleShare} aria-label="Share title" title="Copy link">
             {copied ? <Check size={15} /> : <Share2 size={15} />}
           </button>
+          <TheaterModeButton theaterMode={theaterMode} onToggle={onToggleTheaterMode} />
         </div>
       </div>
 
@@ -2053,6 +2086,7 @@ export default function App() {
 
   const [appMode, setAppMode] = useState<AppMode>('loading');
   const [playerMode, setPlayerMode] = useState<PlayerMode>('iframe');
+  const [theaterMode, setTheaterMode] = useState(false);
   const [iframeSrc, setIframeSrc] = useState('');
   const [hlsSrc, setHlsSrc] = useState('');
   const [directSrc, setDirectSrc] = useState('');
@@ -2620,7 +2654,7 @@ export default function App() {
     <div className="m4u-page-shell">
       <Navbar activePage="detail" />
 
-      <main className="watch-shell">
+      <main className={`watch-shell${theaterMode ? ' is-theater-mode' : ''}`}>
         <div className="watch-primary">
           <div className="watch-stage">
             {appMode === 'loading' ? (
@@ -2641,10 +2675,14 @@ export default function App() {
                 currentSeason={currentSeason}
                 currentEpisode={currentEpisode}
                 onSwitchPlayer={() => switchPlayer(currentSeason, currentEpisode)}
+                theaterMode={theaterMode}
+                onToggleTheaterMode={() => setTheaterMode((value) => !value)}
               />
             ) : (
               <Suspense fallback={<StageLoading backdrop={resolvedBackdrop} title={resolvedTitle} />}>
                 <CinePlayer
+                  theaterMode={theaterMode}
+                  onToggleTheaterMode={() => setTheaterMode((value) => !value)}
                   mediaId={resolvedMediaId || undefined}
                   playbackToken={playbackToken || undefined}
                   hlsSrc={hlsSrc || undefined}
@@ -2717,12 +2755,14 @@ export default function App() {
           />
         </div>
 
-        <MoreLikeThisSidebar
-          currentTitle={resolvedTitle}
-          currentTmdbId={tmdbId}
-          mediaType={isTV ? 'tv' : 'movie'}
-          recommendations={detailMeta?.recommendations ?? []}
-        />
+        {!theaterMode && (
+          <MoreLikeThisSidebar
+            currentTitle={resolvedTitle}
+            currentTmdbId={tmdbId}
+            mediaType={isTV ? 'tv' : 'movie'}
+            recommendations={detailMeta?.recommendations ?? []}
+          />
+        )}
       </main>
 
       <footer className="m4u-footer">

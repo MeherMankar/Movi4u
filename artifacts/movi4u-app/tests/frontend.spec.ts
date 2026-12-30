@@ -980,7 +980,7 @@ test("homepage does not load the player before playback", async ({ page }) => {
   expect(await page.evaluate(() => Boolean(customElements.get("movi-player")))).toBe(false);
 });
 
-test("subtitle menu can show, select, and disable a synthetic track", async ({ page }) => {
+test("theater mode expands the player and subtitles remain usable", async ({ page }) => {
   await page.route("**/api/auth/me", (route) => route.fulfill({
     status: 401,
     contentType: "application/json",
@@ -1023,6 +1023,16 @@ test("subtitle menu can show, select, and disable a synthetic track", async ({ p
   await expect(page.locator("movi-player source")).toHaveAttribute("type", "video/mp4");
   await expect(page.locator("movi-player")).toHaveAttribute("wasmurl", /\.wasm(?:$|\?)/);
   await expect(page.locator("movi-player")).toHaveAttribute("controlslist", "noquality");
+  const stage = page.locator(".watch-stage");
+  const normalWidth = await stage.evaluate((element) => element.getBoundingClientRect().width);
+  const theaterButton = page.getByRole("button", { name: "Enter theater mode" });
+  await expect(theaterButton).toBeVisible();
+  await theaterButton.click();
+  await expect(page.locator(".watch-shell")).toHaveClass(/is-theater-mode/);
+  await expect(page.getByRole("button", { name: "Exit theater mode" })).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => stage.evaluate((element) => element.getBoundingClientRect().width)).toBeGreaterThan(normalWidth);
+  await page.getByRole("button", { name: "Exit theater mode" }).click();
+  await expect(page.locator(".watch-shell")).not.toHaveClass(/is-theater-mode/);
   await expect.poll(() => page.locator("movi-player").evaluate((element) => {
     const qualityControl = element.shadowRoot?.querySelector(".movi-quality-container");
     return qualityControl ? getComputedStyle(qualityControl).display : null;

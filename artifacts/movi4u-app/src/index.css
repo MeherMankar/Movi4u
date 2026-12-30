@@ -3403,6 +3403,11 @@ input[type="search"]::-ms-clear {
   padding: 24px 28px 48px;
 }
 
+.watch-shell.is-theater-mode {
+  grid-template-columns: minmax(0, 1fr);
+  width: min(100%, 1920px);
+}
+
 .watch-primary {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
