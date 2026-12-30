@@ -1,26 +1,25 @@
 /**
- * FZBypassBot direct search route.
+ * Local-first title search with an FZBypass fallback.
  *
  * GET /api/fzsearch?query=<title>&year=<year>&type=movie|tv
  *
- * Fires the VexoraBypassBot search in the background (non-blocking) and
- * returns immediately so Heroku's 30s request limit is never hit.
- * The frontend polls /api/indexed-media until results appear.
+ * Fires the built-in scrapers in the background and uses the external search
+ * API only when they return no candidate pages.
+ * The frontend polls /api/indexed-media and /api/fzsearch/status until the
+ * background job completes or the UI's bounded wait expires.
  *
  * Responses:
  *   200 { status: "searching" }         — job started, poll indexed-media
- *   200 { status: "done", count: N }    — already finished (second call or cached)
- *   200 { status: "not_configured" }    — FZBypass env vars not set
+ *   200 { status: "done" }              — job already completed
+ *
+ * GET /api/fzsearch/status?query=<title>&year=<year>&type=movie|tv
+ *   200 { status: "searching" | "done" | "error" | "unknown" }
  */
 
 import { Router, type IRouter } from "express";
 import { z } from "zod";
-import {
-  buildFzSearchVariants,
-  fzSearchAndBypass,
-  fzConfigured,
-} from "../lib/fzbypassClient";
-import { searchInlineSites } from "../lib/inlineScraper";
+import type { FzBypassedResult } from "../lib/fzbypassClient";
+import { searchInlineFirst } from "../lib/sourceSearch";
 import { bypassUrl, type BypassLink } from "../lib/bypassClient";
 import { resolveBypassLinks } from "../lib/bypassResolution";
 import {
@@ -47,8 +46,9 @@ const router: IRouter = Router();
 const IMG_BASE = "https://image.tmdb.org/t/p/w500";
 
 // ── In-memory job dedup ───────────────────────────────────────────────────────
-// Prevents duplicate background jobs for the same query within a 5-minute window.
 const activeJobs = new Map<string, number>(); // key → started timestamp
+const completedJobs = new Map<string, { status: "done" | "error"; completedAt: number }>();
+const JOB_STATUS_TTL_MS = 5 * 60 * 1000;
 
 function jobKey(query: string, year: string, type: string) {
   return `${query.toLowerCase()}|${year}|${type}`;
@@ -57,11 +57,30 @@ function jobKey(query: string, year: string, type: string) {
 function isJobActive(key: string): boolean {
   const ts = activeJobs.get(key);
   if (!ts) return false;
-  if (Date.now() - ts > 5 * 60 * 1000) {
+  if (Date.now() - ts > JOB_STATUS_TTL_MS) {
     activeJobs.delete(key);
     return false;
   }
   return true;
+}
+
+function completedJobStatus(key: string): "done" | "error" | undefined {
+  const completed = completedJobs.get(key);
+  if (!completed) return undefined;
+  if (Date.now() - completed.completedAt > JOB_STATUS_TTL_MS) {
+    completedJobs.delete(key);
+    return undefined;
+  }
+  return completed.status;
+}
+
+function recordCompletedJob(key: string, status: "done" | "error") {
+  completedJobs.set(key, { status, completedAt: Date.now() });
+  while (completedJobs.size > 500) {
+    const oldestKey = completedJobs.keys().next().value;
+    if (oldestKey === undefined) break;
+    completedJobs.delete(oldestKey);
+  }
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -170,52 +189,26 @@ interface Group {
 
 // ── Background search job ─────────────────────────────────────────────────────
 
-async function runSearchJob(query: string, year: string, type: "movie" | "tv", jobKey_: string): Promise<void> {
+async function runSearchJob(
+  query: string,
+  year: string,
+  type: "movie" | "tv",
+  jobKey_: string,
+  startedAt: number,
+): Promise<void> {
   const adapter = new DirectMediaAdapter();
+  let jobStatus: "done" | "error" = "done";
 
   try {
-    // 1. VexoraBypassBot /search-and-bypass — all supported sites, max 10 hits,
-    //    plus inline site searches (vegamoviez, hblinks, filmyfly) run in parallel.
-    let fzResults: Awaited<ReturnType<typeof fzSearchAndBypass>> = [];
+    // Prefer built-in site scrapers; use the external search API only as fallback.
+    let fzResults: FzBypassedResult[] = [];
     try {
-      const [fzSettled, inlineSettled] = await Promise.allSettled([
-        (async () => {
-          let results = await fzSearchAndBypass(query, year);
-          if (results.length === 0 && year) results = await fzSearchAndBypass(query);
-          return results;
-        })(),
-        Promise.all(
-          buildFzSearchVariants(query)
-            .slice(0, 3)
-            .map((variant) => searchInlineSites(variant, year || undefined)),
-        ).then((groups) => groups.flat()),
-      ]);
-
-      if (fzSettled.status === "fulfilled") fzResults = fzSettled.value;
-      else logger.warn({ err: (fzSettled as PromiseRejectedResult).reason }, "[fzsearch] VexoraBypassBot failed");
-
-      if (inlineSettled.status === "fulfilled") {
-        const existingPageUrls = new Set(fzResults.map((r) => r.page_url));
-        for (const hit of inlineSettled.value) {
-          if (existingPageUrls.has(hit.url)) continue;
-          existingPageUrls.add(hit.url);
-          fzResults.push({
-            site: hit.site,
-            page_url: hit.url,
-            title: hit.title,
-            clean_title: hit.clean_title,
-            year: hit.year,
-            ok: false,
-            links: [],
-          });
-        }
-      } else {
-        logger.warn({ err: (inlineSettled as PromiseRejectedResult).reason }, "[fzsearch] inline search failed");
-      }
+      fzResults = (await searchInlineFirst(query, year)).pages;
 
       logger.info({ query, resultCount: fzResults.length }, "[fzsearch] search complete");
     } catch (err) {
       logger.warn({ err: (err as Error).message }, "[fzsearch] search failed");
+      jobStatus = "error";
       return;
     }
 
@@ -454,8 +447,14 @@ async function runSearchJob(query: string, year: string, type: "movie" | "tv", j
 
       logger.info({ title: group.cleanTitle, tmdbId: tmdb?.tmdbId }, "[fzsearch] saved item");
     }
+  } catch (error) {
+    jobStatus = "error";
+    throw error;
   } finally {
-    activeJobs.delete(jobKey_);
+    if (activeJobs.get(jobKey_) === startedAt) {
+      activeJobs.delete(jobKey_);
+      recordCompletedJob(jobKey_, jobStatus);
+    }
   }
 }
 
@@ -467,6 +466,21 @@ const querySchema = z.object({
   type: z.enum(["movie", "tv"]).optional(),
 });
 
+router.get("/fzsearch/status", (req, res) => {
+  const parsed = querySchema.safeParse(req.query);
+  if (!parsed.success) {
+    res.status(400).json({ error: "query is required (max 200 chars), type must be movie or tv." });
+    return;
+  }
+  const { query, year = "", type = "movie" } = parsed.data;
+  const key = jobKey(query, year, type);
+  if (isJobActive(key)) {
+    res.json({ status: "searching" });
+    return;
+  }
+  res.json({ status: completedJobStatus(key) ?? "unknown" });
+});
+
 router.get("/fzsearch", (req, res) => {
   const parsed = querySchema.safeParse(req.query);
   if (!parsed.success) {
@@ -476,24 +490,24 @@ router.get("/fzsearch", (req, res) => {
 
   const { query, year = "", type = "movie" } = parsed.data;
 
-  if (!fzConfigured()) {
-    res.json({ status: "not_configured" });
-    return;
-  }
-
   const key = jobKey(query, year, type);
 
   if (isJobActive(key)) {
-    // Job already running — tell the frontend to keep polling
     res.json({ status: "searching" });
     return;
   }
+  const previousStatus = completedJobStatus(key);
+  if (previousStatus === "done") {
+    res.json({ status: "done" });
+    return;
+  }
+  if (previousStatus === "error") completedJobs.delete(key);
 
   // Start background job — do NOT await
-  activeJobs.set(key, Date.now());
-  void runSearchJob(query, year, type, key).catch((err: unknown) => {
+  const startedAt = Date.now();
+  activeJobs.set(key, startedAt);
+  void runSearchJob(query, year, type, key, startedAt).catch((err: unknown) => {
     logger.warn({ err: (err as Error).message, query }, "[fzsearch] background job failed");
-    activeJobs.delete(key);
   });
 
   logger.info({ query, year, type }, "[fzsearch] background job started");

@@ -169,13 +169,17 @@ test("franchise search starts one live search without per-title duplicate jobs",
       ],
     }),
   }));
-  await page.route("**/api/fzsearch?*", (route) => {
+  await page.route(/\/api\/fzsearch\?/, (route) => {
     liveSearchRequests++;
     return route.fulfill({
       contentType: "application/json",
       body: JSON.stringify({ status: "searching" }),
     });
   });
+  await page.route(/\/api\/fzsearch\/status\?/, (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ status: "done" }),
+  }));
   await page.route("**/api/on-demand?*", (route) => {
     onDemandRequests++;
     return route.fulfill({
@@ -187,6 +191,7 @@ test("franchise search starts one live search without per-title duplicate jobs",
   await page.goto("/?query=Batman");
   await expect(page.getByRole("heading", { name: 'Results for "Batman"' })).toBeVisible({ timeout: 2000 });
   await expect.poll(() => liveSearchRequests).toBe(1);
+  await expect(page.getByText('"Batman" has been added to the catalog.')).toBeVisible();
   expect(onDemandRequests).toBe(0);
 });
 

@@ -51,6 +51,25 @@ test("indexed media route rejects invalid season, episode, and tag filters", asy
   }
 });
 
+test("FZ search status route validates queries and reports an idle job", async () => {
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  const address = server.address() as AddressInfo;
+  try {
+    const invalid = await fetch(`http://127.0.0.1:${address.port}/api/fzsearch/status?query=movie&type=other`);
+    assert.equal(invalid.status, 400);
+
+    const status = await fetch(
+      `http://127.0.0.1:${address.port}/api/fzsearch/status?query=status-route-test-${Date.now()}`,
+    );
+    assert.equal(status.status, 200);
+    const body = await status.json() as { status?: string };
+    assert.ok(["unknown", "not_configured"].includes(body.status ?? ""));
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
 test("HLS proxy rewrites segment URLs and preserves byte-range responses", async () => {
   const originalFetch = globalThis.fetch;
   let forwardedRange = "";

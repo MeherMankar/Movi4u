@@ -276,7 +276,7 @@ export default function DiscoverHome() {
   const [tmdbSearchResults, setTmdbSearchResults] = useState<Array<{ id: number; title: string; releaseYear: number | null; mediaType: string; posterPath: string | null }>>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [onDemandStatus, setOnDemandStatus] = useState<"idle" | "searching" | "found" | "not_found">("idle");
+  const [onDemandStatus, setOnDemandStatus] = useState<"idle" | "searching" | "pending" | "found" | "not_found">("idle");
   const [onDemandTitle, setOnDemandTitle] = useState("");
 
   useEffect(() => {
@@ -408,35 +408,49 @@ export default function DiscoverHome() {
               const yearParam = filters.year ? `&year=${filters.year}` : "";
               const fzRes = await fetch(
                 `/api/fzsearch?query=${encodeURIComponent(query)}&type=${resolvedMediaType}${yearParam}`,
-                { signal: controller.signal },
+                {
+                  signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]),
+                },
               );
               if (!fzRes.ok) return null;
               const fzData = await fzRes.json() as { status: string };
               if (fzData.status === "not_configured") return null;
 
+              const statusParams = new URLSearchParams({
+                query,
+                type: resolvedMediaType,
+              });
+              if (filters.year) statusParams.set("year", filters.year);
               let matchCount = 0;
               let lastMatchTotal = 0;
               let stableRounds = 0;
-              for (let attempt = 0; attempt < 45; attempt++) {
-                await new Promise<void>((resolve) => setTimeout(resolve, 4000));
-                if (controller.signal.aborted) return null;
-                let pollResponse: Response;
-                try {
-                  pollResponse = await fetch(`/api/indexed-media?${params.toString()}`, {
-                    signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]),
-                  });
-                } catch {
-                  if (controller.signal.aborted) return null;
-                  continue;
+              const searchDeadline = Date.now() + 180_000;
+              for (let attempt = 0; attempt < 45 && Date.now() < searchDeadline; attempt++) {
+                if (attempt > 0) {
+                  await new Promise<void>((resolve) => setTimeout(resolve, 4000));
                 }
-                if (!pollResponse.ok) continue;
-                const pollData = await pollResponse.json() as IndexedResponse;
-                const matchingCount = (pollData.results ?? []).filter((item) => {
+                if (controller.signal.aborted) return null;
+                const [pollData, statusData] = await Promise.all([
+                  fetch(`/api/indexed-media?${params.toString()}`, {
+                    signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]),
+                  }).then((response) => response.ok
+                    ? response.json() as Promise<IndexedResponse>
+                    : null).catch(() => null),
+                  attempt % 2 === 0
+                    ? fetch(`/api/fzsearch/status?${statusParams.toString()}`, {
+                    signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]),
+                  }).then((response) => response.ok
+                    ? response.json() as Promise<{ status: string }>
+                    : null).catch(() => null)
+                    : Promise.resolve(null),
+                ]);
+                if (controller.signal.aborted) return null;
+                const matchingCount = (pollData?.results ?? []).filter((item) => {
                   const title = item.title.toLowerCase();
                   return qWords.length > 0 &&
                     qWords.filter((word) => title.includes(word)).length / qWords.length >= 0.6;
                 }).length;
-                if (matchingCount > 0) {
+                if (matchingCount > 0 && pollData) {
                   setCatalog(pollData);
                   matchCount = matchingCount;
                   if (matchingCount === lastMatchTotal) {
@@ -447,6 +461,11 @@ export default function DiscoverHome() {
                     lastMatchTotal = matchingCount;
                   }
                 }
+                if (statusData?.status === "done" || statusData?.status === "error" ||
+                    statusData?.status === "not_configured") {
+                  return matchCount > 0 ? "found" : null;
+                }
+                if (attempt === 7) setOnDemandStatus("pending");
               }
               return matchCount > 0 ? "found" : null;
             })().catch((error) => {
@@ -755,6 +774,8 @@ export default function DiscoverHome() {
               {query
                 ? onDemandStatus === "searching"
                   ? `Looking for "${query}"…`
+                  : onDemandStatus === "pending"
+                  ? `Still searching for "${query}" in the background`
                   : onDemandStatus === "not_found"
                   ? `"${query}" isn't available`
                   : `No results for "${query}"`
@@ -765,6 +786,8 @@ export default function DiscoverHome() {
             <p>
               {onDemandStatus === "searching"
                 ? "Searching live sources. This may take a moment…"
+                : onDemandStatus === "pending"
+                ? "This search is taking longer than usual. Results will appear here if found."
                 : onDemandStatus === "not_found"
                 ? "We searched our live sources but couldn't find this title. It may not be available yet."
                 : query
@@ -815,6 +838,11 @@ export default function DiscoverHome() {
               <div className="m4u-on-demand-banner is-found">
                 <CheckCircle2 size={16} aria-hidden="true" />
                 <span><b>"{onDemandTitle}"</b> has been added to the catalog.</span>
+              </div>
+            )}
+            {onDemandStatus === "pending" && (
+              <div className="m4u-on-demand-banner">
+                <span>Live search is still running in the background. Results will appear here if found.</span>
               </div>
             )}
 

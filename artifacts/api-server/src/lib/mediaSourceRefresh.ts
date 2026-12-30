@@ -11,7 +11,7 @@
 import { createHash } from "node:crypto";
 import { bypassUrl, type BypassLink } from "./bypassClient";
 import { resolveBypassLinks, type ResolvedBypassLink } from "./bypassResolution";
-import { fzConfigured, fzSearchAndBypass } from "./fzbypassClient";
+import { searchInlineFirst } from "./sourceSearch";
 import {
   assertPublicDestination,
   DirectMediaAdapter,
@@ -383,10 +383,6 @@ export async function refreshMediaSources({
     throw new MediaSourceRefreshError(404, "No catalog media item matches the supplied mediaId or tmdbId.");
   }
 
-  if (!fzConfigured()) {
-    throw new MediaSourceRefreshError(503, "FZBYPASS_API_URL and FZBYPASS_API_KEY must be configured to refresh sources.");
-  }
-
   const mediaIdValue = String(mediaItem.id);
   const title = typeof mediaItem.title === "string" ? mediaItem.title : "";
   if (!title) {
@@ -395,8 +391,15 @@ export async function refreshMediaSources({
   const releaseYear = Number(mediaItem.releaseYear) || undefined;
   const isSeries = mediaItem.mediaType === "tv";
 
-  const pagesFound = await fzSearchAndBypass(title, releaseYear);
+  const searchResult = await searchInlineFirst(title, releaseYear);
+  const pagesFound = searchResult.pages;
   if (!pagesFound.length) {
+    if (searchResult.source === "none") {
+      throw new MediaSourceRefreshError(
+        503,
+        "No built-in sources matched, and FZBYPASS_API_URL / FZBYPASS_API_KEY are not configured.",
+      );
+    }
     throw new MediaSourceRefreshError(422, "FZBypass search found no DDL pages for this title.");
   }
 

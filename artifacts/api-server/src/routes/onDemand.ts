@@ -20,13 +20,8 @@
 import { Router, type IRouter } from "express";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import {
-  buildFzSearchVariants,
-  fzSearchAndBypass,
-  fzConfigured,
-  type FzBypassedResult,
-} from "../lib/fzbypassClient";
-import { searchInlineSites } from "../lib/inlineScraper";
+import type { FzBypassedResult } from "../lib/fzbypassClient";
+import { searchInlineFirst } from "../lib/sourceSearch";
 import { bypassUrl, isBypassResolverUrl, type BypassLink } from "../lib/bypassClient";
 import { resolveBypassLinks } from "../lib/bypassResolution";
 import {
@@ -114,44 +109,9 @@ async function runOnDemandJob(
   try {
     logger.info({ tmdbId, type, title, year }, "[on-demand] starting FZBypass search");
 
-    let fzResults: Awaited<ReturnType<typeof fzSearchAndBypass>> = [];
+    let fzResults: FzBypassedResult[] = [];
     try {
-      const [fzSettled, inlineSettled] = await Promise.allSettled([
-        (async () => {
-          let results = await fzSearchAndBypass(title, year);
-          if (results.length === 0 && year) results = await fzSearchAndBypass(title);
-          return results;
-        })(),
-        Promise.all(
-          buildFzSearchVariants(title)
-            .slice(0, 3)
-            .map((variant) => searchInlineSites(variant, year)),
-        ).then((groups) => groups.flat()),
-      ]);
-      if (fzSettled.status === "fulfilled") {
-        fzResults = fzSettled.value;
-      } else {
-        logger.warn({ err: (fzSettled as PromiseRejectedResult).reason }, "[on-demand] FZBypass search failed");
-      }
-      if (inlineSettled.status === "fulfilled") {
-        const existingPageUrls = new Set(fzResults.map((result) => result.page_url));
-        for (const hit of inlineSettled.value) {
-          if (!hit.url || existingPageUrls.has(hit.url)) continue;
-          existingPageUrls.add(hit.url);
-          fzResults.push({
-            site: hit.site,
-            page_url: hit.url,
-            title: hit.title,
-            clean_title: hit.clean_title,
-            year: hit.year,
-            ok: false,
-            links: [],
-            error: "inline:needs-bypass",
-          });
-        }
-      } else {
-        logger.warn({ err: (inlineSettled as PromiseRejectedResult).reason }, "[on-demand] inline search failed");
-      }
+      fzResults = (await searchInlineFirst(title, year)).pages;
       logger.info({ tmdbId, resultCount: fzResults.length }, "[on-demand] search complete");
     } catch (err) {
       logger.warn({ err: (err as Error).message }, "[on-demand] search failed");
@@ -333,11 +293,6 @@ router.get("/on-demand", async (req, res) => {
       });
       return;
     }
-  }
-
-  if (!fzConfigured()) {
-    res.json({ status: "not_configured" });
-    return;
   }
 
   // Create MongoDB job and fire background work (doesn't block response)
