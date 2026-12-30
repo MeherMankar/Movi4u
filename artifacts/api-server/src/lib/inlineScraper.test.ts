@@ -7,7 +7,7 @@ process.env.REDIS_URL = "";
 
 import { scrapeVegamoviez } from "./scrapers/vegamoviez";
 import { scrapeHblinks } from "./scrapers/hblinks";
-import { normalizeInlineSearchUrl } from "./inlineScraper";
+import { normalizeInlineSearchUrl, searchInlineSites } from "./inlineScraper";
 
 if (previousRedisUrl === undefined) delete process.env.REDIS_URL;
 else process.env.REDIS_URL = previousRedisUrl;
@@ -79,4 +79,70 @@ test("preserves absolute internal scraper URLs", () => {
 
 test("rejects non-http internal scraper URLs", () => {
   assert.equal(normalizeInlineSearchUrl("javascript:alert(1)", "https://vegamoviez.im"), "");
+});
+
+test("inline search covers FZBypass sites and balances hits across providers", async () => {
+  const originalFetch = globalThis.fetch;
+  const requestedHosts = new Set<string>();
+  globalThis.fetch = (async (input) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    requestedHosts.add(url.hostname);
+    if (url.hostname === "new18.hdhub4u.cl" && url.pathname === "/wp-json/wp/v2/posts") {
+      return Response.json([{
+        link: "https://new18.hdhub4u.cl/hridayam-2022/",
+        title: { rendered: "Hridayam (2022)" },
+      }]);
+    }
+    if (url.hostname === "vegamoviez.im" && url.pathname === "/ts-search.php") {
+      return Response.json({
+        hits: [{
+          document: {
+            permalink: "/hridayam-2022/",
+            post_title: "Hridayam (2022) [Hindi-English] 1080p - VegaMovieZ.TV",
+          },
+        }],
+      });
+    }
+    if (url.hostname === "webfind.filmyflydla.space") {
+      return Response.json({
+        results: [{ filmyfly: "42", title: "Hridayam (2022)" }],
+      });
+    }
+    if (url.hostname === "4khdhub.one") {
+      return new Response(
+        `<article><h2><a href="/hridayam-2022/">Hridayam (2022)</a></h2></article>`,
+        { status: 200, headers: { "Content-Type": "text/html" } },
+      );
+    }
+    return new Response("", { status: 404 });
+  }) as typeof fetch;
+
+  try {
+    const results = await searchInlineSites("Hridayam", "2022");
+    assert.deepEqual(results.slice(0, 4).map((hit) => hit.site), [
+      "hdhub4u",
+      "vegamoviez",
+      "filmyfly",
+      "4khdhub",
+    ]);
+    assert.equal(results.length, 4);
+    assert.equal(results[1].clean_title, "hridayam (2022)");
+    for (const host of [
+      "new18.hdhub4u.cl",
+      "vegamoviez.im",
+      "e16.extraflix.mobi",
+      "webfind.filmyflydla.space",
+      "4khdhub.one",
+      "hdwebmovies.live",
+      "bollyflix.gd",
+      "movies4u.garden",
+      "new7.skymovieshd.clinic",
+      "ddl.dudux.lol",
+      "rogmovies.hair",
+    ]) {
+      assert.equal(requestedHosts.has(host), true, `expected inline search request to ${host}`);
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

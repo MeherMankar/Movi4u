@@ -1,5 +1,4 @@
 import {
-  buildFzSearchVariants,
   fzConfigured,
   fzSearch,
   type FzBypassedResult,
@@ -24,22 +23,14 @@ export async function searchInlineFirst(
     : requestedTitle;
   const searchTitle = titleWithoutYear || requestedTitle;
   const yearText = providedYear || trailingYear?.[1] || "";
-  const variants = buildFzSearchVariants(searchTitle).slice(0, 3);
-  const settled = await Promise.allSettled(
-    variants.map((variant) => searchInlineSites(variant, yearText || undefined)),
-  );
-  const hits = new Map<string, Awaited<ReturnType<typeof searchInlineSites>>[number]>();
-  for (const result of settled) {
-    if (result.status === "rejected") {
-      logger.warn({ err: result.reason, title }, "Built-in title scraper failed.");
-      continue;
-    }
-    for (const hit of result.value) {
-      if (hit.url && !hits.has(hit.url)) hits.set(hit.url, hit);
-    }
+  let localHits: Awaited<ReturnType<typeof searchInlineSites>> = [];
+  try {
+    localHits = await searchInlineSites(searchTitle, yearText || undefined);
+  } catch (err) {
+    logger.warn({ err, title }, "Built-in title scraper failed.");
   }
 
-  const inlinePages: FzBypassedResult[] = [...hits.values()].map((hit) => ({
+  const inlinePages: FzBypassedResult[] = localHits.map((hit) => ({
     site: hit.site,
     page_url: hit.url,
     title: hit.title,

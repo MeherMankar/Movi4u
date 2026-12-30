@@ -9,9 +9,8 @@ test("searches built-ins first and uses the FZBypassBot /search contract", async
   process.env.FZBYPASS_API_KEY = "test-key";
 
   const requests: Array<{ hostname: string; pathname: string; body: Record<string, unknown> | null }> = [];
-  const inlineHosts = new Set(["vegamoviez.im", "hblinks.lol", "webfind.filmyflydla.space"]);
   const lastInlineRequestIndex = () => requests.reduce(
-    (last, request, index) => inlineHosts.has(request.hostname) ? index : last,
+    (last, request, index) => request.hostname !== "fz-search.test" ? index : last,
     -1,
   );
   let includeInlineHit = true;
@@ -22,13 +21,14 @@ test("searches built-ins first and uses the FZBypassBot /search contract", async
       : null;
     requests.push({ hostname: url.hostname, pathname: url.pathname, body });
 
-    if (url.hostname === "vegamoviez.im") {
+    if (url.hostname === "vegamoviez.im" && url.pathname === "/ts-search.php") {
       return Response.json({
         hits: includeInlineHit
           ? [{ document: { permalink: "https://vegamoviez.im/hridayam-2022", post_title: "Hridayam (2022)" } }]
           : [],
       });
     }
+    if (url.hostname === "vegamoviez.im") return new Response("", { status: 404 });
     if (url.hostname === "hblinks.lol") return Response.json([]);
     if (url.hostname === "webfind.filmyflydla.space") return Response.json({ results: [] });
     if (url.hostname === "fz-search.test" && url.pathname === "/search") {
@@ -45,7 +45,7 @@ test("searches built-ins first and uses the FZBypassBot /search contract", async
         }],
       });
     }
-    throw new Error(`Unexpected request: ${url.href}`);
+    return new Response("", { status: 404 });
   };
 
   try {
