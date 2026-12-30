@@ -32,27 +32,30 @@ export async function searchInlineFirst(
     }
   }
 
-  if (hits.size > 0) {
-    return {
-      source: "inline",
-      pages: [...hits.values()].map((hit) => ({
-        site: hit.site,
-        page_url: hit.url,
-        title: hit.title,
-        clean_title: hit.clean_title,
-        year: hit.year || yearText,
-        ok: false,
-        links: [],
-        error: "inline:needs-bypass",
-      })),
-    };
+  const inlinePages: FzBypassedResult[] = [...hits.values()].map((hit) => ({
+    site: hit.site,
+    page_url: hit.url,
+    title: hit.title,
+    clean_title: hit.clean_title,
+    year: hit.year || yearText,
+    ok: false,
+    links: [],
+    error: "inline:needs-bypass",
+  }));
+  if (!fzConfigured()) {
+    return { pages: inlinePages, source: inlinePages.length ? "inline" : "none" };
   }
 
-  if (!fzConfigured()) return { pages: [], source: "none" };
-
-  let pages = await fzSearchAndBypass(title, yearText || undefined);
-  if (pages.length === 0 && yearText) {
-    pages = await fzSearchAndBypass(title);
+  let apiPages = await fzSearchAndBypass(title, yearText || undefined);
+  if (apiPages.length === 0 && yearText) {
+    apiPages = await fzSearchAndBypass(title);
   }
-  return { pages, source: "api" };
+  const mergedPages = new Map(inlinePages.map((page) => [page.page_url, page]));
+  for (const page of apiPages) {
+    if (page.page_url) mergedPages.set(page.page_url, page);
+  }
+  return {
+    pages: [...mergedPages.values()],
+    source: apiPages.length ? "api" : inlinePages.length ? "inline" : "api",
+  };
 }

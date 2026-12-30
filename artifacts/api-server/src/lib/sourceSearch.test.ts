@@ -46,17 +46,19 @@ test("searches built-in scrapers before falling back to search APIs", async () =
     const { searchInlineFirst } = await import("./sourceSearch");
 
     const inlineResult = await searchInlineFirst("Hridayam", "2022");
-    assert.equal(inlineResult.source, "inline");
+    assert.equal(inlineResult.source, "api");
     assert.equal(inlineResult.pages[0]?.page_url, "https://vegamoviez.im/hridayam-2022");
-    assert.equal(requests.some((hostname) => hostname === "fz-search.test"), false);
+    assert.equal(inlineResult.pages[1]?.site, "api-site");
+    const firstApiRequest = requests.indexOf("fz-search.test");
+    assert.ok(firstApiRequest > requests.lastIndexOf("webfind.filmyflydla.space"));
 
     requests.length = 0;
     includeInlineHit = false;
     const apiResult = await searchInlineFirst("No local result", "2022");
     assert.equal(apiResult.source, "api");
     assert.equal(apiResult.pages[0]?.site, "api-site");
-    const firstApiRequest = requests.indexOf("fz-search.test");
-    assert.ok(firstApiRequest > requests.lastIndexOf("webfind.filmyflydla.space"));
+    const fallbackApiRequest = requests.indexOf("fz-search.test");
+    assert.ok(fallbackApiRequest > requests.lastIndexOf("webfind.filmyflydla.space"));
   } finally {
     globalThis.fetch = originalFetch;
     if (originalApiUrl === undefined) delete process.env.FZBYPASS_API_URL;
