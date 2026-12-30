@@ -13,9 +13,9 @@ import {
   getTelegramBotFileInfo,
   TelegramBotApiError,
 } from "../lib/telegramBotApi";
+import { reserveStreamSlot, releaseStreamSlot } from "../lib/streamLimiter";
 
 const router: IRouter = Router();
-const activeStreams = new Set<symbol>();
 const streamInitLimiter = createRateLimiter({
   windowMs: Number(process.env.STREAM_RATE_WINDOW_MS || 10 * 60 * 1000),
   limit: Number(process.env.STREAM_RATE_LIMIT || 120),
@@ -27,12 +27,6 @@ function parseMime(document: InstanceType<typeof Api.Document>): string {
   return mime.startsWith("video/") || mime.startsWith("audio/")
     ? mime
     : "application/octet-stream";
-}
-
-function streamLimitReached(): boolean {
-  const maximum = Number(process.env.MAX_CONCURRENT_STREAMS || 4);
-  if (!Number.isSafeInteger(maximum) || maximum < 1) return false;
-  return activeStreams.size >= maximum;
 }
 
 function telegramLocation(document: InstanceType<typeof Api.Document>) {
@@ -85,7 +79,8 @@ async function handleBotApiStream(
     res.status(416).end();
     return;
   }
-  if (!headOnly && streamLimitReached()) {
+  const streamToken = !headOnly ? reserveStreamSlot() : null;
+  if (!headOnly && !streamToken) {
     res.status(503).json({ error: "Maximum concurrent Telegram streams reached." });
     return;
   }
@@ -111,8 +106,6 @@ async function handleBotApiStream(
     return;
   }
 
-  const streamKey = Symbol("telegram-bot-api-stream");
-  activeStreams.add(streamKey);
   const controller = new AbortController();
   res.on("close", () => {
     if (!res.writableEnded) controller.abort();
@@ -161,7 +154,7 @@ async function handleBotApiStream(
       await reader.cancel().catch(() => undefined);
       reader.releaseLock();
     }
-    activeStreams.delete(streamKey);
+    if (streamToken) releaseStreamSlot(streamToken);
   }
 }
 
@@ -265,13 +258,12 @@ async function handleStream(req: AuthenticatedRequest, res: Response, headOnly: 
       res.end();
       return;
     }
-    if (streamLimitReached()) {
-      res.status(503).end();
+    const streamToken = reserveStreamSlot();
+    if (!streamToken) {
+      res.status(503).json({ error: "Maximum concurrent streams reached." });
       return;
     }
 
-    const streamKey = Symbol("telegram-stream");
-    activeStreams.add(streamKey);
     let cancelled = false;
     res.on("close", () => {
       if (!res.writableEnded) cancelled = true;
@@ -297,7 +289,7 @@ async function handleStream(req: AuthenticatedRequest, res: Response, headOnly: 
       }
       if (!res.writableEnded) res.end();
     } finally {
-      activeStreams.delete(streamKey);
+      if (streamToken) releaseStreamSlot(streamToken);
     }
   } catch (error) {
     if (res.headersSent) {

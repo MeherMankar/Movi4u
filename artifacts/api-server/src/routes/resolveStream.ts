@@ -1,11 +1,17 @@
 import { Router } from "express";
 import { logger } from "../lib/logger";
-import { optionalAuth } from "../lib/auth";
+import { requireAuth, requireOwner } from "../lib/auth";
+import { createRateLimiter } from "../lib/rateLimit";
 
 const router = Router();
 
 const RD_BASE = "https://api.real-debrid.com/rest/1.0";
 const TORRENTIO_BASE = "https://torrentio.strem.fun";
+const resolveStreamLimiter = createRateLimiter({
+  windowMs: Number(process.env.STREAM_RATE_WINDOW_MS || 10 * 60 * 1000),
+  limit: Number(process.env.REAL_DEBRID_RATE_LIMIT || 10),
+  name: "real-debrid",
+});
 
 type TorrentioStream = {
   name?: string;
@@ -125,47 +131,51 @@ async function unrestrict(
   fileIdx: number | undefined
 ): Promise<string | null> {
   const magnet = `magnet:?xt=urn:btih:${infoHash}`;
-
-  const added = await rdFetch<RDTorrentAdded>(apiKey, "/torrents/addMagnet", {
-    method: "POST",
-    body: new URLSearchParams({ magnet }),
-  });
-  const torrentId = added.id;
-
-  await rdFetch(apiKey, `/torrents/selectFiles/${torrentId}`, {
-    method: "POST",
-    body: new URLSearchParams({ files: "all" }),
-  });
-
-  const info = await rdFetch<RDTorrentInfo>(
-    apiKey,
-    `/torrents/info/${torrentId}`
-  );
-
-  if (info.status !== "downloaded") {
-    await rdFetch(apiKey, `/torrents/delete/${torrentId}`, {
-      method: "DELETE",
+  let torrentId = "";
+  try {
+    const added = await rdFetch<RDTorrentAdded>(apiKey, "/torrents/addMagnet", {
+      method: "POST",
+      body: new URLSearchParams({ magnet }),
     });
-    return null;
+    torrentId = added.id;
+
+    await rdFetch(apiKey, `/torrents/selectFiles/${torrentId}`, {
+      method: "POST",
+      body: new URLSearchParams({ files: "all" }),
+    });
+
+    const info = await rdFetch<RDTorrentInfo>(
+      apiKey,
+      `/torrents/info/${torrentId}`
+    );
+
+    if (info.status !== "downloaded") return null;
+
+    const links = info.links ?? [];
+    const link =
+      fileIdx !== undefined && fileIdx < links.length
+        ? links[fileIdx]
+        : links[0];
+    if (!link) return null;
+
+    const unrestricted = await rdFetch<RDUnrestricted>(
+      apiKey,
+      "/unrestrict/link",
+      { method: "POST", body: new URLSearchParams({ link }) }
+    );
+    return unrestricted.download ?? null;
+  } finally {
+    if (torrentId) {
+      await rdFetch(apiKey, `/torrents/delete/${torrentId}`, {
+        method: "DELETE",
+      }).catch((error) => {
+        logger.warn({ err: error instanceof Error ? error.message : String(error), torrentId }, "Real-Debrid torrent cleanup failed");
+      });
+    }
   }
-
-  const links = info.links ?? [];
-  const link =
-    fileIdx !== undefined && fileIdx < links.length
-      ? links[fileIdx]
-      : links[0];
-  if (!link) return null;
-
-  const unrestricted = await rdFetch<RDUnrestricted>(
-    apiKey,
-    "/unrestrict/link",
-    { method: "POST", body: new URLSearchParams({ link }) }
-  );
-
-  return unrestricted.download ?? null;
 }
 
-router.get("/resolve-stream", optionalAuth, async (req, res) => {
+router.get("/resolve-stream", requireAuth, requireOwner, resolveStreamLimiter, async (req, res) => {
   const { imdbId, tmdbId, type, season, episode } = req.query as Record<
     string,
     string

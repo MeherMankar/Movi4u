@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
 import app from "./app";
+import { reserveStreamSlot, releaseStreamSlot } from "./lib/streamLimiter";
 
 test("API responses include baseline security headers", async () => {
   const server = app.listen(0, "127.0.0.1");
@@ -16,6 +17,32 @@ test("API responses include baseline security headers", async () => {
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
+});
+
+test("Real-Debrid resolution rejects unauthenticated public requests", async () => {
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  const address = server.address() as AddressInfo;
+  try {
+    const response = await fetch(
+      `http://127.0.0.1:${address.port}/api/resolve-stream?imdbId=tt0133093&type=movie`,
+    );
+    assert.equal(response.status, 401);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
+test("stream limiter reserves unique slots instead of counting repeated keys once", () => {
+  const previous = process.env.MAX_CONCURRENT_STREAMS;
+  process.env.MAX_CONCURRENT_STREAMS = "1";
+  const first = reserveStreamSlot();
+  const second = reserveStreamSlot();
+  assert.ok(first);
+  assert.equal(second, null);
+  if (first) releaseStreamSlot(first);
+  if (previous === undefined) delete process.env.MAX_CONCURRENT_STREAMS;
+  else process.env.MAX_CONCURRENT_STREAMS = previous;
 });
 
 test("indexed media route validates advanced filters before querying the catalog", async () => {

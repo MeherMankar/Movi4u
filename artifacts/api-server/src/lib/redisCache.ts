@@ -247,3 +247,41 @@ export function cacheKeyFor(namespace: string, value: string): string {
   const digest = createHash("sha256").update(value).digest("hex");
   return `${namespace}:${digest}`;
 }
+
+const localRateBuckets = new Map<string, { count: number; resetAt: number }>();
+
+export async function consumeSharedRateLimit(
+  key: string,
+  windowMs: number,
+  limit: number,
+): Promise<{ count: number; resetAt: number }> {
+  const fullKey = `${cachePrefix}:rate:${createHash("sha256").update(key).digest("hex")}`;
+  const client = await getRedisClient();
+  if (client?.isReady) {
+    try {
+      const count = await client.incr(fullKey);
+      if (count === 1) await client.pExpire(fullKey, windowMs);
+      const ttl = await client.pTTL(fullKey);
+      return {
+        count,
+        resetAt: Date.now() + (ttl > 0 ? ttl : windowMs),
+      };
+    } catch (error) {
+      warnRedisUnavailable(error);
+    }
+  }
+
+  const now = Date.now();
+  let bucket = localRateBuckets.get(fullKey);
+  if (!bucket || bucket.resetAt <= now) {
+    bucket = { count: 0, resetAt: now + windowMs };
+    localRateBuckets.set(fullKey, bucket);
+  }
+  bucket.count++;
+  if (localRateBuckets.size > 2000) {
+    for (const [bucketKey, value] of localRateBuckets) {
+      if (value.resetAt <= now) localRateBuckets.delete(bucketKey);
+    }
+  }
+  return bucket;
+}

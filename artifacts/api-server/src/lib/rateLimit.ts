@@ -1,4 +1,5 @@
 import type { NextFunction, Request, Response } from "express";
+import { consumeSharedRateLimit } from "./redisCache";
 
 interface RateBucket {
   count: number;
@@ -14,7 +15,7 @@ export function createRateLimiter(options: {
   const cleanupEvery = 100;
   let requests = 0;
 
-  return (req: Request, res: Response, next: NextFunction) => {
+  return async (req: Request, res: Response, next: NextFunction) => {
     if (req.headers.range) {
       next();
       return;
@@ -25,12 +26,27 @@ export function createRateLimiter(options: {
     }
     const key = `${req.ip}:${req.path}`;
     const now = Date.now();
-    let bucket = buckets.get(key);
-    if (!bucket || bucket.resetAt <= now) {
-      bucket = { count: 0, resetAt: now + options.windowMs };
-      buckets.set(key, bucket);
+    let count: number;
+    let resetAt: number;
+    try {
+      const shared = await consumeSharedRateLimit(key, options.windowMs, options.limit);
+      count = shared.count;
+      resetAt = shared.resetAt;
+    } catch {
+      let bucket = buckets.get(key);
+      if (!bucket || bucket.resetAt <= now) {
+        bucket = { count: 0, resetAt: now + options.windowMs };
+        buckets.set(key, bucket);
+      }
+      bucket.count++;
+      count = bucket.count;
+      resetAt = bucket.resetAt;
     }
-    bucket.count++;
+
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      buckets.set(key, { count, resetAt });
+    }
 
     requests++;
     if (requests % cleanupEvery === 0) {
@@ -40,10 +56,10 @@ export function createRateLimiter(options: {
     }
 
     res.setHeader("X-RateLimit-Limit", String(options.limit));
-    res.setHeader("X-RateLimit-Remaining", String(Math.max(0, options.limit - bucket.count)));
-    res.setHeader("X-RateLimit-Reset", String(Math.ceil(bucket.resetAt / 1000)));
-    if (bucket.count > options.limit) {
-      res.setHeader("Retry-After", String(Math.ceil((bucket.resetAt - now) / 1000)));
+    res.setHeader("X-RateLimit-Remaining", String(Math.max(0, options.limit - count)));
+    res.setHeader("X-RateLimit-Reset", String(Math.ceil(resetAt / 1000)));
+    if (count > options.limit) {
+      res.setHeader("Retry-After", String(Math.max(1, Math.ceil((resetAt - now) / 1000))));
       res.status(429).json({ error: "Too many requests.", limit: options.name });
       return;
     }

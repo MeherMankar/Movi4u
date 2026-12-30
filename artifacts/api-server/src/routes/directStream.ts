@@ -17,9 +17,9 @@ import { parseByteRange } from "../lib/httpRange";
 import { createRateLimiter } from "../lib/rateLimit";
 import { parseCdnExpiresAt } from "../lib/cdnExpiry";
 import { normalizeMimeType } from "../lib/sourceMimeType";
+import { reserveStreamSlot, releaseStreamSlot } from "../lib/streamLimiter";
 
 const router: IRouter = Router();
-const activeStreams = new Set<string>();
 const STREAM_STARTUP_TIMEOUT_MS = Math.min(
   Math.max(Number(process.env.STREAM_STARTUP_TIMEOUT_MS) || 20_000, 1_000),
   25_000,
@@ -351,6 +351,7 @@ async function handle(req: AuthenticatedRequest, res: ExpressResponse, headOnly:
   );
   startupTimeout.unref();
   const startupSignal = startupController.signal;
+  let streamToken: symbol | null = null;
 
   try {
     let rawUrl: string;
@@ -470,7 +471,8 @@ async function handle(req: AuthenticatedRequest, res: ExpressResponse, headOnly:
       return;
     }
 
-    if (activeStreams.size >= Number(process.env.MAX_CONCURRENT_STREAMS || 4)) {
+    streamToken = reserveStreamSlot();
+    if (!streamToken) {
       res.status(503).json({ error: "Too many concurrent streams." });
       return;
     }
@@ -573,8 +575,6 @@ async function handle(req: AuthenticatedRequest, res: ExpressResponse, headOnly:
     if (lastModified) res.setHeader("Last-Modified", lastModified);
 
     res.status(upstream.status === 206 ? 206 : 200);
-    const streamKey = `${req.ip}:${sourceId}`;
-    activeStreams.add(streamKey);
     let cancelled = false;
     req.on("close", () => { cancelled = true; });
     try {
@@ -590,11 +590,18 @@ async function handle(req: AuthenticatedRequest, res: ExpressResponse, headOnly:
       }
     } finally {
       await reader.cancel().catch(() => {});
-      activeStreams.delete(streamKey);
+      if (streamToken) {
+        releaseStreamSlot(streamToken);
+        streamToken = null;
+      }
       if (!res.writableEnded) res.end();
     }
   } catch (error) {
     clearTimeout(startupTimeout);
+    if (streamToken) {
+      releaseStreamSlot(streamToken);
+      streamToken = null;
+    }
     if (!res.headersSent) {
       res.status(502).json({
         error: startupSignal.aborted

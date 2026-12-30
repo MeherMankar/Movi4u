@@ -305,12 +305,14 @@ router.get("/on-demand", async (req, res) => {
 
   // Create MongoDB job and fire background work (doesn't block response)
   const jobId = randomUUID();
-  await createOnDemandJob({ jobId, tmdbId, mediaType: type, title, year });
+  const claimed = await createOnDemandJob({ jobId, tmdbId, mediaType: type, title, year });
+  const claimedJobId = String((claimed.job as { jobId?: string } | undefined)?.jobId || jobId);
+  if (claimed.created) {
+    // Fire and forget — only the process that claimed the job starts work.
+    void runOnDemandJob(claimedJobId, tmdbId, type, title, year);
+  }
 
-  // Fire and forget — response returns immediately with jobId
-  void runOnDemandJob(jobId, tmdbId, type, title, year);
-
-  res.json({ status: "searching", jobId });
+  res.json({ status: "searching", jobId: claimedJobId });
 });
 
 router.get("/on-demand/status", async (req, res) => {
