@@ -53,6 +53,7 @@ import { logger } from "../lib/logger";
 import { canRefreshSourceReference, persistRefreshedSourceReference } from "../lib/sourceReferenceUpdate";
 import { parseCorsOrigins } from "../lib/corsConfig";
 import { isValidWebTorrentMagnet } from "../lib/webTorrentMagnet";
+import { searchArchivePublicDomainTorrents } from "../lib/archiveTorrentDiscovery";
 
 const router: IRouter = Router();
 const playbackLimiter = createRateLimiter({
@@ -64,6 +65,11 @@ const refreshLinksLimiter = createRateLimiter({
   windowMs: 10 * 60 * 1000,
   limit: 5,
   name: "refresh-links",
+});
+const torrentDiscoveryLimiter = createRateLimiter({
+  windowMs: 10 * 60 * 1000,
+  limit: 10,
+  name: "torrent-discovery",
 });
 const PLAYBACK_RESOLUTION_TIMEOUT_MS = 22_000;
 
@@ -1058,6 +1064,24 @@ router.get("/media/:mediaId/torrent-sources", requireAuth, requireOwner, async (
       .filter((source) => source.provider === "torrent")
       .map(safeSource),
   });
+});
+
+router.get("/torrent-discovery", requireAuth, requireOwner, torrentDiscoveryLimiter, async (req, res) => {
+  const query = typeof req.query.query === "string" ? req.query.query.trim() : "";
+  if (query.length < 2 || query.length > 80) {
+    res.status(400).json({ error: "Search titles must be between 2 and 80 characters." });
+    return;
+  }
+  try {
+    const result = await searchArchivePublicDomainTorrents(query);
+    if (result.unavailableCount) {
+      logger.warn({ unavailableCount: result.unavailableCount }, "some Archive.org items could not be verified");
+    }
+    res.json(result);
+  } catch (error) {
+    logger.warn({ err: error instanceof Error ? error.message : String(error) }, "public-domain torrent discovery failed");
+    res.status(502).json({ error: "Internet Archive discovery is temporarily unavailable." });
+  }
 });
 
 router.get("/playback/:mediaId/sources", async (req, res) => {

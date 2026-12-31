@@ -35,6 +35,15 @@ type BrowserTorrentSource = {
   isActive?: boolean;
   torrentMagnet?: string | null;
 };
+type ArchiveTorrentResult = {
+  identifier: string;
+  title: string;
+  year: string | null;
+  licenseName: string;
+  licenseUrl: string;
+  itemUrl: string;
+  magnetUri: string;
+};
 
 function csrfToken() {
   return document.cookie.split("; ").find((entry) => entry.startsWith("movi4u_csrf="))?.slice("movi4u_csrf=".length) || "";
@@ -85,6 +94,9 @@ export default function OwnerDashboard() {
   const [torrentLabel, setTorrentLabel] = useState("");
   const [torrentBusy, setTorrentBusy] = useState(false);
   const [torrentNotice, setTorrentNotice] = useState("");
+  const [torrentSearchQuery, setTorrentSearchQuery] = useState("");
+  const [archiveTorrents, setArchiveTorrents] = useState<ArchiveTorrentResult[]>([]);
+  const [torrentRightsConfirmed, setTorrentRightsConfirmed] = useState(false);
 
   async function loadTorrentSources(mediaId: string) {
     const response = await api(`/media/${encodeURIComponent(mediaId)}/torrent-sources`);
@@ -101,6 +113,9 @@ export default function OwnerDashboard() {
     setTorrentMedia(item);
     setTorrentSources([]);
     setTorrentNotice("");
+    setTorrentSearchQuery(String(item.title || ""));
+    setArchiveTorrents([]);
+    setTorrentRightsConfirmed(false);
     setTorrentBusy(true);
     try {
       await loadTorrentSources(mediaId);
@@ -113,7 +128,7 @@ export default function OwnerDashboard() {
 
   async function addTorrent(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!torrentMedia) return;
+    if (!torrentMedia || !torrentRightsConfirmed) return;
     setTorrentBusy(true);
     setTorrentNotice("");
     try {
@@ -132,10 +147,36 @@ export default function OwnerDashboard() {
       if (!response.ok) throw new Error(String(result.error || "Could not add browser torrent."));
       setTorrentMagnet("");
       setTorrentLabel("");
+      setTorrentRightsConfirmed(false);
       await loadTorrentSources(String(torrentMedia.id));
       setTorrentNotice("Browser torrent added.");
     } catch (caught) {
       setTorrentNotice(caught instanceof Error ? caught.message : "Could not add browser torrent.");
+    } finally {
+      setTorrentBusy(false);
+    }
+  }
+
+  async function searchArchiveTorrents(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setTorrentBusy(true);
+    setTorrentNotice("");
+    setArchiveTorrents([]);
+    try {
+      const params = new URLSearchParams({ query: torrentSearchQuery.trim() });
+      const response = await api(`/torrent-discovery?${params}`);
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(String(result.error || "Could not search public-domain torrents."));
+      setArchiveTorrents(Array.isArray(result.torrents) ? result.torrents : []);
+      if (!result.torrents?.length) {
+        setTorrentNotice(result.unavailableCount
+          ? "Archive.org metadata could not be verified. Please retry."
+          : "No matching public-domain torrents found.");
+      } else if (result.unavailableCount) {
+        setTorrentNotice(`${result.unavailableCount} Archive.org item(s) could not be verified and were omitted.`);
+      }
+    } catch (caught) {
+      setTorrentNotice(caught instanceof Error ? caught.message : "Could not search public-domain torrents.");
     } finally {
       setTorrentBusy(false);
     }
@@ -588,6 +629,53 @@ export default function OwnerDashboard() {
                     Close
                   </button>
                 </div>
+                <form className="owner-torrent-search" onSubmit={(event) => void searchArchiveTorrents(event)}>
+                  <label>
+                    Search Internet Archive public-domain videos
+                    <input
+                      type="search"
+                      minLength={2}
+                      maxLength={80}
+                      required
+                      value={torrentSearchQuery}
+                      onChange={(event) => setTorrentSearchQuery(event.target.value)}
+                      placeholder="Title"
+                    />
+                  </label>
+                  <button type="submit" disabled={torrentBusy || torrentSearchQuery.trim().length < 2}>
+                    {torrentBusy ? "Searching…" : "Search"}
+                  </button>
+                </form>
+                {archiveTorrents.length ? (
+                  <div className="owner-torrent-results">
+                    {archiveTorrents.map((result) => (
+                      <div className="owner-torrent-result" key={result.identifier}>
+                        <div>
+                          <strong>{result.title}{result.year ? ` (${result.year})` : ""}</strong>
+                          <a href={result.itemUrl} target="_blank" rel="noreferrer">
+                            Archive.org item
+                          </a>
+                          <a href={result.licenseUrl} target="_blank" rel="noreferrer">
+                            {result.licenseName}
+                          </a>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={torrentBusy}
+                          onClick={() => {
+                            setTorrentMagnet(result.magnetUri);
+                            setTorrentQuality("Torrent");
+                            setTorrentLabel(`Archive.org · ${result.licenseName}`);
+                            setTorrentRightsConfirmed(false);
+                            setTorrentNotice("Torrent selected. Verify the Archive.org rights record before adding.");
+                          }}
+                        >
+                          Use torrent
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
                 <form className="owner-torrent-form" onSubmit={(event) => void addTorrent(event)}>
                   <label>
                     Magnet link
@@ -615,12 +703,20 @@ export default function OwnerDashboard() {
                       placeholder="Optional"
                     />
                   </label>
-                  <button type="submit" className="m4u-btn-primary is-compact" disabled={torrentBusy}>
+                  <label className="owner-torrent-attest">
+                    <input
+                      type="checkbox"
+                      checked={torrentRightsConfirmed}
+                      onChange={(event) => setTorrentRightsConfirmed(event.target.checked)}
+                    />
+                    I verified I can share this video.
+                  </label>
+                  <button type="submit" className="m4u-btn-primary is-compact" disabled={torrentBusy || !torrentRightsConfirmed}>
                     Add torrent
                   </button>
                 </form>
                 <p className="owner-torrent-note">
-                  Only list torrents you have rights to share. Playback connects viewers directly to peers; their IP addresses are visible to peers.
+                  Search results are limited to Internet Archive items marked CC0 or Public Domain Mark. Verify the item’s rights before publishing. Playback connects viewers directly to peers; their IP addresses are visible to peers.
                 </p>
                 {torrentBusy && !torrentSources.length ? <p className="owner-muted-cell">Loading browser torrents…</p> : null}
                 {torrentSources.length ? (
