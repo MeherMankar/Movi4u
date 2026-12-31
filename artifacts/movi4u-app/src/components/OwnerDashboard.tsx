@@ -126,6 +126,32 @@ export default function OwnerDashboard() {
     }
   }
 
+  async function discoverTorrentsForMedia(item: Record<string, unknown>) {
+    const mediaId = String(item.id || "");
+    if (!mediaId || torrentBusy) return;
+    setTorrentBusy(true);
+    setTorrentNotice("");
+    try {
+      const response = await api(`/media/${encodeURIComponent(mediaId)}/discover-torrents`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(String(result.error || "Torrent discovery failed."));
+      const added = Number(result.added) || 0;
+      const total = Number(result.total) || 0;
+      setTorrentNotice(`${String(item.title || "")}: Found ${total} torrents, added ${added} new sources.`);
+      // Reload media list to update source counts
+      const mediaResponse = await api("/owner/media?page=1&limit=20");
+      if (mediaResponse.ok) setMedia(await mediaResponse.json());
+    } catch (caught) {
+      setTorrentNotice(caught instanceof Error ? caught.message : "Torrent discovery failed.");
+    } finally {
+      setTorrentBusy(false);
+    }
+  }
+
   async function addTorrent(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!torrentMedia || !torrentRightsConfirmed) return;
@@ -601,6 +627,14 @@ export default function OwnerDashboard() {
                           </button>
                           <button type="button" disabled={torrentBusy} onClick={() => void manageTorrents(item)}>
                             Manage torrents
+                          </button>
+                          <button
+                            type="button"
+                            disabled={torrentBusy}
+                            onClick={() => void discoverTorrentsForMedia(item)}
+                            title="Auto-find torrent sources from YTS and Torrentio"
+                          >
+                            🧲 Find Torrents
                           </button>
                         </div>
                       </td>

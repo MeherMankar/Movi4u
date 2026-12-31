@@ -22,6 +22,7 @@ import fzSearchRouter from "./fzSearch";
 import subtitlesRouter from "./subtitles";
 import ownerDashboardRouter from "./ownerDashboard";
 import playbackTelemetryRouter from "./playbackTelemetry";
+import torrentSourcesRouter from "./torrentSources";
 
 const router: IRouter = Router();
 
@@ -48,5 +49,6 @@ router.use(onDemandRouter);
 router.use(fzSearchRouter);
 router.use(subtitlesRouter);
 router.use(ownerDashboardRouter);
+router.use(torrentSourcesRouter);
 
 export default router;
