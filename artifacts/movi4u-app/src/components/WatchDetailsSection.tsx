@@ -478,9 +478,9 @@ export default function WatchDetailsSection({
 
             {downloadSource ? (
               <div className="watch-source-facts" aria-live="polite">
-                <span><strong>Quality:</strong>{" "}{downloadSource.resolution || downloadSource.quality || "Unknown"}</span>
+                <span><strong>Download quality:</strong>{" "}{downloadSource.resolution || downloadSource.quality || "Unknown"}</span>
                 {formatSourceSize(downloadSource.fileSize) && (
-                  <span><strong>Size:</strong>{" "}{formatSourceSize(downloadSource.fileSize)}</span>
+                  <span><strong>File size:</strong>{" "}{formatSourceSize(downloadSource.fileSize)}</span>
                 )}
                 {downloadSource.language ? (
                   <span><strong>Language:</strong>{" "}{formatLanguageLabel(downloadSource.language)}</span>
@@ -488,7 +488,7 @@ export default function WatchDetailsSection({
                 <span><strong>Source:</strong>{" "}{sourceDescription(downloadSource)}</span>
                 {downloadSource.originalFilename ? (
                   <span className="watch-source-filename" title={downloadSource.originalFilename}>
-                    <strong>File:</strong>{" "}{downloadSource.originalFilename}
+                    <strong>File name:</strong>{" "}{downloadSource.originalFilename}
                   </span>
                 ) : null}
                 {downloadSource.telegramUrl ? (

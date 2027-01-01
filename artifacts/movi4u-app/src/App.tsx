@@ -310,19 +310,19 @@ function estimatedSourceBandwidth(
   return 800_000;
 }
 
-function applyAdaptiveQualityDefault(): void {
-  const migrationKey = "movi4u:quality-auto-default-v2";
+function applyFixedQualityDefault(): void {
+  const migrationKey = "movi4u:quality-fixed-default-v3";
   try {
     if (window.localStorage.getItem(migrationKey) === null) {
-      window.localStorage.setItem("movi:quality-auto", "1");
+      window.localStorage.setItem("movi:quality-auto", "0");
       window.localStorage.setItem(migrationKey, "1");
     }
   } catch (error) {
-    console.warn("Could not set adaptive quality as the default preference.", error);
+    console.warn("Could not set fixed quality as the default preference.", error);
   }
 }
 
-applyAdaptiveQualityDefault();
+applyFixedQualityDefault();
 
 async function authorizeRegisteredSource(
   resolvedMediaId: string,
@@ -1826,6 +1826,12 @@ function CinePlayer(props: PlayerProps) {
           aria-label={controlsLocked ? 'Unlock player controls' : 'Lock player controls'}
           title={controlsLocked ? 'Unlock controls' : 'Lock controls'}
           onClick={(event) => {
+            event.stopPropagation();
+            setControlsLocked((value) => !value);
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== ' ' && event.key !== 'Enter') return;
+            event.preventDefault();
             event.stopPropagation();
             setControlsLocked((value) => !value);
           }}
