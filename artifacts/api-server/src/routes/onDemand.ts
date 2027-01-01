@@ -243,16 +243,44 @@ async function runOnDemandJob(
         link.quality,
         title,
       )) continue;
-      if (await findMediaSourceByReference("direct", link.sourceReference)) { savedCount++; continue; }
+      let sourceReference = link.sourceReference;
+      let existingSource = await findMediaSourceByReference("direct", sourceReference);
+      if (existingSource && String(existingSource.mediaId) !== mediaId) {
+        if (!link.originUrl || link.originUrl === sourceReference) {
+          logger.warn({ tmdbId, site: link.site }, "[on-demand] source reference belongs to another media item");
+          continue;
+        }
+        sourceReference = link.originUrl;
+        existingSource = await findMediaSourceByReference("direct", sourceReference);
+        if (existingSource && String(existingSource.mediaId) !== mediaId) {
+          logger.warn({ tmdbId, site: link.site }, "[on-demand] provider reference belongs to another media item");
+          continue;
+        }
+      }
+      if (existingSource) {
+        const updatedSource = await updateMediaSource(String(existingSource.id), {
+          isActive: true,
+          isAvailable: true,
+          isResolvedDdl: true,
+          status: link.status,
+          supportsStreaming: true,
+          supportsRange: link.supportsRange,
+          expiresAt: null,
+        });
+        if (updatedSource) {
+          savedCount++;
+          continue;
+        }
+      }
       try {
         await createMediaSource({
-          mediaId, provider: "direct", sourceType: "direct_https", sourceReference: link.sourceReference,
+          mediaId, provider: "direct", sourceType: "direct_https", sourceReference,
           originUrl: link.originUrl, label: link.label || null, quality: link.quality ?? null,
           language: link.language ?? null, container: link.container ?? null,
           mimeType: link.mimeType ?? null,
           fileSize: link.fileSize ?? null, duration: null, originalFilename: link.originalFilename ?? null,
           isActive: true, isAvailable: true, status: link.status, supportsStreaming: true,
-          supportsRange: link.supportsRange, streamable: isStreamable(link.sourceReference),
+          supportsRange: link.supportsRange, streamable: isStreamable(sourceReference),
           isResolvedDdl: true, expiresAt: null,
           audioLanguages: link.languages?.length ? link.languages : link.language ? [link.language] : [], subtitleLanguages: [],
           format: null, resolution: link.quality ?? null,

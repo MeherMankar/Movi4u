@@ -416,7 +416,7 @@ export default function DiscoverHome() {
   const refreshIndexedMedia = useCallback(async () => {
     const params = buildIndexedMediaParams(page, type, query, filters);
     try {
-      const response = await fetch(`/api/indexed-media?${params.toString()}`);
+      const response = await fetch(`/api/indexed-media?${params.toString()}`, { cache: "no-store" });
       if (response.ok) setCatalog(await response.json() as IndexedResponse);
     } catch (cause) {
       console.warn("Could not refresh indexed search results.", cause);
