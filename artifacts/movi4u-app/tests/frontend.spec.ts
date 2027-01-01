@@ -1283,6 +1283,18 @@ test("homepage does not load the player before playback", async ({ page }) => {
   expect(await page.evaluate(() => Boolean(customElements.get("movi-player")))).toBe(false);
 });
 
+test("iframe player does not expose the NetMirror wrapper as native playback", async ({ page }) => {
+  await page.route("**/api/**", (route) => route.fulfill({
+    status: 404,
+    contentType: "application/json",
+    body: JSON.stringify({ error: "Not found." }),
+  }));
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/?type=movie&id=550&imdb=tt0133093&title=Test%20Movie");
+
+  await expect(page.getByRole("button", { name: /NetMirror/i })).toHaveCount(0);
+});
+
 test("theater mode expands the player and subtitles remain usable", async ({ page }) => {
   await page.route("**/api/auth/me", (route) => route.fulfill({
     status: 401,

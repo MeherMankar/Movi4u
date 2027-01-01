@@ -449,7 +449,6 @@ export default function WatchDetailsSection({
                 <span>Switch player</span>
               </button>
             ) : null}
-
             <button type="button" className="m4u-btn-secondary is-compact" onClick={onOpenLibrary}>
               <Library size={14} aria-hidden="true" />
               <span>My library</span>

@@ -624,7 +624,7 @@ function IframePlayer({
 
   useEffect(() => {
     setStarted(false);
-  }, [src]);
+  }, [title, year, isTV, currentSeason, currentEpisode]);
 
   const handleShare = () => {
     void navigator.clipboard?.writeText(window.location.href).then(() => {
