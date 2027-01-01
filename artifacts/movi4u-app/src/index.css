@@ -4234,6 +4234,11 @@ input[type="search"]::-ms-clear {
   outline-offset: 2px;
 }
 
+.watch-source-message {
+  color: var(--catalog-secondary);
+  font-size: 12px;
+}
+
 .watch-source-facts {
   display: flex;
   flex-wrap: wrap;

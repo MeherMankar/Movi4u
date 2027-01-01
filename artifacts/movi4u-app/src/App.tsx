@@ -2080,6 +2080,7 @@ export default function App() {
   const [appMode, setAppMode] = useState<AppMode>('loading');
   const [playerMode, setPlayerMode] = useState<PlayerMode>('iframe');
   const [playbackSourceMode, setPlaybackSourceMode] = useState<PlaybackSourceMode>('auto');
+  const [playbackSourceMessage, setPlaybackSourceMessage] = useState('');
   const [autoTorrentPending, setAutoTorrentPending] = useState(false);
   const [theaterMode, setTheaterMode] = useState(false);
   const [iframeSrc, setIframeSrc] = useState('');
@@ -2242,6 +2243,7 @@ export default function App() {
     sourceSelectionIdRef.current += 1;
     destroyP2PClient();
     setPlaybackSourceMode('auto');
+    setPlaybackSourceMessage('');
     setAutoTorrentPending(false);
     setAppMode('loading');
     setIframeSrc('');
@@ -2682,8 +2684,29 @@ export default function App() {
     if (t) { setActiveQ(sourceId); startP2P(t); }
   }, [qualities, startP2P]);
 
+  const refreshRegisteredTorrentSources = useCallback(async () => {
+    const url = resolvedMediaId
+      ? `${API_BASE}/media/${encodeURIComponent(resolvedMediaId)}/sources`
+      : `${API_BASE}/media/by-tmdb/${encodeURIComponent(tmdbId)}/${encodeURIComponent(type === 'tv' ? 'tv' : 'movie')}`;
+    const response = await fetch(url, {
+      credentials: 'include',
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!response.ok) throw new Error('Could not refresh registered sources.');
+    const data = await response.json() as { sources?: unknown };
+    const sources = Array.isArray(data.sources) ? data.sources as RegisteredSourceOption[] : [];
+    const torrents = browserTorrentSources(sources);
+    setRegisteredSources(sources);
+    setQualities(torrents);
+    setActiveQ(torrents[0]?.id ?? '');
+    setCanP2P(torrents.length > 0);
+    return torrents;
+  }, [resolvedMediaId, tmdbId, type]);
+
   const selectPlaybackSource = useCallback((mode: PlaybackSourceMode) => {
+    const selectionId = ++sourceSelectionIdRef.current;
     setPlaybackSourceMode(mode);
+    setPlaybackSourceMessage('');
     setAutoTorrentPending(false);
     const isPlayableCatalogSource = (source: RegisteredSourceOption | null) =>
       source?.provider !== 'torrent' && source?.supportsStreaming === true;
@@ -2716,15 +2739,67 @@ export default function App() {
       setP2pActive(false);
       void selectRegisteredSource(catalogSource);
     } else if (mode === 'speed') {
-      switchToProviderEmbed(currentSeason, currentEpisode);
-    } else if (mode === 'torrent' && torrent) {
-      setActiveQ(torrent.id);
-      startP2P(torrent);
+      if (buildIframeSrc(currentSeason, currentEpisode)) {
+        switchToProviderEmbed(currentSeason, currentEpisode);
+      } else {
+        setPlaybackSourceMessage('Looking for a Speed stream…');
+        void (async () => {
+          const url = vidlinkUrlRef.current || await resolveVidLink({
+            tmdbId,
+            type,
+            season: isTV ? currentSeason : undefined,
+            episode: isTV ? currentEpisode : undefined,
+          });
+          if (sourceSelectionIdRef.current !== selectionId) return;
+          if (!url) {
+            setPlaybackSourceMessage('No Speed stream is available for this title.');
+            return;
+          }
+          playbackLoadIdRef.current += 1;
+          destroyP2PClient();
+          setP2pActive(false);
+          setActiveRegisteredSource(null);
+          setIframeSrc('');
+          setHlsSrc(url);
+          setDirectSrc('');
+          setPlayerMode('movi');
+          setAppMode('playing');
+          setPlaybackSourceMessage('');
+        })().catch((error: unknown) => {
+          if (sourceSelectionIdRef.current !== selectionId) return;
+          console.error('Could not resolve a Speed stream.', error);
+          setPlaybackSourceMessage('Could not resolve a Speed stream.');
+        });
+      }
+    } else if (mode === 'torrent') {
+      if (torrent) {
+        setActiveQ(torrent.id);
+        startP2P(torrent);
+      } else {
+        setPlaybackSourceMessage('Checking registered torrent sources…');
+        void refreshRegisteredTorrentSources().then((torrents) => {
+          if (sourceSelectionIdRef.current !== selectionId) return;
+          if (torrents.length) {
+            setPlaybackSourceMessage('');
+            setActiveQ(torrents[0].id);
+            startP2P(torrents[0]);
+          } else {
+            setPlaybackSourceMessage('No registered torrent source is available for this title.');
+          }
+        }).catch((error: unknown) => {
+          if (sourceSelectionIdRef.current !== selectionId) return;
+          console.error('Could not refresh registered torrent sources.', error);
+          setPlaybackSourceMessage('Could not refresh registered torrent sources.');
+        });
+      }
     }
   }, [
     buildIframeSrc,
     currentEpisode,
     currentSeason,
+    isTV,
+    tmdbId,
+    type,
     destroyP2PClient,
     activeRegisteredSource,
     p2pActive,
@@ -2732,6 +2807,7 @@ export default function App() {
     load,
     qualities,
     registeredSources,
+    refreshRegisteredTorrentSources,
     selectRegisteredSource,
     startP2P,
     switchToProviderEmbed,
@@ -2743,8 +2819,6 @@ export default function App() {
   const resolvedBackdrop = detailMeta?.backdropPath || poster || '';
   const resolvedPoster = detailMeta?.posterPath || poster || '';
   const resolvedYear = year || (detailMeta?.releaseDate || detailMeta?.firstAirDate || '').slice(0, 4);
-  const canUseProviderEmbed = Boolean(buildIframeSrc(currentSeason, currentEpisode));
-
   return (
     <div className="m4u-page-shell">
       <Navbar activePage="detail" />
@@ -2848,7 +2922,7 @@ export default function App() {
             onDeleteMedia={deleteMedia}
             onOpenEpisodes={isTV ? () => setShowEpisodePanel(true) : undefined}
             playbackSourceValue={playbackSourceMode}
-            canUseProviderEmbed={canUseProviderEmbed}
+            playbackSourceMessage={playbackSourceMessage}
             onSelectPlaybackSource={selectPlaybackSource}
           />
         </div>

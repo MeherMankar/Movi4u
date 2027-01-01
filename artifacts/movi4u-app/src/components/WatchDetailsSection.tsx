@@ -107,7 +107,7 @@ interface WatchDetailsSectionProps {
   onDeleteMedia?: () => Promise<void>;
   onOpenEpisodes?: () => void;
   playbackSourceValue: string;
-  canUseProviderEmbed: boolean;
+  playbackSourceMessage: string;
   onSelectPlaybackSource: (value: "auto" | "torrent" | "quality" | "speed") => void;
 }
 
@@ -203,7 +203,7 @@ export default function WatchDetailsSection({
   onDeleteMedia,
   onOpenEpisodes,
   playbackSourceValue,
-  canUseProviderEmbed,
+  playbackSourceMessage,
   onSelectPlaybackSource,
 }: WatchDetailsSectionProps) {
   const [trailerOpen, setTrailerOpen] = useState(false);
@@ -244,7 +244,6 @@ export default function WatchDetailsSection({
   const catalogSources = availableSources.filter((source) =>
     source.provider !== "torrent" && source.supportsStreaming === true
   );
-  const torrentSources = availableSources.filter((source) => source.provider === "torrent");
 
   const audioList = (() => {
     const list: string[] = [];
@@ -448,11 +447,14 @@ export default function WatchDetailsSection({
                 }}
               >
                 <option value="auto">Auto</option>
-                <option value="torrent" disabled={!torrentSources.length}>Torrent</option>
+                <option value="torrent">Torrent</option>
                 <option value="quality" disabled={!catalogSources.length}>Quality</option>
-                <option value="speed" disabled={!canUseProviderEmbed}>Speed</option>
+                <option value="speed">Speed</option>
               </select>
             </label>
+            {playbackSourceMessage ? (
+              <span className="watch-source-message" role="status">{playbackSourceMessage}</span>
+            ) : null}
 
             {downloadSource ? (
               <div className="watch-source-facts" aria-live="polite">

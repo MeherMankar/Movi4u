@@ -1376,6 +1376,52 @@ test("playback source picker offers Auto, Torrent, Quality, and Speed", async ({
   await expect(page.locator("video.cine-p2p-player")).toBeVisible();
 });
 
+test("Torrent refreshes registered sources and Speed resolves a stream when selected", async ({ page }) => {
+  let speedLookups = 0;
+  await page.route("**/api/**", (route) => route.fulfill({
+    status: 404,
+    contentType: "application/json",
+    body: JSON.stringify({ error: "Not found." }),
+  }));
+  await page.route("**/api/auth/me", (route) => route.fulfill({
+    status: 401,
+    contentType: "application/json",
+    body: JSON.stringify({ error: "Authentication required." }),
+  }));
+  await page.route("**/api/media/by-tmdb/550/movie", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ media: { id: "media-550" }, sources: [] }),
+  }));
+  await page.route("**/api/media/media-550/sources", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ sources: [] }),
+  }));
+  await page.route("**/api/vidlink-stream**", (route) => {
+    speedLookups += 1;
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ url: "https://stream.invalid/rights-cleared-test.m3u8" }),
+    });
+  });
+
+  await page.goto("/?type=movie&id=550&title=Test%20Movie");
+  await expect(page.getByText(/No playable source/)).toBeVisible();
+  const sourcePicker = page.getByRole("combobox", { name: "Playback source" });
+  const torrentOption = sourcePicker.locator('option[value="torrent"]');
+  const speedOption = sourcePicker.locator('option[value="speed"]');
+  await expect(torrentOption).toBeEnabled();
+  await expect(speedOption).toBeEnabled();
+
+  await sourcePicker.selectOption("torrent");
+  await expect(page.getByRole("status")).toHaveText("No registered torrent source is available for this title.");
+  const lookupsBeforeSpeed = speedLookups;
+  await sourcePicker.selectOption("speed");
+  await expect.poll(() => speedLookups).toBeGreaterThan(lookupsBeforeSpeed);
+  await expect(page.locator("movi-player")).toBeVisible();
+  await expect(page.locator(".watch-source-message")).toHaveCount(0);
+});
+
 test("theater mode expands the player and subtitles remain usable", async ({ page }) => {
   await page.route("**/api/auth/me", (route) => route.fulfill({
     status: 401,
