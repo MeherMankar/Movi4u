@@ -2823,11 +2823,11 @@ export default function App() {
   const playbackSourceValue = p2pActive
     ? `source:${activeQ}`
     : playerMode === 'iframe' && iframeSrc
-      ? 'provider'
+      ? (iframeServer !== 'default' ? `embed:${iframeServer}` : 'provider')
       : activeRegisteredSource?.id
         ? `source:${activeRegisteredSource.id}`
       : 'movi';
-  const canUseProviderEmbed = Boolean(buildIframeSrc(currentSeason, currentEpisode));
+  const canUseProviderEmbed = Boolean(buildIframeSrc(currentSeason, currentEpisode, 'default') || tmdbId);
 
   return (
     <div className="m4u-page-shell">

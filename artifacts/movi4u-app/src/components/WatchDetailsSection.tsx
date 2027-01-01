@@ -106,8 +106,9 @@ interface WatchDetailsSectionProps {
   isOwner?: boolean;
   onDeleteMedia?: () => Promise<void>;
   onOpenEpisodes?: () => void;
-  onSwitchPlayer?: () => void;
-  canSwitchPlayer?: boolean;
+  playbackSourceValue: string;
+  canUseProviderEmbed: boolean;
+  onSelectPlaybackSource: (value: string) => void;
 }
 
 function formatRuntime(minutes: number | null | undefined): string {
@@ -201,8 +202,9 @@ export default function WatchDetailsSection({
   isOwner = false,
   onDeleteMedia,
   onOpenEpisodes,
-  onSwitchPlayer,
-  canSwitchPlayer,
+  playbackSourceValue,
+  canUseProviderEmbed,
+  onSelectPlaybackSource,
 }: WatchDetailsSectionProps) {
   const [trailerOpen, setTrailerOpen] = useState(false);
   const [downloadSourceId, setDownloadSourceId] = useState("");
@@ -239,6 +241,10 @@ export default function WatchDetailsSection({
     || availableSources[0]
     || activeSource
     || null;
+  const catalogSources = availableSources.filter((source) =>
+    source.provider !== "torrent" && source.supportsStreaming === true
+  );
+  const torrentSources = availableSources.filter((source) => source.provider === "torrent");
 
   const audioList = (() => {
     const list: string[] = [];
@@ -384,46 +390,7 @@ export default function WatchDetailsSection({
             ) : null}
           </div>
 
-          {downloadSource && availableSources.length > 1 ? (
-            <label className="watch-source-picker">
-              <span>Download source</span>
-              <select
-                aria-label="Download source"
-                value={downloadSource.id}
-                onChange={(event) => setDownloadSourceId(event.target.value)}
-              >
-                {availableSources.map((source, index) => (
-                  <option key={source.id} value={source.id}>
-                    {sourceOptionLabel(source, index)}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : null}
-
-          {downloadSource ? (
-            <div className="watch-source-facts" aria-live="polite">
-              <span><strong>Download quality:</strong>{" "}{downloadSource.resolution || downloadSource.quality || "Unknown"}</span>
-              {formatSourceSize(downloadSource.fileSize) && (
-                <span><strong>File size:</strong>{" "}{formatSourceSize(downloadSource.fileSize)}</span>
-              )}
-              {downloadSource.originalFilename ? (
-                <span className="watch-source-filename" title={downloadSource.originalFilename}>
-                  <strong>File name:</strong>{" "}{downloadSource.originalFilename}
-                </span>
-              ) : null}
-              {downloadSource.language ? (
-                <span><strong>Language:</strong>{" "}{formatLanguageLabel(downloadSource.language)}</span>
-              ) : null}
-              <span><strong>Source:</strong>{" "}{sourceDescription(downloadSource)}</span>
-              {downloadSource.telegramUrl ? (
-                <a className="watch-source-link" href={downloadSource.telegramUrl} target="_blank" rel="noopener noreferrer">
-                  <span>Open in Telegram</span>
-                  <ExternalLink size={12} aria-hidden="true" />
-                </a>
-              ) : null}
-            </div>
-          ) : null}
+          {resolvedOverview ? <p className="watch-info-overview">{resolvedOverview}</p> : null}
 
           <div className="watch-cta-row">
             {trailerKey ? (
@@ -444,37 +411,120 @@ export default function WatchDetailsSection({
               </button>
             ) : null}
 
-            {canSwitchPlayer && onSwitchPlayer ? (
-              <button type="button" className="m4u-btn-secondary is-compact" onClick={onSwitchPlayer}>
-                <span>Switch player</span>
-              </button>
-            ) : null}
             <button type="button" className="m4u-btn-secondary is-compact" onClick={onOpenLibrary}>
               <Library size={14} aria-hidden="true" />
               <span>My library</span>
             </button>
+          </div>
 
-            {downloadSource && onDownloadSource ? (
-              <button
-                type="button"
-                className="m4u-btn-secondary is-compact"
-                onClick={() => void handleDownload()}
-                disabled={downloadPending}
-              >
-                <Download size={14} aria-hidden="true" />
-                <span>{downloadPending ? "Preparing download" : downloadSource.provider === "direct" && downloadSource.telegramUrl ? "Open in Telegram" : "Download"}</span>
-              </button>
+          <div className="watch-source-box">
+            {downloadSource && availableSources.length > 1 ? (
+              <label className="watch-source-picker">
+                <span>Download source</span>
+                <select
+                  aria-label="Download source"
+                  value={downloadSource.id}
+                  onChange={(event) => setDownloadSourceId(event.target.value)}
+                >
+                  {availableSources.map((source, index) => (
+                    <option key={source.id} value={source.id}>
+                      {sourceOptionLabel(source, index)}
+                    </option>
+                  ))}
+                </select>
+              </label>
             ) : null}
-            {downloadSource && onPlaySource ? (
-              <button
-                type="button"
-                className="m4u-btn-primary is-compact"
-                onClick={() => void handlePlaySource()}
-                disabled={playPending}
+
+            <label className="watch-source-picker">
+              <span>Playback source</span>
+              <select
+                aria-label="Playback source"
+                value={playbackSourceValue}
+                onChange={(event) => onSelectPlaybackSource(event.target.value)}
               >
-                <Play size={14} fill="currentColor" aria-hidden="true" />
-                <span>{playPending ? "Starting playback" : "Play source"}</span>
-              </button>
+                <option value="movi">Movi4u automatic</option>
+                {canUseProviderEmbed ? <option value="provider">Stream provider embed</option> : null}
+                {canUseProviderEmbed ? (
+                  <optgroup label="External streaming servers">
+                    <option value="embed:moviesapi">MoviesAPI</option>
+                    <option value="embed:cinezo">Cinezo</option>
+                    <option value="embed:cinesrc">CineSrc</option>
+                    <option value="embed:peestream">PeeStream</option>
+                    <option value="embed:flaxmovies">FlaxMovies</option>
+                    <option value="embed:videasy">Videasy</option>
+                    <option value="embed:vidsrc">VidSrc</option>
+                  </optgroup>
+                ) : null}
+                {catalogSources.length ? (
+                  <optgroup label="Movi4u indexed / scraped">
+                    {catalogSources.map((source, index) => (
+                      <option key={source.id} value={`source:${source.id}`}>
+                        {sourceOptionLabel(source, index)}
+                      </option>
+                    ))}
+                  </optgroup>
+                ) : null}
+                {torrentSources.length ? (
+                  <optgroup label="Browser torrent">
+                    {torrentSources.map((source, index) => (
+                      <option key={source.id} value={`source:${source.id}`}>
+                        {sourceOptionLabel(source, index)}
+                      </option>
+                    ))}
+                  </optgroup>
+                ) : null}
+              </select>
+            </label>
+
+            {downloadSource ? (
+              <div className="watch-source-facts" aria-live="polite">
+                <span><strong>Quality:</strong>{" "}{downloadSource.resolution || downloadSource.quality || "Unknown"}</span>
+                {formatSourceSize(downloadSource.fileSize) && (
+                  <span><strong>Size:</strong>{" "}{formatSourceSize(downloadSource.fileSize)}</span>
+                )}
+                {downloadSource.language ? (
+                  <span><strong>Language:</strong>{" "}{formatLanguageLabel(downloadSource.language)}</span>
+                ) : null}
+                <span><strong>Source:</strong>{" "}{sourceDescription(downloadSource)}</span>
+                {downloadSource.originalFilename ? (
+                  <span className="watch-source-filename" title={downloadSource.originalFilename}>
+                    <strong>File:</strong>{" "}{downloadSource.originalFilename}
+                  </span>
+                ) : null}
+                {downloadSource.telegramUrl ? (
+                  <a className="watch-source-link" href={downloadSource.telegramUrl} target="_blank" rel="noopener noreferrer">
+                    <span>Open in Telegram</span>
+                    <ExternalLink size={12} aria-hidden="true" />
+                  </a>
+                ) : null}
+              </div>
+            ) : null}
+
+            {(downloadSource && (onDownloadSource || onPlaySource)) ? (
+              <div className="watch-cta-row">
+                {downloadSource && onPlaySource ? (
+                  <button
+                    type="button"
+                    className="m4u-btn-primary is-compact"
+                    onClick={() => void handlePlaySource()}
+                    disabled={playPending}
+                  >
+                    <Play size={14} fill="currentColor" aria-hidden="true" />
+                    <span>{playPending ? "Starting playback" : "Play source"}</span>
+                  </button>
+                ) : null}
+                {downloadSource && onDownloadSource ? (
+                  <button
+                    type="button"
+                    className="m4u-btn-secondary is-compact"
+                    onClick={() => void handleDownload()}
+                    disabled={downloadPending}
+                  >
+                    <Download size={14} aria-hidden="true" />
+                    <span>{downloadPending ? "Preparing download" : downloadSource.provider === "direct" && downloadSource.telegramUrl ? "Open in Telegram" : "Download"}</span>
+                  </button>
+                ) : null}
+              </div>
             ) : null}
           </div>
 
@@ -486,8 +536,6 @@ export default function WatchDetailsSection({
               {libraryError}
             </p>
           ) : null}
-
-          {resolvedOverview ? <p className="watch-info-overview">{resolvedOverview}</p> : null}
 
           {(audioList.length > 0 || genres.length > 0 || detail?.director || formattedDate) && (
             <div className="watch-spec-grid">
