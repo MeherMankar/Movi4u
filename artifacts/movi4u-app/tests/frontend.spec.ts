@@ -1295,7 +1295,26 @@ test("iframe player does not expose the NetMirror wrapper as native playback", a
   await expect(page.getByRole("button", { name: /NetMirror/i })).toHaveCount(0);
 });
 
-test("playback source picker switches between the provider embed and catalog source", async ({ page }) => {
+test("playback source picker offers Auto, Torrent, Quality, and Speed", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.assign(window, {
+      WebTorrent: class {
+        on() {}
+        add(_magnet: string, ready: (torrent: unknown) => void) {
+          setTimeout(() => ready({
+            files: [{
+              name: "mock-video.mp4",
+              length: 10,
+              renderTo: (_video: HTMLVideoElement, done?: (error?: Error | null) => void) => done?.(null),
+            }],
+            progress: 0,
+            downloadSpeed: 0,
+          }), 0);
+        }
+        destroy() {}
+      },
+    });
+  });
   await page.route("**/api/**", (route) => route.fulfill({
     status: 404,
     contentType: "application/json",
@@ -1329,20 +1348,32 @@ test("playback source picker switches between the provider embed and catalog sou
 
   await page.goto("/?type=movie&id=550&imdb=tt0133093&title=Test%20Movie");
   const sourcePicker = page.getByRole("combobox", { name: "Playback source" });
-  await expect(sourcePicker).toHaveValue("source:catalog-source");
-  await expect(sourcePicker.locator("option")).toContainText([
-    "Movi4u automatic",
-    "Stream provider embed",
-    "Test library source",
-    "Test torrent",
+  await expect(sourcePicker).toHaveValue("auto");
+  await expect(sourcePicker.locator("option")).toHaveCount(4);
+  await expect(sourcePicker.locator("option")).toHaveText([
+    "Auto",
+    "Torrent",
+    "Quality",
+    "Speed",
   ]);
-  await expect(sourcePicker.locator('optgroup[label="Movi4u indexed / scraped"]')).toHaveCount(1);
+  await expect(sourcePicker.locator('option[value="torrent"]')).toBeEnabled();
+  await expect(sourcePicker.locator('option[value="quality"]')).toBeEnabled();
+  await expect(sourcePicker.locator('option[value="speed"]')).toBeEnabled();
 
-  await sourcePicker.selectOption("provider");
+  await sourcePicker.selectOption("speed");
   await page.getByRole("button", { name: "Play Test Movie" }).click();
   await expect(page.locator("iframe.watch-iframe")).toBeAttached();
-  await sourcePicker.selectOption("source:catalog-source");
+  await sourcePicker.selectOption("auto");
+  await expect(sourcePicker).toHaveValue("auto");
   await expect(page.locator("iframe.watch-iframe")).toHaveCount(0);
+  await sourcePicker.selectOption("speed");
+  await page.getByRole("button", { name: "Play Test Movie" }).click();
+  await expect(page.locator("iframe.watch-iframe")).toBeAttached();
+  await sourcePicker.selectOption("quality");
+  await expect(page.locator("iframe.watch-iframe")).toHaveCount(0);
+  await sourcePicker.selectOption("torrent");
+  await expect(sourcePicker).toHaveValue("torrent");
+  await expect(page.locator("video.cine-p2p-player")).toBeVisible();
 });
 
 test("theater mode expands the player and subtitles remain usable", async ({ page }) => {

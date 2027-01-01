@@ -94,24 +94,6 @@ async function resolveVidLink(p: {
   } catch { return null; }
 }
 
-const SCRAPER_BASE = import.meta.env.VITE_SCRAPER_URL as string | undefined;
-
-async function resolveScraperStream(p: {
-  tmdbId: string; type: string; season?: number; episode?: number;
-}): Promise<string | null> {
-  if (!SCRAPER_BASE) return null;
-  const qs = new URLSearchParams({ id: p.tmdbId });
-  if (p.season  != null) qs.set('s', String(p.season));
-  if (p.episode != null) qs.set('e', String(p.episode));
-  try {
-    const res = await fetch(`${SCRAPER_BASE}/api?${qs}`, { signal: AbortSignal.timeout(25000) });
-    if (!res.ok) return null;
-    const d = await res.json();
-    if (!d.url) return null;
-    return `${API_BASE}/hls-proxy?url=${encodeURIComponent(d.url)}`;
-  } catch { return null; }
-}
-
 async function resolveSflixUrl(p: {
   title: string; type: string; season?: number; episode?: number;
 }): Promise<string | null> {
@@ -1935,6 +1917,7 @@ function CinePlayer(props: PlayerProps) {
 
 type AppMode = 'loading' | 'playing' | 'error';
 type PlayerMode = 'iframe' | 'movi';
+type PlaybackSourceMode = 'auto' | 'torrent' | 'quality' | 'speed';
 
 export default function App() {
   const p = new URLSearchParams(window.location.search);
@@ -2096,9 +2079,10 @@ export default function App() {
 
   const [appMode, setAppMode] = useState<AppMode>('loading');
   const [playerMode, setPlayerMode] = useState<PlayerMode>('iframe');
+  const [playbackSourceMode, setPlaybackSourceMode] = useState<PlaybackSourceMode>('auto');
+  const [autoTorrentPending, setAutoTorrentPending] = useState(false);
   const [theaterMode, setTheaterMode] = useState(false);
   const [iframeSrc, setIframeSrc] = useState('');
-  const [iframeServer, setIframeServer] = useState('default'); // which embed server is active
   const [hlsSrc, setHlsSrc] = useState('');
   const [directSrc, setDirectSrc] = useState('');
   const [registeredSources, setRegisteredSources] = useState<RegisteredSourceOption[]>([]);
@@ -2238,53 +2222,8 @@ export default function App() {
     }
   }, [imdbId, tmdbId, isTV]);
 
-  const switchToMoviPlayer = useCallback(async (season: number, episode: number) => {
-    const playbackLoadId = ++playbackLoadIdRef.current;
-    sourceSelectionIdRef.current += 1;
-    destroyP2PClient();
-    setActiveRegisteredSource(null);
-    setPlayerMode('movi');
-    setIframeSrc('');
-    setHlsSrc('');
-    setDirectSrc('');
-    setQualityRenditions([]);
-    setP2pActive(false);
-    setP2pMessage('');
-    setCanP2P(false);
-    setQualities([]);
-    setActiveQ('');
-
-    if (vidlinkUrlRef.current) {
-      setHlsSrc(vidlinkUrlRef.current);
-      return;
-    }
-
-    const scraperUrl = await resolveScraperStream({
-      tmdbId, type,
-      season: isTV ? season : undefined,
-      episode: isTV ? episode : undefined,
-    });
-    if (playbackLoadIdRef.current !== playbackLoadId) return;
-    if (scraperUrl) {
-      setHlsSrc(scraperUrl);
-      return;
-    }
-
-    const url = await resolveVidLink({
-      tmdbId, type,
-      season: isTV ? season : undefined,
-      episode: isTV ? episode : undefined,
-    });
-    if (playbackLoadIdRef.current !== playbackLoadId) return;
-    if (url) {
-      setHlsSrc(url);
-    } else {
-      setAppMode('error');
-    }
-  }, [destroyP2PClient, tmdbId, type, isTV]);
-
-  const switchToProviderEmbed = useCallback((season: number, episode: number, server = 'default') => {
-    const src = buildIframeSrc(season, episode, server);
+  const switchToProviderEmbed = useCallback((season: number, episode: number) => {
+    const src = buildIframeSrc(season, episode);
     if (!src) return;
     playbackLoadIdRef.current += 1;
     sourceSelectionIdRef.current += 1;
@@ -2292,7 +2231,6 @@ export default function App() {
     setP2pActive(false);
     setActiveRegisteredSource(null);
     setIframeSrc(src);
-    setIframeServer(server);
     setHlsSrc('');
     setDirectSrc('');
     setPlayerMode('iframe');
@@ -2303,6 +2241,8 @@ export default function App() {
     const playbackLoadId = ++playbackLoadIdRef.current;
     sourceSelectionIdRef.current += 1;
     destroyP2PClient();
+    setPlaybackSourceMode('auto');
+    setAutoTorrentPending(false);
     setAppMode('loading');
     setIframeSrc('');
     setHlsSrc('');
@@ -2380,9 +2320,9 @@ export default function App() {
       setQualities(torrents);
       setActiveQ(torrents[0]?.id ?? '');
       setCanP2P(torrents.length > 0);
-      setPlayerMode('movi');
-      setAppMode('playing');
       if (registered.rendition) {
+        setPlayerMode('movi');
+        setAppMode('playing');
         void resolveRegisteredQualityRenditions(
           registered.resolvedMediaId,
           registered.sources,
@@ -2392,7 +2332,18 @@ export default function App() {
         }).catch((error) => {
           console.warn('Could not prepare automatic quality selection.', error);
         });
+        return;
       }
+      const providerSrc = buildIframeSrc(season, episode);
+      if (providerSrc) {
+        setIframeSrc(providerSrc);
+        setPlayerMode('iframe');
+        setAppMode('playing');
+        return;
+      }
+      setAutoTorrentPending(torrents.length > 0);
+      setPlayerMode('movi');
+      setAppMode('playing');
       return;
     }
 
@@ -2710,6 +2661,13 @@ export default function App() {
     }
   }, [currentEpisode, currentSeason, destroyP2PClient, load]);
 
+  useEffect(() => {
+    if (!autoTorrentPending || p2pActive || !qualities.length) return;
+    setAutoTorrentPending(false);
+    setActiveQ(qualities[0].id);
+    startP2P(qualities[0]);
+  }, [autoTorrentPending, p2pActive, qualities, startP2P]);
+
   const triggerP2P = useCallback(() => {
     if (p2pActive) {
       void load(currentSeason, currentEpisode);
@@ -2724,44 +2682,58 @@ export default function App() {
     if (t) { setActiveQ(sourceId); startP2P(t); }
   }, [qualities, startP2P]);
 
-  const selectPlaybackSource = useCallback((value: string) => {
-    if (value === 'movi') {
-      void switchToMoviPlayer(currentSeason, currentEpisode);
-      return;
-    }
-    if (value === 'provider') {
-      switchToProviderEmbed(currentSeason, currentEpisode);
-      return;
-    }
-    // Embed server selection: "embed:moviesapi", "embed:cinezo", etc.
-    if (value.startsWith('embed:')) {
-      const server = value.slice('embed:'.length);
-      switchToProviderEmbed(currentSeason, currentEpisode, server);
-      return;
-    }
-    const sourceId = value.startsWith('source:') ? value.slice('source:'.length) : '';
-    const source = registeredSources.find((item) => item.id === sourceId);
-    if (!source) return;
-    if (source.provider === 'torrent') {
-      const torrent = qualities.find((item) => item.id === source.id);
-      if (torrent) {
+  const selectPlaybackSource = useCallback((mode: PlaybackSourceMode) => {
+    setPlaybackSourceMode(mode);
+    setAutoTorrentPending(false);
+    const isPlayableCatalogSource = (source: RegisteredSourceOption | null) =>
+      source?.provider !== 'torrent' && source?.supportsStreaming === true;
+    const catalogSource = isPlayableCatalogSource(activeRegisteredSource)
+      ? activeRegisteredSource
+      : registeredSources.find((source) => isPlayableCatalogSource(source));
+    const torrent = qualities[0];
+    if (mode === 'auto') {
+      // Prefer indexed sources, then the external embed, then peer-to-peer.
+      if (catalogSource) {
+        if (p2pActive || playerMode !== 'movi' || activeRegisteredSource?.id !== catalogSource.id) {
+          destroyP2PClient();
+          setP2pActive(false);
+          void selectRegisteredSource(catalogSource);
+        }
+      } else if (buildIframeSrc(currentSeason, currentEpisode)) {
+        switchToProviderEmbed(currentSeason, currentEpisode);
+      } else if (torrent) {
         setActiveQ(torrent.id);
         startP2P(torrent);
+      } else {
+        void load(currentSeason, currentEpisode);
       }
       return;
     }
-    destroyP2PClient();
-    setP2pActive(false);
-    void selectRegisteredSource(source);
+    if (mode === 'quality') {
+      if (!catalogSource) return;
+      if (!p2pActive && playerMode === 'movi' && activeRegisteredSource?.id === catalogSource.id) return;
+      destroyP2PClient();
+      setP2pActive(false);
+      void selectRegisteredSource(catalogSource);
+    } else if (mode === 'speed') {
+      switchToProviderEmbed(currentSeason, currentEpisode);
+    } else if (mode === 'torrent' && torrent) {
+      setActiveQ(torrent.id);
+      startP2P(torrent);
+    }
   }, [
+    buildIframeSrc,
     currentEpisode,
     currentSeason,
     destroyP2PClient,
+    activeRegisteredSource,
+    p2pActive,
+    playerMode,
+    load,
     qualities,
     registeredSources,
     selectRegisteredSource,
     startP2P,
-    switchToMoviPlayer,
     switchToProviderEmbed,
   ]);
 
@@ -2771,14 +2743,7 @@ export default function App() {
   const resolvedBackdrop = detailMeta?.backdropPath || poster || '';
   const resolvedPoster = detailMeta?.posterPath || poster || '';
   const resolvedYear = year || (detailMeta?.releaseDate || detailMeta?.firstAirDate || '').slice(0, 4);
-  const playbackSourceValue = p2pActive
-    ? `source:${activeQ}`
-    : playerMode === 'iframe' && iframeSrc
-      ? (iframeServer !== 'default' ? `embed:${iframeServer}` : 'provider')
-      : activeRegisteredSource?.id
-        ? `source:${activeRegisteredSource.id}`
-      : 'movi';
-  const canUseProviderEmbed = Boolean(buildIframeSrc(currentSeason, currentEpisode, 'default') || tmdbId);
+  const canUseProviderEmbed = Boolean(buildIframeSrc(currentSeason, currentEpisode));
 
   return (
     <div className="m4u-page-shell">
@@ -2875,11 +2840,14 @@ export default function App() {
             activeSource={activeRegisteredSource}
             availableSources={registeredSources}
             onDownloadSource={downloadRegisteredSource}
-            onPlaySource={selectRegisteredSource}
+            onPlaySource={(source) => {
+              setPlaybackSourceMode('quality');
+              return selectRegisteredSource(source);
+            }}
             isOwner={isOwner}
             onDeleteMedia={deleteMedia}
             onOpenEpisodes={isTV ? () => setShowEpisodePanel(true) : undefined}
-            playbackSourceValue={playbackSourceValue}
+            playbackSourceValue={playbackSourceMode}
             canUseProviderEmbed={canUseProviderEmbed}
             onSelectPlaybackSource={selectPlaybackSource}
           />

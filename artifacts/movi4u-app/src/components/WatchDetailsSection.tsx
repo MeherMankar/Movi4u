@@ -108,7 +108,7 @@ interface WatchDetailsSectionProps {
   onOpenEpisodes?: () => void;
   playbackSourceValue: string;
   canUseProviderEmbed: boolean;
-  onSelectPlaybackSource: (value: string) => void;
+  onSelectPlaybackSource: (value: "auto" | "torrent" | "quality" | "speed") => void;
 }
 
 function formatRuntime(minutes: number | null | undefined): string {
@@ -440,39 +440,17 @@ export default function WatchDetailsSection({
               <select
                 aria-label="Playback source"
                 value={playbackSourceValue}
-                onChange={(event) => onSelectPlaybackSource(event.target.value)}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  if (value === "auto" || value === "torrent" || value === "quality" || value === "speed") {
+                    onSelectPlaybackSource(value);
+                  }
+                }}
               >
-                <option value="movi">Movi4u automatic</option>
-                {canUseProviderEmbed ? <option value="provider">Stream provider embed</option> : null}
-                {canUseProviderEmbed ? (
-                  <optgroup label="External streaming servers">
-                    <option value="embed:moviesapi">MoviesAPI</option>
-                    <option value="embed:cinezo">Cinezo</option>
-                    <option value="embed:cinesrc">CineSrc</option>
-                    <option value="embed:peestream">PeeStream</option>
-                    <option value="embed:flaxmovies">FlaxMovies</option>
-                    <option value="embed:videasy">Videasy</option>
-                    <option value="embed:vidsrc">VidSrc</option>
-                  </optgroup>
-                ) : null}
-                {catalogSources.length ? (
-                  <optgroup label="Movi4u indexed / scraped">
-                    {catalogSources.map((source, index) => (
-                      <option key={source.id} value={`source:${source.id}`}>
-                        {sourceOptionLabel(source, index)}
-                      </option>
-                    ))}
-                  </optgroup>
-                ) : null}
-                {torrentSources.length ? (
-                  <optgroup label="Browser torrent">
-                    {torrentSources.map((source, index) => (
-                      <option key={source.id} value={`source:${source.id}`}>
-                        {sourceOptionLabel(source, index)}
-                      </option>
-                    ))}
-                  </optgroup>
-                ) : null}
+                <option value="auto">Auto</option>
+                <option value="torrent" disabled={!torrentSources.length}>Torrent</option>
+                <option value="quality" disabled={!catalogSources.length}>Quality</option>
+                <option value="speed" disabled={!canUseProviderEmbed}>Speed</option>
               </select>
             </label>
 
