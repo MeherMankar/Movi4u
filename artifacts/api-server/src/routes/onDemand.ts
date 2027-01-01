@@ -41,13 +41,13 @@ import {
   assertPublicDestination,
   requiresProviderPageResolution,
 } from "../lib/sourceAdapters";
+import { resolveSourceFileSize } from "../lib/mediaSourceRefresh";
 import { logger } from "../lib/logger";
 import {
   extractVideoQuality,
   extractVideoContainer,
   extractLanguage,
   extractLanguages,
-  parseReportedFileSize as extractReportedFileSize,
   isCamOrTheaterPrint,
 } from "../lib/sourceMetadata";
 
@@ -192,7 +192,11 @@ async function runOnDemandJob(
         quality: extractVideoQuality(link.quality, filename, link.name) ?? undefined,
         language: extractLanguage(filename, link.name) ?? undefined,
         languages: extractLanguages(filename, link.name),
-        fileSize: extractReportedFileSize(link.size) ?? undefined,
+        fileSize: resolveSourceFileSize(
+          link.size,
+          filename ?? link.name,
+          validation.source.metadata.fileSize,
+        ) ?? undefined,
         originalFilename: filename,
         container: extractVideoContainer(filename, link.name) ?? undefined,
         mimeType: validation.source.mimeType ?? null,
