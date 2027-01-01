@@ -75,7 +75,7 @@ class WebshareManager {
 
     if (this.apiKeys.length) {
       logger.info({ count: this.apiKeys.length }, "[webshare] Configured Webshare API key(s)");
-      // Pre-fetch on startup (non-blocking)
+      // Pre-fetch on startup (non-blocking) — but NOT during tests (no keys configured = no-op)
       void this.refreshAll();
       // Background refresh — unref'd so it doesn't prevent process exit
       this.refreshTimer = setInterval(() => { void this.refreshAll(); }, REFRESH_INTERVAL_MS);

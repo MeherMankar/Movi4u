@@ -695,7 +695,70 @@ router.post("/bot/ingest", requireBotKey, async (req, res) => {
     isSeries: resolvedType === "tv",
   });
 
-  // ── 6. Respond ────────────────────────────────────────────────────────────
+  // ── 6. Background torrent discovery (fire-and-forget) ───────────────────
+  // After saving DDL sources, asynchronously find magnet links from YTS/Torrentio.
+  // We need the IMDB ID — fetch it from TMDB if not available.
+  void (async () => {
+    try {
+      const { discoverTorrents } = await import("../lib/torrentDiscovery");
+      const { createMediaSource: cms, findMediaSourceByReference: fmsr } = await import("@workspace/db/mongo");
+      const { isCamOrTheaterPrint } = await import("../lib/sourceMetadata");
+
+      // Fetch IMDB ID from TMDB
+      let imdbId: string | null = null;
+      try {
+        const tRes = await fetch(
+          `https://api.themoviedb.org/3/${resolvedType === "tv" ? "tv" : "movie"}/${tmdb.id}?api_key=${TMDB_KEY}&language=en-US`,
+          { signal: AbortSignal.timeout(8_000) },
+        );
+        if (tRes.ok) {
+          const tData = await tRes.json() as { imdb_id?: string };
+          imdbId = tData.imdb_id ?? null;
+        }
+      } catch { /* ignore */ }
+
+      if (!imdbId) return;
+
+      const torrents = await discoverTorrents(imdbId, title, releaseYear);
+      let added = 0;
+      for (const torrent of torrents) {
+        if (isCamOrTheaterPrint(torrent.title, torrent.quality, torrent.releaseType)) continue;
+        if (await fmsr("torrent", torrent.magnetUri)) continue;
+        await cms({
+          mediaId,
+          provider: "torrent",
+          sourceType: "webtorrent",
+          sourceReference: torrent.magnetUri,
+          originUrl: torrent.source === "yts" ? `https://yts.mx/movie/${imdbId}` : null,
+          label: `${torrent.quality ?? ""} ${torrent.releaseType ?? ""}`.trim() || torrent.source,
+          quality: torrent.quality,
+          resolution: torrent.quality,
+          language: null,
+          container: "mkv",
+          mimeType: "video/x-matroska",
+          fileSize: torrent.sizeBytes ?? null,
+          duration: null,
+          isActive: true,
+          isAvailable: true,
+          status: "available",
+          supportsRange: false,
+          supportsStreaming: true,
+          expiresAt: null,
+          audioLanguages: [],
+          subtitleLanguages: [],
+          format: null,
+        });
+        added++;
+      }
+      if (added > 0) {
+        logger.info({ mediaId, imdbId, added }, "[ingest] torrent sources added in background");
+      }
+    } catch (err) {
+      logger.debug({ err: (err as Error).message }, "[ingest] background torrent discovery failed (non-critical)");
+    }
+  })();
+
+  // ── 7. Respond ────────────────────────────────────────────────────────────
   res.status(201).json({
     media: {
       id: mediaId,

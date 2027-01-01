@@ -293,6 +293,47 @@ async function runOnDemandJob(
 
     logger.info({ tmdbId, savedCount }, "[on-demand] done");
 
+    // Background torrent discovery — fire and forget after saving DDL sources
+    if (savedCount > 0) {
+      void (async () => {
+        try {
+          const { discoverTorrents } = await import("../lib/torrentDiscovery");
+          const { createMediaSource: cms, findMediaSourceByReference: fmsr } = await import("@workspace/db/mongo");
+          const { isCamOrTheaterPrint } = await import("../lib/sourceMetadata");
+          const tRes = await fetch(
+            `https://api.themoviedb.org/3/${type === "tv" ? "tv" : "movie"}/${tmdbId}?api_key=${process.env.TMDB_API_KEY ?? ""}&language=en-US`,
+            { signal: AbortSignal.timeout(8_000) },
+          );
+          if (!tRes.ok) return;
+          const tData = await tRes.json() as { imdb_id?: string };
+          const imdbId = tData.imdb_id;
+          if (!imdbId) return;
+          const title = String(mediaItem.title ?? "");
+          const releaseYear = Number(mediaItem.releaseYear) || undefined;
+          const torrents = await discoverTorrents(imdbId, title, releaseYear);
+          let added = 0;
+          for (const torrent of torrents) {
+            if (isCamOrTheaterPrint(torrent.title)) continue;
+            if (await fmsr("torrent", torrent.magnetUri)) continue;
+            await cms({
+              mediaId,
+              provider: "torrent", sourceType: "webtorrent",
+              sourceReference: torrent.magnetUri,
+              originUrl: torrent.source === "yts" ? `https://yts.mx/movie/${imdbId}` : null,
+              label: `${torrent.quality ?? ""} ${torrent.releaseType ?? ""}`.trim() || torrent.source,
+              quality: torrent.quality, resolution: torrent.quality, language: null,
+              container: "mkv", mimeType: "video/x-matroska", fileSize: torrent.sizeBytes ?? null,
+              duration: null, isActive: true, isAvailable: true, status: "available",
+              supportsRange: false, supportsStreaming: true, expiresAt: null,
+              audioLanguages: [], subtitleLanguages: [], format: null,
+            });
+            added++;
+          }
+          if (added > 0) logger.info({ mediaId, imdbId, added }, "[on-demand] torrent sources added");
+        } catch { /* non-critical */ }
+      })();
+    }
+
     await updateOnDemandJob(jobId, {
       status: savedCount > 0 ? "found" : "not_found",
       media: { id: mediaId, tmdbId: mediaItem.tmdbId ?? tmdbId, mediaType: mediaItem.mediaType, title: mediaItem.title, posterPath: mediaItem.posterPath ?? null },

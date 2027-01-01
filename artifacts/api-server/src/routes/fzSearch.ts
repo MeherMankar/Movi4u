@@ -455,6 +455,43 @@ async function runSearchJob(
       }
 
       logger.info({ title: group.cleanTitle, tmdbId: tmdb?.tmdbId }, "[fzsearch] saved item");
+
+      // Background torrent discovery — fire and forget
+      if (tmdb?.tmdbId) {
+        void (async () => {
+          try {
+            const { discoverTorrents } = await import("../lib/torrentDiscovery");
+            const tRes = await fetch(
+              `https://api.themoviedb.org/3/${type === "tv" ? "tv" : "movie"}/${tmdb.tmdbId}?api_key=${process.env.TMDB_API_KEY ?? ""}&language=en-US`,
+              { signal: AbortSignal.timeout(8_000) },
+            );
+            if (!tRes.ok) return;
+            const tData = await tRes.json() as { imdb_id?: string };
+            const imdbId = tData.imdb_id;
+            if (!imdbId) return;
+            const torrents = await discoverTorrents(imdbId, tmdb.resolvedTitle, tmdb.releaseYear);
+            let added = 0;
+            for (const torrent of torrents) {
+              if (isCamOrTheaterPrint(torrent.title)) continue;
+              if (await findMediaSourceByReference("torrent", torrent.magnetUri)) continue;
+              await createMediaSource({
+                mediaId,
+                provider: "torrent", sourceType: "webtorrent",
+                sourceReference: torrent.magnetUri,
+                originUrl: torrent.source === "yts" ? `https://yts.mx/movie/${imdbId}` : null,
+                label: `${torrent.quality ?? ""} ${torrent.releaseType ?? ""}`.trim() || torrent.source,
+                quality: torrent.quality, resolution: torrent.quality, language: null,
+                container: "mkv", mimeType: "video/x-matroska", fileSize: torrent.sizeBytes ?? null,
+                duration: null, isActive: true, isAvailable: true, status: "available",
+                supportsRange: false, supportsStreaming: true, expiresAt: null,
+                audioLanguages: [], subtitleLanguages: [], format: null,
+              });
+              added++;
+            }
+            if (added > 0) logger.info({ mediaId, imdbId, added }, "[fzsearch] torrent sources added");
+          } catch { /* non-critical */ }
+        })();
+      }
     }
   } catch (error) {
     jobStatus = "error";

@@ -682,6 +682,23 @@ async function bypassDudux(rawUrl: string, opts: BypassOptions = {}): Promise<By
   };
 }
 
+// Hosts that betafiles doesn't support — route through FZBypassBot first.
+const FZ_PRIMARY_HOST_LABELS = new Set([
+  "drivehub", "extralink",
+  "sharespark",
+  "skymovieshd", "toonworld4all", "hdhub4u",
+  "hdwebmovies", "4khdhub",
+  "nexdrive",
+  "movies4u", "dudux",
+]);
+
+function isFzPrimaryUrl(rawUrl: string): boolean {
+  try {
+    const labels = new URL(rawUrl).hostname.toLowerCase().replace(/\.$/, "").split(".");
+    return labels.length >= 2 && FZ_PRIMARY_HOST_LABELS.has(labels[labels.length - 2]);
+  } catch { return false; }
+}
+
 async function bypassUrlUncached(url: string, opts: BypassOptions = {}): Promise<BypassResponse> {
   // Dudux exposes a public post/file API and a signed download mint endpoint.
   if (isDuduxUrl(url)) {
@@ -708,6 +725,16 @@ async function bypassUrlUncached(url: string, opts: BypassOptions = {}): Promise
     } catch (inlineErr) {
       console.warn(`[bypassClient] inline scraper threw, falling through: ${(inlineErr as Error).message}`);
     }
+  }
+
+  // ── FZBypassBot primary — DDL sites betafiles doesn't handle ────────────
+  // These sites are routed through FZBypassBot first before trying betafiles.
+  if (isFzPrimaryUrl(url) && fzBypassConfigured()) {
+    try {
+      const result = await bypassUrlViaFZBot(url, opts);
+      if (result.success) return result;
+      // FZBot failed — fall through to betafiles if available
+    } catch { /* fall through */ }
   }
 
   const supportedBypassUrl = isSupportedBypassUrl(url);
