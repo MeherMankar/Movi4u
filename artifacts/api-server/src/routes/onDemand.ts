@@ -178,15 +178,15 @@ async function runOnDemandJob(
         return adapter.validate(source);
       },
       maxDepth: 5,
-      maxUrls: 60,
+      maxUrls: 120,
     });
 
     const allLinks = bypassResolution.resolved.map(({ link, validation }) => {
       const filename = link.fileName || undefined;
       return {
         url: link.url,
-        sourceReference: link.resolverPageUrl || link.url,
-        pageUrl: link.sourcePageUrl || "",
+        sourceReference: link.url,
+        originUrl: link.resolverPageUrl || link.sourcePageUrl || "",
         site: link.sourceSite || "",
         label: link.name || "",
         quality: extractVideoQuality(link.quality, filename, link.name) ?? undefined,
@@ -233,7 +233,7 @@ async function runOnDemandJob(
     if (!mediaItem?.id) throw new Error("Failed to save media item.");
     const mediaId = String(mediaItem.id);
 
-    // Keep the deepest provider page as the source reference so it can be re-resolved later.
+    // Keep each validated direct URL distinct and retain its provider page for refreshes.
     let savedCount = 0;
     for (const link of allLinks) {
       if (isCamOrTheaterPrint(
@@ -247,7 +247,7 @@ async function runOnDemandJob(
       try {
         await createMediaSource({
           mediaId, provider: "direct", sourceType: "direct_https", sourceReference: link.sourceReference,
-          originUrl: link.pageUrl, label: link.label || null, quality: link.quality ?? null,
+          originUrl: link.originUrl, label: link.label || null, quality: link.quality ?? null,
           language: link.language ?? null, container: link.container ?? null,
           mimeType: link.mimeType ?? null,
           fileSize: link.fileSize ?? null, duration: null, originalFilename: link.originalFilename ?? null,
