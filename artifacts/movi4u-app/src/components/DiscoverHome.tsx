@@ -233,6 +233,12 @@ function TmdbPlaceholderCard({ item, onRequest, onSourcesFound }: {
   const [jobId, setJobId] = useState("");
   const [requestError, setRequestError] = useState("");
 
+  function markSourcesFound() {
+    setSearchStatus("found");
+    setJobId("");
+    onSourcesFound();
+  }
+
   useEffect(() => {
     if (searchStatus !== "searching" || !jobId) return;
 
@@ -254,9 +260,7 @@ function TmdbPlaceholderCard({ item, onRequest, onSourcesFound }: {
         consecutiveFailures = 0;
 
         if (result.status === "found") {
-          setSearchStatus("found");
-          setJobId("");
-          onSourcesFound();
+          markSourcesFound();
           return;
         }
         if (result.status === "not_found") {
@@ -309,8 +313,7 @@ function TmdbPlaceholderCard({ item, onRequest, onSourcesFound }: {
     try {
       const result = await onRequest();
       if (result.status === "found") {
-        setSearchStatus("found");
-        onSourcesFound();
+        markSourcesFound();
       } else if (result.jobId) {
         setJobId(result.jobId);
       } else {

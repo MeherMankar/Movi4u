@@ -42,7 +42,6 @@ import {
   TelegramMediaAdapter,
 } from "../lib/sourceAdapters";
 import {
-  extractLanguages,
   extractVideoQuality,
   isCamOrTheaterPrint,
   rankVideoQualityLinks,
@@ -155,148 +154,57 @@ export function isUnresolvedBypassSource(source: Record<string, unknown>): boole
     !requiresProviderPageResolution(source.sourceReference);
 }
 
-  function sourceQualityKey(source: Record<string, unknown>): string {
-    return extractVideoQuality(
-      typeof source.resolution === "string" ? source.resolution : undefined,
-      typeof source.quality === "string" ? source.quality : undefined,
-      typeof source.originalFilename === "string" ? source.originalFilename : undefined,
-    ) || "unknown";
-  }
+export function includeAllSources(sources: readonly Record<string, unknown>[]): Record<string, unknown>[] {
+  return [...sources];
+}
 
-  function sourceSiteKey(source: Record<string, unknown>): string {
-    if (typeof source.label === "string") {
-      const labelParts = source.label.split(/\s+-\s+/).map((part) => part.trim()).filter(Boolean);
-      const labelSite = labelParts.at(-1)?.toLowerCase();
-      if (labelSite && !/^(?:web[-.\s]?dl|bluray|bdrip|dvdrip|hdrip|hdtv|webrip)$/i.test(labelSite)) {
-        return labelSite;
-      }
-    }
-    if (typeof source.originUrl === "string") {
-      try {
-        return new URL(source.originUrl).hostname.toLowerCase().replace(/^www\./, "");
-      } catch { /* fall through */ }
-    }
-    return "unknown";
+export function isDuduxSource(source: Record<string, unknown>): boolean {
+  if (typeof source.originUrl !== "string") return false;
+  try {
+    return new URL(source.originUrl).hostname.toLowerCase().split(".").includes("dudux");
+  } catch {
+    return false;
   }
+}
 
-  function sourceLanguageCount(source: Record<string, unknown>): number {
-    const languages = new Set<string>();
-    if (Array.isArray(source.audioLanguages)) {
-      for (const language of source.audioLanguages) {
-        if (typeof language === "string" && language.trim()) languages.add(language.trim().toLowerCase());
-      }
-    }
-    if (typeof source.language === "string" && source.language.trim()) {
-      languages.add(source.language.trim().toLowerCase());
-    }
-    for (const language of extractLanguages(
-      typeof source.originalFilename === "string" ? source.originalFilename : undefined,
-      typeof source.label === "string" ? source.label : undefined,
-    )) {
-      languages.add(language.toLowerCase());
-    }
-    return languages.size;
+function sourceQualityRank(source: Record<string, unknown>): number {
+  const quality = extractVideoQuality(
+    typeof source.resolution === "string" ? source.resolution : undefined,
+    typeof source.quality === "string" ? source.quality : undefined,
+    typeof source.originalFilename === "string" ? source.originalFilename : undefined,
+  );
+  return Number.parseInt(quality ?? "", 10) || 0;
+}
+
+function sourceStreamableScore(source: Record<string, unknown>): number {
+  const ref = typeof source.sourceReference === "string" ? source.sourceReference : "";
+  let host = "";
+  try { host = new URL(ref).hostname.toLowerCase(); } catch { /* unknown */ }
+  const isDirectPlayHost =
+    /^cdn\d*\.pixeldrain\./.test(host) ||
+    host === "dl.dzhq-bypass.cv" ||
+    host === "gofile.dzhq-bypass.cv" ||
+    /\.r2\.dev$/.test(host) ||
+    /\.workers\.dev$/.test(host);
+  if (isDirectPlayHost) {
+    if (source.supportsStreaming === true || source.streamable === true) return 4;
+    return 3;
   }
+  if (source.streamable === true) return 2;
+  if (source.streamable === false) return 0;
+  if (source.supportsStreaming === true) return 2;
+  if (source.supportsStreaming === false) return 0;
+  return 1;
+}
 
-  function sourceLanguageKey(source: Record<string, unknown>): string {
-    const languages = new Set<string>();
-    if (Array.isArray(source.audioLanguages)) {
-      for (const language of source.audioLanguages) {
-        if (typeof language === "string" && language.trim()) languages.add(language.trim().toLowerCase());
-      }
-    }
-    if (typeof source.language === "string" && source.language.trim()) {
-      languages.add(source.language.trim().toLowerCase());
-    }
-    for (const language of extractLanguages(
-      typeof source.originalFilename === "string" ? source.originalFilename : undefined,
-      typeof source.label === "string" ? source.label : undefined,
-    )) {
-      languages.add(language.toLowerCase());
-    }
-    return [...languages].sort().join("+");
-  }
-
-  function sourceDedupKey(source: Record<string, unknown>): string {
-    const container = typeof source.container === "string"
-      ? source.container.toLowerCase()
-      : typeof source.originalFilename === "string"
-        ? source.originalFilename.split(".").pop()?.toLowerCase() || ""
-        : "";
-    const fileSize = typeof source.fileSize === "number" ? String(source.fileSize) : "unknown";
-    return [
-      sourceQualityKey(source),
-      sourceSiteKey(source),
-      sourceLanguageKey(source),
-      fileSize,
-      container,
-    ].join("|");
-  }
-
-  function sourceStreamableScore(source: Record<string, unknown>): number {
-    const ref = typeof source.sourceReference === "string" ? source.sourceReference : "";
-    let host = "";
-    try { host = new URL(ref).hostname.toLowerCase(); } catch { /* unknown */ }
-    const directPlayHost =
-      /^cdn\d*\.pixeldrain\./.test(host) ||
-      host === "dl.dzhq-bypass.cv" ||
-      host === "gofile.dzhq-bypass.cv" ||
-      /\.r2\.dev$/.test(host) ||
-      /\.workers\.dev$/.test(host);
-    if (directPlayHost) {
-      if (source.supportsStreaming === true || source.streamable === true) return 4;
-      return 3;
-    }
-    if (source.streamable === true) return 2;
-    if (source.streamable === false) return 0;
-    if (source.supportsStreaming === true) return 2;
-    if (source.supportsStreaming === false) return 0;
-    return 1;
-  }
-
-  export function selectPreferredSources(sources: readonly Record<string, unknown>[]): Record<string, unknown>[] {
-    const qualityGroups = new Map<string, Record<string, unknown>[]>();
-    const siteCoverage = new Map<string, Set<string>>();
-    for (const source of sources) {
-      const quality = sourceQualityKey(source);
-      const site = sourceSiteKey(source);
-      const group = qualityGroups.get(quality) ?? [];
-      group.push(source);
-      qualityGroups.set(quality, group);
-      const coverage = siteCoverage.get(site) ?? new Set<string>();
-      coverage.add(quality);
-      siteCoverage.set(site, coverage);
-    }
-
-    const selectedIds = new Set<string>();
-    const selectedDedupKeys = new Set<string>();
-    for (const group of qualityGroups.values()) {
-      const siteRanks = new Map<string, { language: number; coverage: number; streamable: number; count: number }>();
-      for (const source of group) {
-        const site = sourceSiteKey(source);
-        const rank = siteRanks.get(site) ?? { language: 0, coverage: 0, streamable: 0, count: 0 };
-        rank.language = Math.max(rank.language, sourceLanguageCount(source));
-        rank.coverage = siteCoverage.get(site)?.size ?? 0;
-        rank.streamable = Math.max(rank.streamable, sourceStreamableScore(source));
-        rank.count += 1;
-        siteRanks.set(site, rank);
-      }
-      const rankValue = (rank: { language: number; coverage: number; streamable: number; count: number }) =>
-        rank.language * 1_000_000 + rank.coverage * 10_000 + rank.streamable * 100 + rank.count;
-      const bestValue = Math.max(...[...siteRanks.values()].map(rankValue));
-      const bestSites = [...siteRanks.entries()]
-        .filter(([, rank]) => rankValue(rank) === bestValue)
-        .map(([site]) => site);
-      for (const source of group) {
-        if (!bestSites.includes(sourceSiteKey(source))) continue;
-        const dedupKey = sourceDedupKey(source);
-        if (selectedDedupKeys.has(dedupKey)) continue;
-        selectedDedupKeys.add(dedupKey);
-        selectedIds.add(String(source.id));
-      }
-    }
-    return sources.filter((source) => selectedIds.has(String(source.id)) || source.provider === "torrent");
-  }
+export function compareSourcePreference(
+  left: Record<string, unknown>,
+  right: Record<string, unknown>,
+): number {
+  return Number(isDuduxSource(right)) - Number(isDuduxSource(left)) ||
+    sourceQualityRank(right) - sourceQualityRank(left) ||
+    sourceStreamableScore(right) - sourceStreamableScore(left);
+}
 
 function safeSource(source: Record<string, unknown>) {
   const torrentMagnet = typeof source.sourceReference === "string" &&
@@ -385,35 +293,9 @@ router.get("/media/by-tmdb/:tmdbId/:mediaType", async (req, res) => {
   }
   const sources = await getMediaSourcesByMediaId(String(media.id));
 
-  function streamableScore(s: Record<string, unknown>): number {
-    // Tier 1 — direct-play capable (confirmed CORS *, known video mime)
-    // Pixeldrain CDN and dzhq-bypass serve CORS * and correct content-type natively.
-    // These play directly in the browser without proxying through Heroku.
-    const ref = typeof s.sourceReference === "string" ? s.sourceReference : "";
-    const host = (() => { try { return new URL(ref).hostname.toLowerCase(); } catch { return ""; } })();
-    const isDirectPlayHost =
-      /^cdn\d*\.pixeldrain\./.test(host) ||
-      host === "dl.dzhq-bypass.cv" ||
-      host === "gofile.dzhq-bypass.cv" ||
-      /\.r2\.dev$/.test(host) ||         // public R2 (not private .r2.cloudflarestorage.com)
-      /\.workers\.dev$/.test(host);
-
-    if (isDirectPlayHost) {
-      if (s.supportsStreaming === true || s.streamable === true) return 4;
-      return 3;
-    }
-
-    // Tier 2 — streamable via server proxy (R2 private, fuckingfast, etc.)
-    if (s.streamable === true) return 2;
-    if (s.streamable === false) return 0;
-    if (s.supportsStreaming === true) return 2;
-    if (s.supportsStreaming === false) return 0;
-    return 1; // unknown — middle priority
-  }
-
   res.json({
     media: { id: media.id, tmdbId: media.tmdbId, mediaType: media.mediaType, title: media.title },
-    sources: selectPreferredSources(sources
+    sources: includeAllSources(sources
       .filter((source) => source.isActive !== false)
       .filter((source) => !isUnresolvedBypassSource(source))
       .filter((source) =>
@@ -422,7 +304,7 @@ router.get("/media/by-tmdb/:tmdbId/:mediaType", async (req, res) => {
         (source.provider === "direct" && canRefreshSourceReference(source)),
       )
     )
-      .sort((a, b) => streamableScore(b) - streamableScore(a))
+      .sort(compareSourcePreference)
       .map(safeSource),
   });
 });
@@ -1040,7 +922,7 @@ router.get("/media/:mediaId/sources", async (req, res) => {
   const sources = await getMediaSourcesByMediaId(mediaId);
   const now = Date.now();
   res.json({
-    sources: selectPreferredSources(sources
+    sources: includeAllSources(sources
       .filter((source) =>
         source.isActive !== false &&
         !isUnresolvedBypassSource(source) &&
@@ -1048,6 +930,7 @@ router.get("/media/:mediaId/sources", async (req, res) => {
           (!source.expiresAt || new Date(String(source.expiresAt)).getTime() > now)) ||
           (source.provider === "direct" && canRefreshSourceReference(source))),
       ))
+      .sort(compareSourcePreference)
       .map(safeSource),
   });
 });

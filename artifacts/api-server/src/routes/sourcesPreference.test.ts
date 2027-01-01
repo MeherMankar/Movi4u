@@ -1,7 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { selectPreferredSources } from "./sources";
-import { isUnresolvedBypassSource } from "./sources";
+import {
+  compareSourcePreference,
+  includeAllSources,
+  isDuduxSource,
+  isUnresolvedBypassSource,
+} from "./sources";
 
 function source(id: string, site: string, quality: string, filename: string) {
   return {
@@ -16,56 +20,33 @@ function source(id: string, site: string, quality: string, filename: string) {
   };
 }
 
-test("prefers the multi-language site for the same quality", () => {
-  const selected = selectPreferredSources([
+test("keeps every quality and site source, including duplicate variants", () => {
+  const selected = includeAllSources([
     source("site1-480", "site1", "480p", "Movie.480p.Hindi-English-Tamil-Telugu.mkv"),
     source("site2-480", "site2", "480p", "Movie.480p.English.mkv"),
-  ]);
-  assert.deepEqual(selected.map((item) => item.id), ["site1-480"]);
-});
-
-test("combines quality coverage from multiple sites", () => {
-  const selected = selectPreferredSources([
-    source("site1-480", "site1", "480p", "Movie.480p.English.mkv"),
+    source("site1-480-alt", "site1", "480p", "Movie.480p.Hindi-English-Tamil-Telugu.mkv"),
     source("site1-720", "site1", "720p", "Movie.720p.English.mkv"),
-    source("site1-1080", "site1", "1080p", "Movie.1080p.English.mkv"),
-    source("site2-2160", "site2", "2160p", "Movie.2160p.English.mkv"),
   ]);
-  assert.deepEqual(
-    selected.map((item) => item.id).sort(),
-    ["site1-480", "site1-720", "site1-1080", "site2-2160"].sort(),
-  );
+  assert.deepEqual(selected.map((item) => item.id), [
+    "site1-480",
+    "site2-480",
+    "site1-480-alt",
+    "site1-720",
+  ]);
 });
 
-test("uses only the complete site when one site has every quality", () => {
-  const selected = selectPreferredSources([
-    source("site1-480", "site1", "480p", "Movie.480p.English.mkv"),
-    source("site1-720", "site1", "720p", "Movie.720p.English.mkv"),
-    source("site1-1080", "site1", "1080p", "Movie.1080p.English.mkv"),
-    source("site2-2160", "site2", "2160p", "Movie.2160p.English.mkv"),
-    source("site3-480", "site3", "480p", "Movie.480p.English.mkv"),
-    source("site3-720", "site3", "720p", "Movie.720p.English.mkv"),
-    source("site3-1080", "site3", "1080p", "Movie.1080p.English.mkv"),
-    source("site3-2160", "site3", "2160p", "Movie.2160p.English.mkv"),
+test("prioritizes DuduX and its highest-quality source without dropping other sites", () => {
+  const sources = includeAllSources([
+    source("other-2160", "other", "2160p", "Movie.2160p.English.mkv"),
+    source("dudux-720", "dudux", "720p", "Movie.720p.English.mkv"),
+    source("dudux-1080", "dudux", "1080p", "Movie.1080p.English.mkv"),
+  ]).sort(compareSourcePreference);
+  assert.deepEqual(sources.map((item) => item.id), [
+    "dudux-1080",
+    "dudux-720",
+    "other-2160",
   ]);
-  assert.deepEqual(
-    selected.map((item) => item.id).sort(),
-    ["site3-480", "site3-720", "site3-1080", "site3-2160"].sort(),
-  );
-});
-
-test("keeps a multi-language 480p site while using a complete site for other qualities", () => {
-  const selected = selectPreferredSources([
-    source("site1-480", "site1", "480p", "Movie.480p.Hindi-English-Tamil-Telugu.mkv"),
-    source("site3-480", "site3", "480p", "Movie.480p.English.mkv"),
-    source("site3-720", "site3", "720p", "Movie.720p.English.mkv"),
-    source("site3-1080", "site3", "1080p", "Movie.1080p.English.mkv"),
-    source("site3-2160", "site3", "2160p", "Movie.2160p.English.mkv"),
-  ]);
-  assert.deepEqual(
-    selected.map((item) => item.id).sort(),
-    ["site1-480", "site3-720", "site3-1080", "site3-2160"].sort(),
-  );
+  assert.equal(isDuduxSource({ originUrl: "https://ddl.dudux.lol/title" }), true);
 });
 
 test("treats a bypass page URL as unresolved even when isResolvedDdl is stale", () => {
@@ -87,32 +68,8 @@ test("treats a bypass page URL as unresolved even when isResolvedDdl is stale", 
   }), false);
 });
 
-test("deduplicates identical quality/site/language/file-size variants", () => {
-  const selected = selectPreferredSources([
-    {
-      ...source("site1-1080-a", "site1", "1080p", "Movie.1080p.English.mkv"),
-      fileSize: 2_600_000_000,
-      container: "mkv",
-    },
-    {
-      ...source("site1-1080-b", "site1", "1080p", "Movie.1080p.English.mkv"),
-      fileSize: 2_600_000_000,
-      container: "mkv",
-    },
-    {
-      ...source("site1-720-a", "site1", "720p", "Movie.720p.English.mkv"),
-      fileSize: 1_200_000_000,
-      container: "mkv",
-    },
-  ]);
-  assert.deepEqual(
-    selected.map((item) => item.id).sort(),
-    ["site1-1080-a", "site1-720-a"].sort(),
-  );
-});
-
-test("keeps every managed browser torrent alongside preferred direct sources", () => {
-  const selected = selectPreferredSources([
+test("keeps all source providers", () => {
+  const selected = includeAllSources([
     source("direct-720", "site1", "720p", "Movie.720p.English.mkv"),
     { id: "torrent-720-a", provider: "torrent", quality: "720p", sourceReference: "magnet:?xt=urn:btih:one" },
     { id: "torrent-720-b", provider: "torrent", quality: "720p", sourceReference: "magnet:?xt=urn:btih:two" },
