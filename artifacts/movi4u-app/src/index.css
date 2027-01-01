@@ -1769,11 +1769,19 @@ button {
   .m4u-catalog-filters-fields {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  .m4u-catalog-filters select,
+  .m4u-catalog-filters input {
+    min-height: 44px;
+  }
   .m4u-catalog-filters-actions {
     justify-content: stretch;
   }
   .m4u-catalog-filters-actions button {
     flex: 1;
+    min-height: 40px;
+  }
+  .m4u-pill-tab {
+    min-height: 40px;
   }
 }
 
@@ -4530,8 +4538,43 @@ input[type="search"]::-ms-clear {
   }
 
   .watch-player-topbar {
+    display: grid;
+    grid-template-columns: 36px minmax(0, 1fr);
     gap: 8px;
-    padding: 12px;
+    padding: 8px;
+  }
+
+  .watch-player-topbar > .watch-player-icon-btn {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .watch-player-title-group {
+    grid-column: 2;
+    grid-row: 1;
+    align-self: center;
+    padding-top: 0;
+  }
+
+  .watch-player-top-actions {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    justify-content: flex-start;
+    gap: 6px;
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    padding-bottom: 2px;
+    scrollbar-width: none;
+  }
+
+  .watch-player-top-actions::-webkit-scrollbar {
+    display: none;
+  }
+
+  .watch-player-top-actions > * {
+    flex: 0 0 auto;
   }
 
   .watch-player-title {
@@ -4547,7 +4590,17 @@ input[type="search"]::-ms-clear {
   }
 
   .watch-player-top-actions .cine-source-select {
-    max-width: 132px;
+    max-width: min(132px, 38vw);
+  }
+
+  .watch-player-icon-btn {
+    flex-basis: 40px;
+    width: 40px;
+    min-height: 40px;
+  }
+
+  .watch-player-pill-btn {
+    min-height: 40px;
   }
 
   .watch-info-card {

@@ -1246,7 +1246,7 @@ test("mobile layout has no document horizontal overflow", async ({ page }) => {
     body: JSON.stringify({ user: null }),
   }));
 
-  await page.setViewportSize({ width: 375, height: 812 });
+  await page.setViewportSize({ width: 320, height: 740 });
   await page.goto("/");
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow).toBeLessThanOrEqual(1);
@@ -1350,6 +1350,24 @@ test("theater mode expands the player and subtitles remain usable", async ({ pag
   await expect(subtitleSelect).toHaveValue("en-main");
   await subtitleSelect.selectOption("off");
   await expect(subtitleSelect).toHaveValue("off");
+
+  await page.setViewportSize({ width: 375, height: 812 });
+  const mobileLayout = await page.evaluate(() => {
+    const stage = document.querySelector(".watch-stage")!.getBoundingClientRect();
+    const back = document.querySelector(".watch-player-topbar > .watch-player-icon-btn")!.getBoundingClientRect();
+    const actions = document.querySelector(".watch-player-top-actions")!.getBoundingClientRect();
+    return {
+      backTop: back.top,
+      actionsTop: actions.top,
+      actionsRight: actions.right,
+      stageRight: stage.right,
+      viewportWidth: window.innerWidth,
+      documentWidth: document.documentElement.scrollWidth,
+    };
+  });
+  expect(mobileLayout.actionsTop).toBeGreaterThan(mobileLayout.backTop);
+  expect(mobileLayout.actionsRight).toBeLessThanOrEqual(mobileLayout.stageRight + 1);
+  expect(mobileLayout.documentWidth).toBeLessThanOrEqual(mobileLayout.viewportWidth);
 });
 
 test("player exposes distinct codec variants with bitrate labels", async ({ page }) => {
