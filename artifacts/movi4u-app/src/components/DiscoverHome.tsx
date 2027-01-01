@@ -325,11 +325,9 @@ function TmdbPlaceholderCard({ item, onRequest, onSourcesFound }: {
 
   const buttonLabel = searchStatus === "searching"
     ? "Searching…"
-    : searchStatus === "found"
-      ? "Sources found"
-      : searchStatus === "not_found" || searchStatus === "error"
-        ? "Retry search"
-        : "Find sources";
+    : searchStatus === "not_found" || searchStatus === "error"
+      ? "Retry search"
+      : "Find sources";
 
   const sourceLabel = searchStatus === "found"
     ? "Sources found"
@@ -340,6 +338,15 @@ function TmdbPlaceholderCard({ item, onRequest, onSourcesFound }: {
         : searchStatus === "error"
           ? "Search failed"
           : "Not indexed";
+  const watchUrl = playerUrl({
+    id: String(item.id),
+    tmdbId: item.id,
+    mediaType: item.mediaType === "tv" ? "tv" : "movie",
+    title: item.title,
+    releaseYear: item.releaseYear,
+    overview: "",
+    sourceCount: 0,
+  });
 
   return (
     <article className="m4u-card m4u-card--unindexed">
@@ -367,14 +374,20 @@ function TmdbPlaceholderCard({ item, onRequest, onSourcesFound }: {
             <><span aria-hidden="true">·</span><span>{item.releaseYear}</span></>
           ) : null}
         </div>
-        <button
-          type="button"
-          className="m4u-btn-secondary is-compact m4u-unindexed-action"
-          disabled={searchStatus === "searching" || searchStatus === "found"}
-          onClick={() => { void requestSources(); }}
-        >
-          {buttonLabel}
-        </button>
+        {searchStatus === "found" ? (
+          <a className="m4u-btn-secondary is-compact m4u-unindexed-action" href={watchUrl}>
+            Watch now
+          </a>
+        ) : (
+          <button
+            type="button"
+            className="m4u-btn-secondary is-compact m4u-unindexed-action"
+            disabled={searchStatus === "searching"}
+            onClick={() => { void requestSources(); }}
+          >
+            {buttonLabel}
+          </button>
+        )}
         {requestError && <p className="m4u-unindexed-error" role="alert">{requestError}</p>}
       </div>
     </article>
