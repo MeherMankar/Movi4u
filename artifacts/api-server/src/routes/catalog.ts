@@ -2,7 +2,12 @@ import { Router } from "express";
 import { logger } from "../lib/logger";
 import { upsertMediaItem } from "@workspace/db/mongo";
 import { isImdbKitEnabled, searchImdbKitCandidates } from "@workspace/imdb-kit-client";
-import { findBestTmdbMatch } from "../lib/tmdbMatch";
+import {
+  findBestTmdbMatch,
+  rankTmdbTokenMatches,
+  selectTmdbMatch,
+  tmdbSearchTerms,
+} from "../lib/tmdbMatch";
 
 const router = Router();
 const TMDB_BASE = "https://api.themoviedb.org/3";
@@ -133,36 +138,67 @@ router.get("/catalog", async (req, res) => {
 
   try {
     let data = await fetchTmdb<TmdbPage>(path, params, apiKey);
-    if (query && page === 1 && data.results?.length === 0 && isImdbKitEnabled()) {
-      try {
-        const match = await findBestTmdbMatch(
-          [{ query, preferredType: typeValue }],
-          async (searchQuery, searchType) => {
-            if (searchType !== typeValue) return [];
-            if (searchQuery === query) return data.results ?? [];
-            const searchParams = new URLSearchParams({
-              language: "en-US",
-              page: "1",
-              query: searchQuery,
-              include_adult: "false",
-            });
-            return (await fetchTmdb<TmdbPage>(
-              `search/${searchType}`,
-              searchParams,
-              apiKey,
-            )).results ?? [];
-          },
-          (searchQuery, isSeries) =>
-            searchImdbKitCandidates(searchQuery, { isSeries, enabled: true }),
-        );
-        if (match) {
-          data = { results: [match.hit], page: 1, total_pages: 1, total_results: 1 };
+    if (query && page === 1 && !selectTmdbMatch(data.results ?? [], query, typeValue)) {
+      const terms = tmdbSearchTerms(query);
+      const termResults = await Promise.all(terms.map(async (term) => {
+        const searchParams = new URLSearchParams({
+          language: "en-US",
+          page: "1",
+          query: term,
+          include_adult: "false",
+        });
+        try {
+          return (await fetchTmdb<TmdbPage>(
+            `search/${typeValue}`,
+            searchParams,
+            apiKey,
+          )).results ?? [];
+        } catch (error) {
+          logger.warn(
+            { err: error instanceof Error ? error.message : String(error), term },
+            "TMDB word fallback search failed",
+          );
+          return [];
         }
-      } catch (error) {
-        logger.warn(
-          { err: error instanceof Error ? error.message : String(error), query },
-          "Catalog typo-correction search failed",
-        );
+      }));
+      const candidates = new Map<number, TmdbResult>();
+      for (const result of termResults.flat()) {
+        if (Number.isSafeInteger(result.id)) candidates.set(result.id, result);
+      }
+      const matches = rankTmdbTokenMatches([...candidates.values()], query);
+      if (matches.length) {
+        data = { results: matches, page: 1, total_pages: 1, total_results: matches.length };
+      } else if (isImdbKitEnabled()) {
+        try {
+          const match = await findBestTmdbMatch(
+            [{ query, preferredType: typeValue }],
+            async (searchQuery, searchType) => {
+              if (searchType !== typeValue) return [];
+              if (searchQuery === query) return data.results ?? [];
+              const searchParams = new URLSearchParams({
+                language: "en-US",
+                page: "1",
+                query: searchQuery,
+                include_adult: "false",
+              });
+              return (await fetchTmdb<TmdbPage>(
+                `search/${searchType}`,
+                searchParams,
+                apiKey,
+              )).results ?? [];
+            },
+            (searchQuery, isSeries) =>
+              searchImdbKitCandidates(searchQuery, { isSeries, enabled: true }),
+          );
+          if (match) {
+            data = { results: [match.hit], page: 1, total_pages: 1, total_results: 1 };
+          }
+        } catch (error) {
+          logger.warn(
+            { err: error instanceof Error ? error.message : String(error), query },
+            "IMDbKit typo-correction search failed",
+          );
+        }
       }
     }
 

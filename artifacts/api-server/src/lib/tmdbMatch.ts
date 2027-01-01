@@ -105,6 +105,59 @@ export function scoreTmdbTitle(query: string, hit: TmdbTitleCandidate): number {
   return strictTitleScore(query, hit) || fuzzyTitleScore(query, hit);
 }
 
+function fuzzyTokenTitleScore(query: string, hit: TmdbTitleCandidate): number {
+  const queryTokens = normalizeTitle(query)
+    .split(/\s+/)
+    .filter((token) => token.length >= 4 && !STOP_WORDS.has(token));
+  if (!queryTokens.length) return 0;
+
+  const titles = [hit.title, hit.name, hit.original_title, hit.original_name]
+    .filter((value): value is string => Boolean(value?.trim()));
+  let bestScore = 0;
+
+  for (const title of titles) {
+    const candidateTokens = normalizeTitle(title).split(/\s+/).filter(Boolean);
+    const scores = queryTokens.map((queryToken) => {
+      let bestTokenScore = 0;
+      for (const candidateToken of candidateTokens) {
+        const maxLength = Math.max([...queryToken].length, [...candidateToken].length);
+        const distance = editDistance(queryToken, candidateToken);
+        if (distance <= Math.floor(maxLength * 0.35)) {
+          bestTokenScore = Math.max(bestTokenScore, 1 - distance / maxLength);
+        }
+      }
+      return bestTokenScore;
+    });
+
+    if (scores.every((score) => score >= 0.65)) {
+      bestScore = Math.max(bestScore, scores.reduce((sum, score) => sum + score, 0) / scores.length);
+    }
+  }
+  return bestScore;
+}
+
+export function rankTmdbTokenMatches<T extends TmdbTitleCandidate>(
+  candidates: T[],
+  query: string,
+): T[] {
+  return candidates
+    .map((candidate) => ({ candidate, score: fuzzyTokenTitleScore(query, candidate) }))
+    .filter(({ score }) => score >= 0.65)
+    .sort((left, right) => right.score - left.score)
+    .slice(0, 20)
+    .map(({ candidate }) => candidate);
+}
+
+export function tmdbSearchTerms(query: string): string[] {
+  return [...new Set(
+    normalizeTitle(query)
+      .split(/\s+/)
+      .filter((token) => token.length >= 4 && !STOP_WORDS.has(token)),
+  )]
+    .sort((left, right) => right.length - left.length)
+    .slice(0, 3);
+}
+
 export function matchesTmdbYear(
   hit: TmdbTitleCandidate,
   type: "movie" | "tv",

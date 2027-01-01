@@ -19,6 +19,51 @@ test("API responses include baseline security headers", async () => {
   }
 });
 
+test("catalog finds a typoed title from TMDB word matches without IMDbKit", async () => {
+  const originalFetch = globalThis.fetch;
+  const previousTmdbKey = process.env.TMDB_API_KEY;
+  const previousImdbKit = process.env.IMDBKIT_ENABLED;
+  process.env.TMDB_API_KEY = "test-key";
+  process.env.IMDBKIT_ENABLED = "false";
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    if (url.hostname !== "api.themoviedb.org") return originalFetch(input, init);
+
+    const results = url.searchParams.get("query") === "pirates"
+      ? [
+          { id: 21, title: "Pirates of the Caribbean: The Curse of the Black Pearl", release_date: "2003-07-09" },
+          { id: 22, title: "Pirates of the Caribbean: Dead Man's Chest", release_date: "2006-07-06" },
+          { id: 23, title: "The Pirate Movie", release_date: "1982-08-06" },
+        ]
+      : [];
+    return new Response(JSON.stringify({ results }), {
+      headers: { "content-type": "application/json" },
+    });
+  };
+
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  const address = server.address() as AddressInfo;
+  try {
+    const response = await originalFetch(
+      `http://127.0.0.1:${address.port}/api/catalog?type=movie&query=${encodeURIComponent("pirates of the carabian")}`,
+    );
+    assert.equal(response.status, 200);
+    const body = await response.json() as { results: Array<{ title: string }> };
+    assert.deepEqual(body.results.map((result) => result.title), [
+      "Pirates of the Caribbean: The Curse of the Black Pearl",
+      "Pirates of the Caribbean: Dead Man's Chest",
+    ]);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (previousTmdbKey === undefined) delete process.env.TMDB_API_KEY;
+    else process.env.TMDB_API_KEY = previousTmdbKey;
+    if (previousImdbKit === undefined) delete process.env.IMDBKIT_ENABLED;
+    else process.env.IMDBKIT_ENABLED = previousImdbKit;
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
 test("Real-Debrid resolution rejects unauthenticated public requests", async () => {
   const server = app.listen(0, "127.0.0.1");
   await new Promise<void>((resolve) => server.once("listening", resolve));

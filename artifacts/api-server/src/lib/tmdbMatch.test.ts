@@ -1,6 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { findBestTmdbMatch, scoreTmdbTitle, selectTmdbMatch } from "./tmdbMatch";
+import {
+  findBestTmdbMatch,
+  rankTmdbTokenMatches,
+  scoreTmdbTitle,
+  selectTmdbMatch,
+  tmdbSearchTerms,
+} from "./tmdbMatch";
 
 test("requires a close TMDB title match", () => {
   assert.equal(scoreTmdbTitle("Malena", { id: 1, title: "Malèna" }), 1);
@@ -68,19 +74,35 @@ test("uses IMDbKit title suggestions as a TMDB-only fallback", async () => {
   assert.ok(searchQueries.includes("movie:Interstellar"));
 });
 
-test("corrects a multi-character misspelling through IMDbKit suggestions", async () => {
-  const match = await findBestTmdbMatch(
-    [{ query: "pirates of the carabien", preferredType: "movie" }],
-    async (query, type) => query === "Pirates of the Caribbean" && type === "movie"
-      ? [{ id: 15, title: "Pirates of the Caribbean", release_date: "2003-07-09" }]
-      : [],
-    async (query, isSeries) => {
-      assert.equal(query, "pirates of the carabien");
-      assert.equal(isSeries, false);
-      return [{ title: "Pirates of the Caribbean", year: 2003, type: "movie", score: 97 }];
-    },
-  );
-  assert.equal(match?.hit.id, 15);
+test("corrects multi-character misspellings through IMDbKit suggestions", async () => {
+  for (const query of ["pirates of the carabien", "pirates of the carabian"]) {
+    const match = await findBestTmdbMatch(
+      [{ query, preferredType: "movie" }],
+      async (searchQuery, type) => searchQuery === "Pirates of the Caribbean" && type === "movie"
+        ? [{ id: 15, title: "Pirates of the Caribbean", release_date: "2003-07-09" }]
+        : [],
+      async (searchQuery, isSeries) => {
+        assert.equal(searchQuery, query);
+        assert.equal(isSeries, false);
+        return [{ title: "Pirates of the Caribbean", year: 2003, type: "movie", score: 97 }];
+      },
+    );
+    assert.equal(match?.hit.id, 15);
+  }
+});
+
+test("ranks TMDB token results for misspellings without IMDbKit", () => {
+  const candidates = [
+    { id: 21, title: "Pirates of the Caribbean: The Curse of the Black Pearl" },
+    { id: 22, title: "Pirates of the Caribbean: Dead Man's Chest" },
+    { id: 23, title: "The Pirate Movie" },
+  ];
+
+  for (const query of ["pirates of the carabien", "pirates of the carabian"]) {
+    const matches = rankTmdbTokenMatches(candidates, query);
+    assert.deepEqual(matches.map((match) => match.id), [21, 22]);
+    assert.deepEqual(tmdbSearchTerms(query), [query.split(" ").at(-1), "pirates"]);
+  }
 });
 
 test("does not accept an ambiguous fuzzy title or short typo", () => {
