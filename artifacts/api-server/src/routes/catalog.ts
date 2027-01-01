@@ -1,6 +1,8 @@
 import { Router } from "express";
 import { logger } from "../lib/logger";
 import { upsertMediaItem } from "@workspace/db/mongo";
+import { isImdbKitEnabled, searchImdbKitCandidates } from "@workspace/imdb-kit-client";
+import { findBestTmdbMatch } from "../lib/tmdbMatch";
 
 const router = Router();
 const TMDB_BASE = "https://api.themoviedb.org/3";
@@ -130,7 +132,40 @@ router.get("/catalog", async (req, res) => {
   }
 
   try {
-    const data = await fetchTmdb<TmdbPage>(path, params, apiKey);
+    let data = await fetchTmdb<TmdbPage>(path, params, apiKey);
+    if (query && page === 1 && data.results?.length === 0 && isImdbKitEnabled()) {
+      try {
+        const match = await findBestTmdbMatch(
+          [{ query, preferredType: typeValue }],
+          async (searchQuery, searchType) => {
+            if (searchType !== typeValue) return [];
+            if (searchQuery === query) return data.results ?? [];
+            const searchParams = new URLSearchParams({
+              language: "en-US",
+              page: "1",
+              query: searchQuery,
+              include_adult: "false",
+            });
+            return (await fetchTmdb<TmdbPage>(
+              `search/${searchType}`,
+              searchParams,
+              apiKey,
+            )).results ?? [];
+          },
+          (searchQuery, isSeries) =>
+            searchImdbKitCandidates(searchQuery, { isSeries, enabled: true }),
+        );
+        if (match) {
+          data = { results: [match.hit], page: 1, total_pages: 1, total_results: 1 };
+        }
+      } catch (error) {
+        logger.warn(
+          { err: error instanceof Error ? error.message : String(error), query },
+          "Catalog typo-correction search failed",
+        );
+      }
+    }
+
     const results = (data.results ?? [])
       .filter((item) => Number.isSafeInteger(item.id))
       .map((item) => ({

@@ -482,7 +482,7 @@ export default function DiscoverHome() {
           }, 4000);
         }
 
-        const catalogSearchQueries = [query, ...buildFallbackSearchQueries(query)].slice(0, 4);
+        const catalogSearchQueries = [query];
         async function fetchCatalogSearchResults(mediaType: string, pageNumber: number) {
           const responses = await Promise.all(catalogSearchQueries.map(async (variant) => {
             const searchParams = new URLSearchParams({

@@ -68,6 +68,21 @@ test("uses IMDbKit title suggestions as a TMDB-only fallback", async () => {
   assert.ok(searchQueries.includes("movie:Interstellar"));
 });
 
+test("corrects a multi-character misspelling through IMDbKit suggestions", async () => {
+  const match = await findBestTmdbMatch(
+    [{ query: "pirates of the carabien", preferredType: "movie" }],
+    async (query, type) => query === "Pirates of the Caribbean" && type === "movie"
+      ? [{ id: 15, title: "Pirates of the Caribbean", release_date: "2003-07-09" }]
+      : [],
+    async (query, isSeries) => {
+      assert.equal(query, "pirates of the carabien");
+      assert.equal(isSeries, false);
+      return [{ title: "Pirates of the Caribbean", year: 2003, type: "movie", score: 97 }];
+    },
+  );
+  assert.equal(match?.hit.id, 15);
+});
+
 test("does not accept an ambiguous fuzzy title or short typo", () => {
   const ambiguous = selectTmdbMatch([
     { id: 11, title: "Interstalerx", release_date: "2014-01-01" },
