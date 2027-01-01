@@ -587,7 +587,6 @@ interface IframePlayerProps {
   isTV: boolean;
   currentSeason: number;
   currentEpisode: number;
-  onSwitchPlayer: () => void;
   theaterMode: boolean;
   onToggleTheaterMode: () => void;
 }
@@ -615,7 +614,7 @@ function TheaterModeButton({
 }
 
 function IframePlayer({
-  src, title, backdrop, year, isTV, currentSeason, currentEpisode, onSwitchPlayer,
+  src, title, backdrop, year, isTV, currentSeason, currentEpisode,
   theaterMode, onToggleTheaterMode,
 }: IframePlayerProps) {
   const [started, setStarted] = useState(false);
@@ -680,11 +679,6 @@ function IframePlayer({
             <Play size={26} fill="currentColor" />
           </button>
 
-          <div className="watch-iframe-bottom-hint">
-            <button type="button" className="watch-player-pill-btn" onClick={onSwitchPlayer}>
-              Try VidLink Player
-            </button>
-          </div>
         </div>
       ) : (
         <>
@@ -696,9 +690,6 @@ function IframePlayer({
             className="watch-iframe"
           />
           <div className="watch-iframe-floating-actions">
-            <button type="button" className="watch-player-pill-btn" onClick={onSwitchPlayer}>
-              Switch source
-            </button>
             <TheaterModeButton theaterMode={theaterMode} onToggle={onToggleTheaterMode} />
             <button type="button" className="watch-player-icon-btn" onClick={handleFullscreen} aria-label="Fullscreen">
               <Maximize2 size={15} />
@@ -1162,7 +1153,6 @@ function CinePlayer(props: PlayerProps) {
     if (!root) return;
 
     let target: HTMLDivElement | null = null;
-    let onLockClick: (() => void) | null = null;
     const style = document.createElement('style');
     style.textContent = `
       .movi-player-lock-slot {
@@ -1173,17 +1163,18 @@ function CinePlayer(props: PlayerProps) {
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        width: 36px;
-        height: 36px;
-        border: 1px solid rgba(255, 255, 255, 0.2);
-        border-radius: 8px;
-        background: rgba(10, 10, 12, 0.72);
+        width: 32px;
+        height: 32px;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        border-radius: 6px;
+        background: rgba(255, 255, 255, 0.06);
         color: #fff;
         cursor: pointer;
+        transition: background-color 140ms ease, border-color 140ms ease;
       }
       .movi-player-lock-btn:hover {
-        border-color: rgba(255, 255, 255, 0.4);
-        background: rgba(10, 10, 12, 0.9);
+        border-color: rgba(255, 255, 255, 0.32);
+        background: rgba(255, 255, 255, 0.14);
       }
       .movi-player-lock-btn:focus-visible {
         outline: 2px solid var(--mov-accent-ink);
@@ -1218,8 +1209,6 @@ function CinePlayer(props: PlayerProps) {
       if (!controls) return false;
       target = document.createElement('div');
       target.className = 'movi-player-lock-slot';
-      onLockClick = () => setControlsLocked((value) => !value);
-      target.addEventListener('click', onLockClick);
       controls.append(target);
       setLockControlTarget(target);
       return true;
@@ -1228,7 +1217,6 @@ function CinePlayer(props: PlayerProps) {
     if (installLockControl()) {
       return () => {
         if (target) {
-          if (onLockClick) target.removeEventListener('click', onLockClick);
           setLockControlTarget((current) => current === target ? null : current);
           target.remove();
         }
@@ -1243,7 +1231,6 @@ function CinePlayer(props: PlayerProps) {
     return () => {
       observer.disconnect();
       if (target) {
-        if (onLockClick) target.removeEventListener('click', onLockClick);
         setLockControlTarget((current) => current === target ? null : current);
         target.remove();
       }
@@ -1344,39 +1331,62 @@ function CinePlayer(props: PlayerProps) {
     const player = playerRef.current;
     if (!player || qualityRenditions.length < 2) return;
     const root = player.shadowRoot;
-    const quality = root?.querySelector<HTMLElement>(".movi-quality-container");
-    const audio = root?.querySelector(".movi-audio-track-container");
-    if (!root || !quality || !audio?.parentElement) return;
+    if (!root) return;
 
-    // Reuse Movi's native quality menu while restoring its button to the toolbar.
-    const originalParent = quality.parentElement;
-    if (!originalParent) return;
-    const originalNextSibling = quality.nextSibling;
-    audio.after(quality);
+    let style: HTMLStyleElement | null = null;
+    let qualityEl: HTMLElement | null = null;
+    let originalParent: HTMLElement | null = null;
+    let originalNextSibling: ChildNode | null = null;
 
-    const style = document.createElement("style");
-    style.textContent = `
-      :host([controlslist~="noquality"]) .movi-controls-right .movi-quality-container {
-        display: flex !important;
-        position: static !important;
-        width: auto !important;
-        height: auto !important;
-        margin: 0 !important;
-        gap: 0 !important;
-        visibility: visible !important;
-        pointer-events: auto !important;
-      }
-      .movi-settings-btn-badge {
-        display: none !important;
-      }
-    `;
-    root.append(style);
+    const mountQualityControl = () => {
+      const quality = root.querySelector<HTMLElement>(".movi-quality-container");
+      const audio = root.querySelector(".movi-audio-track-container");
+      if (!quality || !audio?.parentElement) return false;
+
+      // Reuse Movi's native quality menu while restoring its button to the toolbar.
+      originalParent = quality.parentElement;
+      if (!originalParent) return false;
+      originalNextSibling = quality.nextSibling;
+      qualityEl = quality;
+      audio.after(quality);
+
+      style = document.createElement("style");
+      style.textContent = `
+        :host([controlslist~="noquality"]) .movi-controls-right .movi-quality-container {
+          display: flex !important;
+          position: static !important;
+          width: auto !important;
+          height: auto !important;
+          margin: 0 !important;
+          gap: 0 !important;
+          visibility: visible !important;
+          pointer-events: auto !important;
+        }
+        .movi-settings-btn-badge {
+          display: none !important;
+        }
+      `;
+      root.append(style);
+      return true;
+    };
+
+    let observer: MutationObserver | null = null;
+    if (!mountQualityControl()) {
+      observer = new MutationObserver(() => {
+        if (mountQualityControl()) {
+          observer?.disconnect();
+          observer = null;
+        }
+      });
+      observer.observe(root, { childList: true, subtree: true });
+    }
 
     return () => {
-      style.remove();
-      if (quality.parentElement !== originalParent) {
+      observer?.disconnect();
+      style?.remove();
+      if (qualityEl && originalParent && qualityEl.parentElement !== originalParent) {
         originalParent.insertBefore(
-          quality,
+          qualityEl,
           originalNextSibling?.parentNode === originalParent ? originalNextSibling : null,
         );
       }
@@ -1815,9 +1825,8 @@ function CinePlayer(props: PlayerProps) {
           className="movi-player-lock-btn"
           aria-label={controlsLocked ? 'Unlock player controls' : 'Lock player controls'}
           title={controlsLocked ? 'Unlock controls' : 'Lock controls'}
-          onKeyDown={(event) => {
-            if (event.key !== ' ' && event.key !== 'Enter') return;
-            event.preventDefault();
+          onClick={(event) => {
+            event.stopPropagation();
             setControlsLocked((value) => !value);
           }}
         >
@@ -1938,8 +1947,8 @@ function CinePlayer(props: PlayerProps) {
           ))}
         </div>
       )}
-      {canP2P && !p2pActive && (
-        <p className="watch-p2p-privacy-note">
+      {canP2P && !p2pActive && (!src || (controlsVisible && !controlsLocked)) && (
+        <p className={`watch-p2p-privacy-note${src ? ' has-player' : ''}`}>
           Browser connects directly to peers; your IP is visible and it may upload pieces.
         </p>
       )}
@@ -2138,6 +2147,7 @@ export default function App() {
   const [playerMode, setPlayerMode] = useState<PlayerMode>('iframe');
   const [theaterMode, setTheaterMode] = useState(false);
   const [iframeSrc, setIframeSrc] = useState('');
+  const [iframeServer, setIframeServer] = useState('default'); // which embed server is active
   const [hlsSrc, setHlsSrc] = useState('');
   const [directSrc, setDirectSrc] = useState('');
   const [registeredSources, setRegisteredSources] = useState<RegisteredSourceOption[]>([]);
@@ -2232,18 +2242,56 @@ export default function App() {
     return () => { active = false; };
   }, [isTV, tmdbId, currentSeason]);
 
-  const buildIframeSrc = useCallback((season: number, episode: number): string | null => {
-    if (!imdbId) return null;
-    const prefix = isTV ? 's' : 'f';
-    let spUrl = `https://gemma416okl.com/play/${prefix}${imdbId}?d=allmovielandapp.app`;
-    if (isTV) spUrl += `&s=${season}&e=${episode}`;
-    return spUrl;
-  }, [imdbId, isTV]);
+  const buildIframeSrc = useCallback((season: number, episode: number, server?: string): string | null => {
+    if (!imdbId && !tmdbId) return null;
+    // Supported embed servers from 67movies.homes/server.js configuration
+    const tid = tmdbId;
+    const iid = imdbId;
+    switch (server) {
+      case 'moviesapi':
+        return isTV
+          ? `https://moviesapi.to/tv/${tid}-${season}-${episode}`
+          : `https://moviesapi.to/movie/${tid}`;
+      case 'cinezo':
+        return isTV
+          ? `https://player.cinezo.live/embed/tv/${tid}/${season}/${episode}`
+          : `https://player.cinezo.live/embed/movie/${tid}`;
+      case 'cinesrc':
+        return isTV
+          ? `https://cinesrc.st/embed/tv/${tid}?s=${season}&e=${episode}`
+          : `https://cinesrc.st/embed/movie/${tid}`;
+      case 'peestream':
+        return isTV
+          ? `https://peestream.in/embed/?tmdbId=${tid}&type=show&season=${season}&episode=${episode}`
+          : `https://peestream.in/embed/?tmdbId=${tid}&type=movie`;
+      case 'flaxmovies':
+        return isTV
+          ? `https://flaxmovies.xyz/embed/tv/${tid}/${season}/${episode}`
+          : `https://flaxmovies.xyz/embed/movie/${tid}`;
+      case 'vidsrc':
+        return isTV
+          ? `https://vidsrc-embed.ru/embed/tv/${iid}-${season}-${episode}`
+          : `https://vidsrc-embed.ru/embed/movie/${iid}`;
+      case 'videasy':
+        return isTV
+          ? `https://player.videasy.net/tv/${tid}/${season}/${episode}`
+          : `https://player.videasy.net/movie/${tid}`;
+      default: {
+        // Original gemma embed (default fallback)
+        if (!iid) return null;
+        const prefix = isTV ? 's' : 'f';
+        let spUrl = `https://gemma416okl.com/play/${prefix}${iid}?d=allmovielandapp.app`;
+        if (isTV) spUrl += `&s=${season}&e=${episode}`;
+        return spUrl;
+      }
+    }
+  }, [imdbId, tmdbId, isTV]);
 
   const switchToMoviPlayer = useCallback(async (season: number, episode: number) => {
     const playbackLoadId = ++playbackLoadIdRef.current;
     sourceSelectionIdRef.current += 1;
     destroyP2PClient();
+    setActiveRegisteredSource(null);
     setPlayerMode('movi');
     setIframeSrc('');
     setHlsSrc('');
@@ -2284,9 +2332,21 @@ export default function App() {
     }
   }, [destroyP2PClient, tmdbId, type, isTV]);
 
-  const switchPlayer = useCallback((season: number, episode: number) => {
-    void switchToMoviPlayer(season, episode);
-  }, [switchToMoviPlayer]);
+  const switchToProviderEmbed = useCallback((season: number, episode: number, server = 'default') => {
+    const src = buildIframeSrc(season, episode, server);
+    if (!src) return;
+    playbackLoadIdRef.current += 1;
+    sourceSelectionIdRef.current += 1;
+    destroyP2PClient();
+    setP2pActive(false);
+    setActiveRegisteredSource(null);
+    setIframeSrc(src);
+    setIframeServer(server);
+    setHlsSrc('');
+    setDirectSrc('');
+    setPlayerMode('iframe');
+    setAppMode('playing');
+  }, [buildIframeSrc, destroyP2PClient]);
 
   const load = useCallback(async (season: number, episode: number) => {
     const playbackLoadId = ++playbackLoadIdRef.current;
@@ -2629,8 +2689,11 @@ export default function App() {
     setP2pActive(true);
     setP2pProg(0);
     setP2pSpeed(0);
+    setIframeSrc('');
     setHlsSrc('');
     setDirectSrc('');
+    setPlayerMode('movi');
+    setAppMode('playing');
 
     let client: any;
     try {
@@ -2710,12 +2773,61 @@ export default function App() {
     if (t) { setActiveQ(sourceId); startP2P(t); }
   }, [qualities, startP2P]);
 
+  const selectPlaybackSource = useCallback((value: string) => {
+    if (value === 'movi') {
+      void switchToMoviPlayer(currentSeason, currentEpisode);
+      return;
+    }
+    if (value === 'provider') {
+      switchToProviderEmbed(currentSeason, currentEpisode);
+      return;
+    }
+    // Embed server selection: "embed:moviesapi", "embed:cinezo", etc.
+    if (value.startsWith('embed:')) {
+      const server = value.slice('embed:'.length);
+      switchToProviderEmbed(currentSeason, currentEpisode, server);
+      return;
+    }
+    const sourceId = value.startsWith('source:') ? value.slice('source:'.length) : '';
+    const source = registeredSources.find((item) => item.id === sourceId);
+    if (!source) return;
+    if (source.provider === 'torrent') {
+      const torrent = qualities.find((item) => item.id === source.id);
+      if (torrent) {
+        setActiveQ(torrent.id);
+        startP2P(torrent);
+      }
+      return;
+    }
+    destroyP2PClient();
+    setP2pActive(false);
+    void selectRegisteredSource(source);
+  }, [
+    currentEpisode,
+    currentSeason,
+    destroyP2PClient,
+    qualities,
+    registeredSources,
+    selectRegisteredSource,
+    startP2P,
+    switchToMoviPlayer,
+    switchToProviderEmbed,
+  ]);
+
   if (!hasMedia) return p.get('library') === '1' ? <LibraryHome /> : <DiscoverHome />;
 
   const resolvedTitle = detailMeta?.title || title || 'Untitled';
   const resolvedBackdrop = detailMeta?.backdropPath || poster || '';
   const resolvedPoster = detailMeta?.posterPath || poster || '';
   const resolvedYear = year || (detailMeta?.releaseDate || detailMeta?.firstAirDate || '').slice(0, 4);
+  const playbackSourceValue = p2pActive
+    ? `source:${activeQ}`
+    : playerMode === 'iframe' && iframeSrc
+      ? 'provider'
+      : activeRegisteredSource?.id
+        ? `source:${activeRegisteredSource.id}`
+      : 'movi';
+  const canUseProviderEmbed = Boolean(buildIframeSrc(currentSeason, currentEpisode));
 
   return (
     <div className="m4u-page-shell">
@@ -2741,7 +2853,6 @@ export default function App() {
                 isTV={isTV}
                 currentSeason={currentSeason}
                 currentEpisode={currentEpisode}
-                onSwitchPlayer={() => switchPlayer(currentSeason, currentEpisode)}
                 theaterMode={theaterMode}
                 onToggleTheaterMode={() => setTheaterMode((value) => !value)}
               />
@@ -2817,8 +2928,9 @@ export default function App() {
             isOwner={isOwner}
             onDeleteMedia={deleteMedia}
             onOpenEpisodes={isTV ? () => setShowEpisodePanel(true) : undefined}
-            onSwitchPlayer={() => switchPlayer(currentSeason, currentEpisode)}
-            canSwitchPlayer={playerMode === 'iframe'}
+            playbackSourceValue={playbackSourceValue}
+            canUseProviderEmbed={canUseProviderEmbed}
+            onSelectPlaybackSource={selectPlaybackSource}
           />
         </div>
 

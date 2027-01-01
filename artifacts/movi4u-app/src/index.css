@@ -1050,7 +1050,7 @@ button {
 .watch-p2p-privacy-note {
   position: absolute;
   z-index: 20;
-  bottom: 20px;
+  bottom: 16px;
   left: 16px;
   max-width: min(90%, 520px);
   margin: 0;
@@ -1061,6 +1061,10 @@ button {
   color: #d0cfcc;
   font-size: 11px;
   pointer-events: none;
+}
+
+.watch-p2p-privacy-note.has-player {
+  bottom: 64px;
 }
 
 @media (max-width: 720px) {
@@ -3563,16 +3567,6 @@ input[type="search"]::-ms-clear {
 
 /* ── Responsive Breakpoints ────────────────────────────────────────── */
 @media (max-width: 900px) {
-  .m4u-navbar-inner {
-    flex-wrap: wrap;
-    gap: 8px 12px;
-    padding: 12px 20px;
-  }
-  .m4u-search-bar {
-    order: 3;
-    flex: 1 0 100%;
-    max-width: none;
-  }
   .m4u-main,
   .detail-shell {
     padding-left: 20px;
@@ -3585,7 +3579,7 @@ input[type="search"]::-ms-clear {
   .m4u-spotlight-inner {
     grid-template-columns: 132px minmax(0, 1fr);
     gap: 20px;
-    padding: 22px;
+    padding: 20px;
   }
   .m4u-spotlight-poster {
     width: 132px;
@@ -3600,38 +3594,26 @@ input[type="search"]::-ms-clear {
 }
 
 @media (max-width: 640px) {
-  .m4u-navbar-inner {
-    padding: 12px 16px;
-  }
-  .m4u-navbar-left {
-    gap: 12px;
-  }
-  .m4u-brand-word {
-    font-size: 15px;
-  }
-  .m4u-nav-link {
-    padding: 0 10px;
-    font-size: 12px;
-  }
-  .m4u-hide-mobile {
-    display: none;
-  }
-  .m4u-header-pill {
-    width: 34px;
-    height: 34px;
-    padding: 0;
-  }
   .m4u-main,
   .detail-shell {
     padding: 16px 16px 40px;
   }
   .m4u-spotlight-inner {
     grid-template-columns: 1fr;
-    gap: 16px;
-    padding: 18px;
+    gap: 12px;
+    padding: 16px;
   }
   .m4u-spotlight-poster {
-    width: 120px;
+    display: none;
+  }
+  .m4u-spotlight-title {
+    font-size: clamp(22px, 6vw, 28px);
+  }
+  .m4u-spotlight-overview {
+    -webkit-line-clamp: 2;
+  }
+  .m4u-spotlight-actions {
+    margin-top: 14px;
   }
   .m4u-spotlight-scrim {
     background: linear-gradient(
@@ -3669,11 +3651,12 @@ input[type="search"]::-ms-clear {
   }
   .local-player-dialog {
     width: 100%;
-    max-height: 100vh;
+    max-width: 100vw;
+    max-height: 100dvh;
     border-radius: 0;
   }
   .local-player-video {
-    max-height: calc(100vh - 104px);
+    max-height: calc(100dvh - 104px);
   }
 }
 
@@ -3689,12 +3672,12 @@ input[type="search"]::-ms-clear {
 
 .watch-shell {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(340px, 420px);
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 360px);
   align-items: start;
   gap: 24px;
   width: min(100%, 1760px);
   margin: 0 auto;
-  padding: 24px 28px 48px;
+  padding: 20px 28px 48px;
 }
 
 .watch-shell.is-theater-mode {
@@ -3720,10 +3703,17 @@ input[type="search"]::-ms-clear {
   isolation: isolate;
   width: 100%;
   aspect-ratio: 16 / 9;
+  max-height: calc(100dvh - 104px);
+  margin: 0 auto;
   overflow: hidden;
   border: 1px solid var(--catalog-line);
   border-radius: 14px;
   background: #000;
+}
+
+.watch-shell.is-theater-mode .watch-stage,
+.watch-shell.is-theater-mode .watch-iframe-wrap {
+  max-height: calc(100dvh - 84px);
 }
 
 .watch-stage-state {
@@ -3800,14 +3790,22 @@ input[type="search"]::-ms-clear {
   display: flex;
   align-items: flex-start;
   gap: 12px;
-  padding: 20px;
-  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.7), transparent);
+  padding: 16px 20px 28px;
+  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.78), transparent);
+  opacity: 0;
+  pointer-events: none;
   transition: opacity 180ms ease;
 }
 
-.watch-player-topbar.is-visible {
+.watch-player-topbar.is-visible,
+.watch-player-topbar:focus-within {
   opacity: 1;
   pointer-events: auto;
+}
+
+.cine-player-shell.is-locked .watch-player-topbar {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .watch-player-icon-btn,
@@ -3933,8 +3931,8 @@ input[type="search"]::-ms-clear {
 .watch-iframe-floating-actions {
   position: absolute;
   z-index: 3;
-  right: 16px;
-  bottom: 16px;
+  top: 12px;
+  right: 12px;
   display: flex;
   gap: 8px;
 }
@@ -4539,9 +4537,9 @@ input[type="search"]::-ms-clear {
 
   .watch-player-topbar {
     display: grid;
-    grid-template-columns: 36px minmax(0, 1fr);
-    gap: 8px;
-    padding: 8px;
+    grid-template-columns: 32px minmax(0, 1fr);
+    gap: 4px 8px;
+    padding: 6px 8px 16px;
   }
 
   .watch-player-topbar > .watch-player-icon-btn {
@@ -4560,7 +4558,7 @@ input[type="search"]::-ms-clear {
     grid-column: 1 / -1;
     grid-row: 2;
     justify-content: flex-start;
-    gap: 6px;
+    gap: 4px;
     min-width: 0;
     max-width: 100%;
     overflow-x: auto;
@@ -4578,29 +4576,30 @@ input[type="search"]::-ms-clear {
   }
 
   .watch-player-title {
-    font-size: 14px;
+    font-size: 13px;
   }
 
   .watch-player-sub {
     font-size: 11px;
-  }
-
-  .watch-player-top-actions {
-    gap: 4px;
+    margin-top: 1px;
   }
 
   .watch-player-top-actions .cine-source-select {
-    max-width: min(132px, 38vw);
+    max-width: min(124px, 36vw);
+    height: 30px;
+    font-size: 11px;
   }
 
   .watch-player-icon-btn {
-    flex-basis: 40px;
-    width: 40px;
-    min-height: 40px;
+    flex-basis: 32px;
+    width: 32px;
+    min-height: 32px;
   }
 
   .watch-player-pill-btn {
-    min-height: 40px;
+    min-height: 30px;
+    padding: 0 8px;
+    font-size: 11px;
   }
 
   .watch-info-card {
@@ -4665,6 +4664,10 @@ input[type="search"]::-ms-clear {
 }
 
 @media (max-width: 900px) {
+  .m4u-hide-mobile {
+    display: none;
+  }
+
   .m4u-navbar-inner {
     display: grid;
     grid-template-columns: 38px minmax(0, 1fr) auto;
