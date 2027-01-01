@@ -1552,7 +1552,7 @@ test("player exposes distinct codec variants with bitrate labels", async ({ page
   await expect(player).toHaveAttribute("data-last-quality-change", hevcTrackId || "");
 });
 
-test("player defaults to a fixed rendition and offers adaptive Auto", async ({ page }) => {
+test("player keeps Auto available without duplicate app-driven buffering switches", async ({ page }) => {
   test.setTimeout(60000);
   await page.addInitScript(() => localStorage.setItem("movi:quality-auto", "1"));
   let downloadSourceId = "";
@@ -1848,56 +1848,38 @@ test("player defaults to a fixed rendition and offers adaptive Auto", async ({ p
   await expect(qualityLabels.nth(3)).toHaveText("480p");
   await expect(player.locator('.movi-quality-item[data-src="__auto__"]')).not.toHaveClass(/movi-quality-active/);
   await expect.poll(() => player.evaluate((element) => element.classList.contains("movi-native-video"))).toBe(true);
-  await player.evaluate((element) => {
-    const sources = Array.from(element.querySelectorAll(":scope > source"));
-    for (const source of sources) source.removeAttribute("data-default");
-    sources[0]?.setAttribute("data-default", "");
-  });
-  const requested720Src = await qualityRungs.nth(1).getAttribute("src");
-  const expectedRecoveryHeight = await player.evaluate((element) => {
-    const activeHeight = Number(element.querySelector(":scope > source[data-default]")?.getAttribute("data-height") || 0);
-    const lowerHeights = Array.from(element.querySelectorAll(":scope > source"))
-      .map((source) => Number(source.getAttribute("data-height") || 0))
-      .filter((height) => height < activeHeight)
-      .sort((left, right) => right - left);
-    return String(lowerHeights[0] || "");
-  });
-  expect(expectedRecoveryHeight).not.toBe("");
-  await player.evaluate((element) => {
-    const moviElement = element as HTMLElement & {
-      player: { switchVideoRenditionInPlace: (url: string) => Promise<boolean> } | null;
-    };
-    element.classList.add("is-buffering");
-    element.shadowRoot?.addEventListener("click", (event) => {
-      const target = event.target;
-      if (!(target instanceof Element) || !target.closest('.movi-quality-item[data-src="__auto__"]')) return;
-      const engine = moviElement.player;
-      if (!engine) throw new Error("Player engine is not ready.");
-      const originalSwitch = engine.switchVideoRenditionInPlace;
-      Object.defineProperty(engine, "switchVideoRenditionInPlace", {
-        configurable: true,
-        value: async (url: string) => {
-          const rendition = Array.from(element.querySelectorAll(":scope > source"))
-            .find((source) => source.getAttribute("src") === url);
-          element.setAttribute("data-auto-buffer-recovery-height", rendition?.getAttribute("data-height") || "");
-          Object.defineProperty(engine, "switchVideoRenditionInPlace", {
-            configurable: true,
-            value: originalSwitch,
-          });
-          return true;
-        },
-      });
-    }, true);
-  });
   await player.locator('.movi-quality-item[data-src="__auto__"]').click();
-  await expect.poll(() => player.evaluate((element) =>
-    Boolean(element.shadowRoot?.querySelector('.movi-quality-item[data-src="__auto__"]')?.classList.contains("movi-quality-active"))
-  )).toBe(true);
-  await expect(player).toHaveAttribute("data-auto-buffer-recovery-height", expectedRecoveryHeight);
-  await player.evaluate((element) => {
+  await expect.poll(() => player.evaluate((element) => {
+    const engine = (element as HTMLElement & { player?: { isAutoQuality?: () => boolean } }).player;
+    return engine?.isAutoQuality?.() ?? false;
+  })).toBe(true);
+  const appRecoverySwitches = await player.evaluate((element) => {
+    const engine = (element as HTMLElement & {
+      player?: {
+        isAutoQuality?: () => boolean;
+        switchVideoRenditionInPlace?: (url: string) => Promise<boolean>;
+      };
+    }).player;
+    if (!engine) throw new Error("Player engine is not ready.");
+    const originalSwitch = engine.switchVideoRenditionInPlace;
+    let switchCount = 0;
+    Object.defineProperty(engine, "switchVideoRenditionInPlace", {
+      configurable: true,
+      value: async () => {
+        switchCount += 1;
+        return true;
+      },
+    });
+    element.classList.add("is-buffering");
+    element.dispatchEvent(new CustomEvent("qualitychange", { detail: { auto: true } }));
     element.classList.remove("is-buffering");
-    element.dispatchEvent(new Event("playing"));
+    Object.defineProperty(engine, "switchVideoRenditionInPlace", {
+      configurable: true,
+      value: originalSwitch,
+    });
+    return switchCount;
   });
+  expect(appRecoverySwitches).toBe(0);
   await qualityButton.click();
   const requested1080Src = await qualityRungs.nth(0).getAttribute("src");
   await player.locator(`.movi-quality-item[data-src="${requested1080Src}"]`).click();

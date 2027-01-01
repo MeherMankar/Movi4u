@@ -983,9 +983,6 @@ function CinePlayer(props: PlayerProps) {
 
   const playerRef = useRef<MoviElement>(null);
   const shellRef = useRef<HTMLDivElement>(null);
-  const bufferingRef = useRef(false);
-  const autoBufferRecoveryAttemptedRef = useRef(false);
-  const autoBufferRecoveryRetriesRef = useRef(0);
   const [lockControlTarget, setLockControlTarget] = useState<HTMLElement | null>(null);
   const failedSourceIdsRef = useRef(new Set<string>());
   const failedPlaybackSourceIdsRef = useRef(new Set<string>());
@@ -1241,64 +1238,14 @@ function CinePlayer(props: PlayerProps) {
   useEffect(() => {
     const player = playerRef.current;
     if (!player || qualityRenditions.length < 2) return;
-    const root = player.shadowRoot;
-    const recoverAutoQualityDuringBuffering = () => {
-      if ((!bufferingRef.current && !player.classList.contains('is-buffering')) ||
-        autoBufferRecoveryAttemptedRef.current) {
-        return;
-      }
-      const engine = player.player;
-      if (!engine?.isAutoQuality()) {
-        if (autoBufferRecoveryRetriesRef.current < 10) {
-          autoBufferRecoveryRetriesRef.current += 1;
-          window.setTimeout(recoverAutoQualityDuringBuffering, 50);
-        }
-        return;
-      }
-      autoBufferRecoveryRetriesRef.current = 0;
-      const currentSrc = player.querySelector<HTMLSourceElement>(":scope > source[data-default]")?.getAttribute("src");
-      const currentRendition = qualityRenditions.find((item) => item.src === currentSrc)
-        || qualityRenditions.find((item) => item.source.id === activeRegisteredSource?.id);
-      if (!currentRendition) {
-        return;
-      }
-      const lowerRendition = qualityRenditions
-        .filter((item) => item.height < currentRendition.height)
-        .sort((left, right) => right.height - left.height)[0];
-      if (!lowerRendition) {
-        return;
-      }
-      autoBufferRecoveryAttemptedRef.current = true;
-      void engine.switchVideoRenditionInPlace(lowerRendition.src).then((switched) => {
-        if (!switched) {
-          autoBufferRecoveryAttemptedRef.current = false;
-          console.warn(`Auto quality could not switch to ${lowerRendition.height}p while buffering.`);
-        }
-      }).catch((error) => {
-        autoBufferRecoveryAttemptedRef.current = false;
-        console.warn(`Auto quality could not switch to ${lowerRendition.height}p while buffering.`, error);
-      });
-    };
     const onWaiting = () => {
-      if (!bufferingRef.current) autoBufferRecoveryAttemptedRef.current = false;
-      bufferingRef.current = true;
       sendPlaybackTelemetry("waiting", { positionSeconds: player.currentTime });
     };
     const onPlaying = () => {
-      bufferingRef.current = false;
-      autoBufferRecoveryAttemptedRef.current = false;
-      autoBufferRecoveryRetriesRef.current = 0;
       sendPlaybackTelemetry("playing", { positionSeconds: player.currentTime });
-    };
-    const onAutoQualityClick = (event: Event) => {
-      const target = event.target;
-      if (!(target instanceof Element) || !target.closest('.movi-quality-item[data-src="__auto__"]')) return;
-      queueMicrotask(recoverAutoQualityDuringBuffering);
     };
     const onQualityChange = (event: Event) => {
       const detail = (event as CustomEvent<{ auto?: boolean; height?: number; label?: string; src?: string }>).detail;
-      if (detail?.auto) recoverAutoQualityDuringBuffering();
-      else if (detail?.auto === false) autoBufferRecoveryAttemptedRef.current = false;
       const rendition = detail?.src
         ? qualityRenditions.find((item) => item.src === detail.src)
         : detail?.label
@@ -1318,12 +1265,10 @@ function CinePlayer(props: PlayerProps) {
     player.addEventListener('waiting', onWaiting);
     player.addEventListener('playing', onPlaying);
     player.addEventListener('qualitychange', onQualityChange);
-    root?.addEventListener('click', onAutoQualityClick, true);
     return () => {
       player.removeEventListener('waiting', onWaiting);
       player.removeEventListener('playing', onPlaying);
       player.removeEventListener('qualitychange', onQualityChange);
-      root?.removeEventListener('click', onAutoQualityClick, true);
     };
   }, [onRegisteredRenditionActive, qualityRenditions, runtimeMinutes, sendPlaybackTelemetry]);
 
