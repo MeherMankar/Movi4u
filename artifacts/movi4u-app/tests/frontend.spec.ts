@@ -1295,6 +1295,56 @@ test("iframe player does not expose the NetMirror wrapper as native playback", a
   await expect(page.getByRole("button", { name: /NetMirror/i })).toHaveCount(0);
 });
 
+test("playback source picker switches between the provider embed and catalog source", async ({ page }) => {
+  await page.route("**/api/**", (route) => route.fulfill({
+    status: 404,
+    contentType: "application/json",
+    body: JSON.stringify({ error: "Not found." }),
+  }));
+  await page.route("**/api/auth/me", (route) => route.fulfill({
+    status: 401,
+    contentType: "application/json",
+    body: JSON.stringify({ error: "Authentication required." }),
+  }));
+  await page.route("**/api/media/by-tmdb/550/movie", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({
+      media: { id: "media-550" },
+      sources: [
+        { id: "catalog-source", provider: "direct", sourceType: "direct_https", label: "Test library source", supportsStreaming: true },
+        { id: "torrent-source", provider: "torrent", sourceType: "webtorrent", label: "Test torrent", torrentMagnet: "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567", quality: "720p" },
+      ],
+    }),
+  }));
+  await page.route("**/api/media/media-550/playback", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({
+      sourceId: "catalog-source",
+      playbackType: "direct",
+      provider: "direct",
+      streamUrl: "/api/stream/catalog-source",
+      mimeType: "video/mp4",
+    }),
+  }));
+
+  await page.goto("/?type=movie&id=550&imdb=tt0133093&title=Test%20Movie");
+  const sourcePicker = page.getByRole("combobox", { name: "Playback source" });
+  await expect(sourcePicker).toHaveValue("source:catalog-source");
+  await expect(sourcePicker.locator("option")).toContainText([
+    "Movi4u automatic",
+    "Stream provider embed",
+    "Test library source",
+    "Test torrent",
+  ]);
+  await expect(sourcePicker.locator('optgroup[label="Movi4u indexed / scraped"]')).toHaveCount(1);
+
+  await sourcePicker.selectOption("provider");
+  await page.getByRole("button", { name: "Play Test Movie" }).click();
+  await expect(page.locator("iframe.watch-iframe")).toBeAttached();
+  await sourcePicker.selectOption("source:catalog-source");
+  await expect(page.locator("iframe.watch-iframe")).toHaveCount(0);
+});
+
 test("theater mode expands the player and subtitles remain usable", async ({ page }) => {
   await page.route("**/api/auth/me", (route) => route.fulfill({
     status: 401,

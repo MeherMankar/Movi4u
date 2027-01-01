@@ -2,29 +2,29 @@
 
 /* ── Design tokens ─────────────────────────────────────────────────── */
 :root {
-  --mov-accent: #c92a2a;
-  --mov-accent-ink: #ff6b6b;
-  --mov-accent-hover: #b02525;
-  --mov-accent-contrast: #faf9f7;
-  --mov-accent-rgb: 201, 42, 42;
+  --mov-accent: #dc2626;
+  --mov-accent-ink: #f87171;
+  --mov-accent-hover: #b91c1c;
+  --mov-accent-contrast: #ffffff;
+  --mov-accent-rgb: 220, 38, 38;
 
-  --catalog-paper: #141415;
-  --catalog-deep: #0f0f10;
-  --catalog-surface: #19191b;
-  --catalog-raised: #232325;
-  --catalog-glass: rgba(20, 20, 21, 0.9);
-  --catalog-ink: #ededed;
-  --catalog-secondary: #a1a1a6;
-  --catalog-muted: #85858b;
-  --catalog-line: rgba(237, 237, 237, 0.08);
-  --catalog-line-hover: rgba(237, 237, 237, 0.16);
-  --catalog-scrollbar-thumb: rgba(237, 237, 237, 0.14);
-  --catalog-scrollbar-thumb-hover: rgba(237, 237, 237, 0.24);
-  --catalog-progress-track: rgba(237, 237, 237, 0.12);
-  --catalog-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
+  --catalog-paper: #0c0c0e;
+  --catalog-deep: #070709;
+  --catalog-surface: #131316;
+  --catalog-raised: #1c1c21;
+  --catalog-glass: rgba(12, 12, 14, 0.88);
+  --catalog-ink: #f4f4f5;
+  --catalog-secondary: #a1a1aa;
+  --catalog-muted: #71717a;
+  --catalog-line: rgba(244, 244, 245, 0.08);
+  --catalog-line-hover: rgba(244, 244, 245, 0.16);
+  --catalog-scrollbar-thumb: rgba(244, 244, 245, 0.14);
+  --catalog-scrollbar-thumb-hover: rgba(244, 244, 245, 0.24);
+  --catalog-progress-track: rgba(244, 244, 245, 0.12);
+  --catalog-shadow: 0 16px 40px rgba(0, 0, 0, 0.52);
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 
-  --font-display: Georgia, "Times New Roman", serif;
+  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
@@ -1390,7 +1390,7 @@ button {
   border-radius: 16px;
   border: 1px solid var(--catalog-line);
   background: var(--catalog-deep);
-  color: #ededed;
+  color: #f4f4f5;
   margin-bottom: 24px;
 }
 
@@ -1406,7 +1406,10 @@ button {
 }
 
 .m4u-spotlight-bg.is-ambient {
-  background: #18181a;
+  background:
+    radial-gradient(ellipse 75% 85% at 82% 28%, rgba(var(--mov-accent-rgb), 0.18), transparent 65%),
+    radial-gradient(ellipse 60% 70% at 20% 80%, rgba(255, 255, 255, 0.04), transparent 60%),
+    #111114;
 }
 
 .m4u-spotlight-scrim {
@@ -1414,9 +1417,9 @@ button {
   inset: 0;
   background: linear-gradient(
     90deg,
-    rgba(15, 15, 16, 0.94) 0%,
-    rgba(15, 15, 16, 0.78) 48%,
-    rgba(15, 15, 16, 0.34) 100%
+    rgba(10, 10, 12, 0.96) 0%,
+    rgba(10, 10, 12, 0.8) 48%,
+    rgba(10, 10, 12, 0.32) 100%
   );
 }
 
@@ -1424,18 +1427,20 @@ button {
   position: relative;
   z-index: 1;
   display: grid;
-  grid-template-columns: 148px minmax(0, 1fr);
+  grid-template-columns: 160px minmax(0, 1fr);
   align-items: center;
-  gap: 24px;
-  padding: 24px;
+  gap: 28px;
+  min-height: 296px;
+  padding: 28px 32px;
 }
 
 .m4u-spotlight-poster {
-  width: 148px;
+  width: 160px;
   aspect-ratio: 2 / 3;
-  border-radius: 8px;
+  border-radius: 10px;
   overflow: hidden;
   border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.65);
 }
 
 .m4u-spotlight-copy {
@@ -1501,11 +1506,11 @@ button {
 
 .m4u-spotlight-title {
   font-family: var(--font-display);
-  font-size: clamp(32px, 3.2vw, 44px);
-  font-weight: 400;
-  letter-spacing: 0;
-  line-height: 1.05;
-  color: #ededed;
+  font-size: clamp(28px, 3.4vw, 44px);
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  line-height: 1.08;
+  color: #ffffff;
 }
 
 .m4u-spotlight-meta {
@@ -1598,8 +1603,13 @@ button {
 }
 
 .m4u-spotlight .m4u-btn-primary {
-  background: #ededed;
-  color: #141415;
+  background: var(--mov-accent);
+  color: var(--mov-accent-contrast);
+}
+
+.m4u-spotlight .m4u-btn-primary:hover:not(:disabled) {
+  background: var(--mov-accent-hover);
+  opacity: 1;
 }
 
 .m4u-btn-primary:hover:not(:disabled) {
@@ -1670,12 +1680,16 @@ button {
   padding-bottom: 16px;
 }
 
+.m4u-filters-mobile-toggle {
+  display: none;
+}
+
 .m4u-catalog-filters {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   margin: 0 0 24px;
-  padding: 16px;
+  padding: 12px 16px;
   border: 1px solid var(--catalog-line);
   border-radius: 12px;
   background: var(--catalog-surface);
@@ -1770,22 +1784,32 @@ button {
 }
 
 @media (max-width: 640px) {
+  .m4u-filters-mobile-toggle {
+    display: inline-flex;
+  }
+  .m4u-catalog-filters {
+    display: none;
+    padding: 12px;
+  }
+  .m4u-catalog-filters.is-open {
+    display: flex;
+  }
   .m4u-catalog-filters-fields {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .m4u-catalog-filters select,
   .m4u-catalog-filters input {
-    min-height: 44px;
+    min-height: 40px;
   }
   .m4u-catalog-filters-actions {
     justify-content: stretch;
   }
   .m4u-catalog-filters-actions button {
     flex: 1;
-    min-height: 40px;
+    min-height: 38px;
   }
   .m4u-pill-tab {
-    min-height: 40px;
+    min-height: 36px;
   }
 }
 
@@ -2048,6 +2072,11 @@ button {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  transition: transform 240ms var(--ease-out);
+}
+
+.m4u-card:hover .m4u-poster-img {
+  transform: scale(1.04);
 }
 
 .m4u-poster-fallback {
@@ -2058,6 +2087,9 @@ button {
   flex-direction: column;
   justify-content: space-between;
   padding: 12px;
+  background:
+    radial-gradient(ellipse 90% 55% at 50% 0%, rgba(var(--mov-accent-rgb), 0.14), transparent 70%),
+    linear-gradient(170deg, #1d1d24 0%, #101014 100%);
   color: #ededed;
   overflow: hidden;
 }
@@ -4167,6 +4199,17 @@ input[type="search"]::-ms-clear {
   gap: 8px;
 }
 
+.watch-source-box {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  padding: 14px 16px;
+  border: 1px solid var(--catalog-line);
+  border-radius: 12px;
+  background: var(--catalog-raised);
+}
+
 .watch-source-picker {
   display: flex;
   flex-direction: column;
@@ -4177,11 +4220,11 @@ input[type="search"]::-ms-clear {
 
 .watch-source-picker select {
   width: min(100%, 480px);
-  min-height: 40px;
+  min-height: 38px;
   padding: 0 12px;
   border: 1px solid var(--catalog-line-hover);
   border-radius: 8px;
-  background: var(--catalog-raised);
+  background: var(--catalog-surface);
   color: var(--catalog-ink);
   font: inherit;
 }

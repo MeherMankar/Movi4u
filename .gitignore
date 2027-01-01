@@ -93,3 +93,4 @@ attached_assets/
 
 # Imported Telegram videos (configure MOVIE_STORAGE_DIR for production)
 data/movies/
+artifacts/movi4u-app/debug.log

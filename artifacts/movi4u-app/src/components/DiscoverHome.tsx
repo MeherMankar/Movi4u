@@ -218,7 +218,6 @@ function CatalogCard({ item }: { item: IndexedMedia }) {
             </>
           ) : null}
         </div>
-        {item.overview ? <p className="m4u-card-overview">{item.overview}</p> : null}
       </div>
     </article>
   );
@@ -412,6 +411,7 @@ export default function DiscoverHome() {
   const [error, setError] = useState("");
   const [onDemandStatus, setOnDemandStatus] = useState<"idle" | "searching" | "pending" | "found" | "not_found">("idle");
   const [onDemandTitle, setOnDemandTitle] = useState("");
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
   const refreshIndexedMedia = useCallback(async () => {
     const params = buildIndexedMediaParams(page, type, query, filters);
@@ -797,10 +797,19 @@ export default function DiscoverHome() {
                 {catalog.totalResults} {catalog.totalResults === 1 ? "title" : "titles"}
               </span>
             ) : null}
+            <button
+              type="button"
+              className={`m4u-btn-secondary is-compact m4u-filters-mobile-toggle${filtersOpen || hasActiveFilters ? " is-saved" : ""}`}
+              onClick={() => setFiltersOpen((open) => !open)}
+              aria-expanded={filtersOpen}
+            >
+              <SlidersHorizontal size={14} strokeWidth={1.5} aria-hidden="true" />
+              <span>Filters{hasActiveFilters ? ` (${Object.values(filters).filter(Boolean).length})` : ""}</span>
+            </button>
           </div>
         </section>
 
-        <form className="m4u-catalog-filters" aria-label="Additional catalog filters" onSubmit={applyFilters}>
+        <form className={`m4u-catalog-filters${filtersOpen ? " is-open" : ""}`} aria-label="Additional catalog filters" onSubmit={applyFilters}>
           <div className="m4u-catalog-filters-head">
             <SlidersHorizontal size={14} strokeWidth={1.5} aria-hidden="true" />
             <span>Filters</span>
