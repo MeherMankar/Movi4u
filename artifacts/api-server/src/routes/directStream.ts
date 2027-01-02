@@ -10,14 +10,23 @@ import {
   resolveProviderPage,
 } from "../lib/sourceAdapters";
 import { extractVideoQuality, rankVideoQualityLinks } from "../lib/sourceMetadata";
-import { canRefreshSourceReference, persistRefreshedSourceReference } from "../lib/sourceReferenceUpdate";
+import {
+  canRefreshSourceReference,
+  isDefinitiveSourceFailureStatus,
+  isTransientSourceFailureStatus,
+  persistRefreshedSourceReference,
+} from "../lib/sourceReferenceUpdate";
 import { logger } from "../lib/logger";
 import { bypassUrl } from "../lib/bypassClient";
 import { parseByteRange } from "../lib/httpRange";
 import { createRateLimiter } from "../lib/rateLimit";
 import { parseCdnExpiresAt } from "../lib/cdnExpiry";
 import { normalizeMimeType } from "../lib/sourceMimeType";
-import { reserveStreamSlot, releaseStreamSlot } from "../lib/streamLimiter";
+import {
+  abortOnStreamClientDisconnect,
+  reserveStreamSlot,
+  releaseStreamSlot,
+} from "../lib/streamLimiter";
 
 const router: IRouter = Router();
 const STREAM_STARTUP_TIMEOUT_MS = Math.min(
@@ -34,6 +43,21 @@ const streamLimiter = createRateLimiter({
 function looksLikeProviderError(body: Uint8Array): boolean {
   const prefix = Buffer.from(body.subarray(0, 512)).toString("utf8").replace(/^\uFEFF/, "").trimStart().toLowerCase();
   return /^<!doctype\s+html|^<html\b|^\{\s*["'](?:error|message|success)["']\s*:/.test(prefix);
+}
+
+function waitForDrainOrClose(res: ExpressResponse): Promise<void> {
+  if (res.destroyed || res.writableEnded) return Promise.resolve();
+  return new Promise((resolve) => {
+    const finish = () => {
+      res.off("drain", finish);
+      res.off("close", finish);
+      res.off("error", finish);
+      resolve();
+    };
+    res.once("drain", finish);
+    res.once("close", finish);
+    res.once("error", finish);
+  });
 }
 
 function downloadFilename(label: unknown, sourceId: string, contentType: string, source?: Record<string, unknown>): string {
@@ -97,7 +121,8 @@ function canRefreshSource(source: Record<string, unknown>): boolean {
 }
 
 function needsSourceRefresh(response: globalThis.Response): boolean {
-  return [401, 403, 404, 410].includes(response.status) ||
+  return isDefinitiveSourceFailureStatus(response.status) ||
+    isTransientSourceFailureStatus(response.status) ||
     /text\/html|application\/json/i.test(response.headers.get("content-type") || "");
 }
 
@@ -225,19 +250,9 @@ async function refreshSourceReference(
   init: RequestInit,
   signal: AbortSignal,
 ): Promise<{ url: string; response: globalThis.Response } | null> {
-  let candidates: string[];
-  try {
-    candidates = await resolveSourceCandidatesFromBypass(source, rejectedUrl, signal);
-  } catch (error) {
-    if (!signal.aborted) {
-      await updateMediaSource(sourceId, {
-        status: "expired",
-        isAvailable: false,
-        lastCheckedAt: new Date(),
-      });
-    }
-    throw error;
-  }
+  const candidates = await resolveSourceCandidatesFromBypass(source, rejectedUrl, signal);
+  let sawDefinitiveFailure = false;
+  let sawTransientFailure = false;
 
   for (const url of candidates) {
     let response: globalThis.Response;
@@ -246,6 +261,7 @@ async function refreshSourceReference(
         ? await fetchSourceProbe(url, signal)
         : await fetchWithValidatedRedirect(url, { ...init, signal });
     } catch {
+      sawTransientFailure = true;
       continue;
     }
     if (responseIsMedia(response) && !isIncompleteResponse(source, response)) {
@@ -270,14 +286,18 @@ async function refreshSourceReference(
       }
       return { url, response };
     }
+    if (isDefinitiveSourceFailureStatus(response.status)) sawDefinitiveFailure = true;
+    if (isTransientSourceFailureStatus(response.status)) sawTransientFailure = true;
     await response.body?.cancel();
   }
 
-  await updateMediaSource(sourceId, {
-    status: "expired",
-    isAvailable: false,
-    lastCheckedAt: new Date(),
-  });
+  if (sawDefinitiveFailure && !sawTransientFailure) {
+    await updateMediaSource(sourceId, {
+      status: "expired",
+      isAvailable: false,
+      lastCheckedAt: new Date(),
+    });
+  }
   return null;
 }
 
@@ -352,6 +372,7 @@ async function handle(req: AuthenticatedRequest, res: ExpressResponse, headOnly:
   startupTimeout.unref();
   const startupSignal = startupController.signal;
   let streamToken: symbol | null = null;
+  const clientDisconnect = abortOnStreamClientDisconnect(res, startupController);
 
   try {
     let rawUrl: string;
@@ -374,7 +395,7 @@ async function handle(req: AuthenticatedRequest, res: ExpressResponse, headOnly:
         startupSignal,
       );
       if (!refreshed) {
-        res.status(410).json({ error: "The direct source is no longer available." });
+        res.status(502).json({ error: "The direct source could not be refreshed." });
         return;
       }
       rawUrl = refreshed.url;
@@ -477,11 +498,21 @@ async function handle(req: AuthenticatedRequest, res: ExpressResponse, headOnly:
       return;
     }
 
-    let upstream = await fetchWithValidatedRedirect(rawUrl, {
+    const requestInit: RequestInit = {
       method: "GET",
       headers: rangeHeader ? { Range: rangeHeader } : {},
       signal: startupSignal,
-    });
+    };
+    let upstream: globalThis.Response;
+    try {
+      upstream = await fetchWithValidatedRedirect(rawUrl, requestInit);
+    } catch (error) {
+      if (startupSignal.aborted || !canRefreshSource(source)) throw error;
+      const refreshed = await refreshSourceReference(source, sourceId, rawUrl, requestInit, startupSignal);
+      if (!refreshed) throw error;
+      rawUrl = refreshed.url;
+      upstream = refreshed.response;
+    }
     if (
       (upstream.status === 401 || upstream.status === 403) &&
       requiresProviderPageResolution(String(source.sourceReference))
@@ -575,17 +606,15 @@ async function handle(req: AuthenticatedRequest, res: ExpressResponse, headOnly:
     if (lastModified) res.setHeader("Last-Modified", lastModified);
 
     res.status(upstream.status === 206 ? 206 : 200);
-    let cancelled = false;
-    req.on("close", () => { cancelled = true; });
     try {
       if (!firstChunk.done && !res.write(Buffer.from(firstChunk.value)) && !res.destroyed) {
-        await new Promise<void>((resolve) => res.once("drain", resolve));
+        await waitForDrainOrClose(res);
       }
-      while (!cancelled && !res.destroyed) {
+      while (!clientDisconnect.disconnected() && !res.destroyed) {
         const { done, value } = await reader.read();
         if (done) break;
         if (!res.write(Buffer.from(value)) && !res.destroyed) {
-          await new Promise<void>((resolve) => res.once("drain", resolve));
+          await waitForDrainOrClose(res);
         }
       }
     } finally {
@@ -594,6 +623,9 @@ async function handle(req: AuthenticatedRequest, res: ExpressResponse, headOnly:
     }
   } catch (error) {
     clearTimeout(startupTimeout);
+    if (clientDisconnect.disconnected() || res.destroyed) {
+      return;
+    }
     if (!res.headersSent) {
       res.status(502).json({
         error: startupSignal.aborted
@@ -605,6 +637,7 @@ async function handle(req: AuthenticatedRequest, res: ExpressResponse, headOnly:
     }
   } finally {
     clearTimeout(startupTimeout);
+    clientDisconnect.cleanup();
     if (streamToken) releaseStreamSlot(streamToken);
   }
 }

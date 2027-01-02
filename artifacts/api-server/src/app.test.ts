@@ -1,8 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import type { AddressInfo } from "node:net";
 import app from "./app";
-import { reserveStreamSlot, releaseStreamSlot } from "./lib/streamLimiter";
+import {
+  abortOnStreamClientDisconnect,
+  reserveStreamSlot,
+  releaseStreamSlot,
+} from "./lib/streamLimiter";
 
 test("API responses include baseline security headers", async () => {
   const server = app.listen(0, "127.0.0.1");
@@ -88,6 +93,32 @@ test("stream limiter reserves unique slots instead of counting repeated keys onc
   if (first) releaseStreamSlot(first);
   if (previous === undefined) delete process.env.MAX_CONCURRENT_STREAMS;
   else process.env.MAX_CONCURRENT_STREAMS = previous;
+});
+
+test("aborting a playback response cancels its upstream work but normal completion does not", () => {
+  const response = Object.assign(new EventEmitter(), { destroyed: false, writableEnded: false });
+  const controller = new AbortController();
+  const disconnect = abortOnStreamClientDisconnect(response, controller);
+
+  response.emit("close");
+  assert.equal(disconnect.disconnected(), true);
+  assert.equal(controller.signal.aborted, true);
+  disconnect.cleanup();
+
+  const completedResponse = Object.assign(new EventEmitter(), { destroyed: false, writableEnded: true });
+  const completedController = new AbortController();
+  const completed = abortOnStreamClientDisconnect(completedResponse, completedController);
+  completedResponse.emit("close");
+  assert.equal(completed.disconnected(), false);
+  assert.equal(completedController.signal.aborted, false);
+  completed.cleanup();
+
+  const alreadyClosedResponse = Object.assign(new EventEmitter(), { destroyed: true, writableEnded: false });
+  const alreadyClosedController = new AbortController();
+  const alreadyClosed = abortOnStreamClientDisconnect(alreadyClosedResponse, alreadyClosedController);
+  assert.equal(alreadyClosed.disconnected(), true);
+  assert.equal(alreadyClosedController.signal.aborted, true);
+  alreadyClosed.cleanup();
 });
 
 test("indexed media route validates advanced filters before querying the catalog", async () => {

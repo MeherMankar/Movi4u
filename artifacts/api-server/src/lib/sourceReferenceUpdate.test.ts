@@ -1,6 +1,22 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { canRefreshSourceReference, persistRefreshedSourceReference } from "./sourceReferenceUpdate";
+import {
+  canRefreshSourceReference,
+  isDefinitiveSourceFailureStatus,
+  isTransientSourceFailureStatus,
+  persistRefreshedSourceReference,
+} from "./sourceReferenceUpdate";
+
+test("classifies only definite not-found and authorization responses as source expiry", () => {
+  for (const status of [401, 403, 404, 410]) {
+    assert.equal(isDefinitiveSourceFailureStatus(status), true);
+    assert.equal(isTransientSourceFailureStatus(status), false);
+  }
+  for (const status of [408, 429, 500, 502, 503, 504]) {
+    assert.equal(isDefinitiveSourceFailureStatus(status), false);
+    assert.equal(isTransientSourceFailureStatus(status), status === 429 || status >= 500);
+  }
+});
 
 test("identifies sources with a retained origin as refreshable", () => {
   assert.equal(canRefreshSourceReference({
