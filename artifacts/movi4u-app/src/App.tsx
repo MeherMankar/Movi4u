@@ -2728,12 +2728,62 @@ export default function App() {
         setActiveQ(torrent.id);
         startP2P(torrent);
       } else {
+        // Nothing available — trigger background search, then load
+        if (tmdbId) {
+          const titleEnc = encodeURIComponent(title || '');
+          const yr = year || '';
+          const mt = isTV ? 'tv' : 'movie';
+          fetch(`${API_BASE}/on-demand?tmdbId=${encodeURIComponent(tmdbId)}&type=${mt}&title=${titleEnc}&year=${yr}`,
+            { credentials: 'include', signal: AbortSignal.timeout(90000) }).catch(() => {});
+        }
         void load(currentSeason, currentEpisode);
       }
       return;
     }
     if (mode === 'quality') {
-      if (!catalogSource) return;
+      if (!catalogSource) {
+        // No catalog sources yet — auto-trigger search to find DDL sources
+        setPlaybackSourceMessage('Searching for download sources…');
+        void (async () => {
+          // Fire fzsearch for this title in the background
+          if (tmdbId) {
+            const titleForSearch = encodeURIComponent(title || '');
+            const yearForSearch = year || '';
+            const mediaType = isTV ? 'tv' : 'movie';
+            // Trigger on-demand (TMDB-id based, most reliable)
+            fetch(
+              `${API_BASE}/on-demand?tmdbId=${encodeURIComponent(tmdbId)}&type=${mediaType}&title=${titleForSearch}&year=${yearForSearch}`,
+              { credentials: 'include', signal: AbortSignal.timeout(90000) }
+            ).catch(() => {});
+            // Also trigger fzsearch (site scraping)
+            fetch(
+              `${API_BASE}/fzsearch?query=${titleForSearch}&year=${yearForSearch}&type=${mediaType}`,
+              { credentials: 'include', signal: AbortSignal.timeout(10000) }
+            ).catch(() => {});
+          }
+          // Poll for sources every 5s for up to 60s
+          for (let i = 0; i < 12; i++) {
+            await new Promise<void>(r => setTimeout(r, 5000));
+            if (sourceSelectionIdRef.current !== selectionId) return;
+            // Re-load sources by refreshing
+            const allSources = await refreshRegisteredTorrentSources().catch(() => [] as BrowserTorrentSource[]);
+            // registeredSources state is updated by refreshRegisteredTorrentSources
+            // Re-check for catalog sources (non-torrent, streamable)
+            const freshCatalog = registeredSources.find(s => isPlayableCatalogSource(s));
+            if (freshCatalog) {
+              setPlaybackSourceMessage('');
+              destroyP2PClient();
+              setP2pActive(false);
+              void selectRegisteredSource(freshCatalog);
+              return;
+            }
+          }
+          if (sourceSelectionIdRef.current === selectionId) {
+            setPlaybackSourceMessage('No download sources found for this title.');
+          }
+        })();
+        return;
+      }
       if (!p2pActive && playerMode === 'movi' && activeRegisteredSource?.id === catalogSource.id) return;
       destroyP2PClient();
       setP2pActive(false);
@@ -2776,21 +2826,41 @@ export default function App() {
         setActiveQ(torrent.id);
         startP2P(torrent);
       } else {
-        setPlaybackSourceMessage('Checking registered torrent sources…');
-        void refreshRegisteredTorrentSources().then((torrents) => {
+        setPlaybackSourceMessage('Searching for torrent sources…');
+        void (async () => {
+          // First refresh existing sources
+          const existing = await refreshRegisteredTorrentSources().catch(() => []);
           if (sourceSelectionIdRef.current !== selectionId) return;
-          if (torrents.length) {
+          if (existing.length) {
             setPlaybackSourceMessage('');
-            setActiveQ(torrents[0].id);
-            startP2P(torrents[0]);
-          } else {
-            setPlaybackSourceMessage('No registered torrent source is available for this title.');
+            setActiveQ(existing[0].id);
+            startP2P(existing[0]);
+            return;
           }
-        }).catch((error: unknown) => {
+          // No torrents — auto-discover from YTS/Torrentio
+          setPlaybackSourceMessage('Finding torrent sources via YTS & Torrentio…');
+          const mediaIdForDiscover = resolvedMediaId;
+          if (mediaIdForDiscover) {
+            try {
+              await fetch(`${API_BASE}/media/${encodeURIComponent(mediaIdForDiscover)}/discover-torrents`, {
+                method: 'POST',
+                credentials: 'include',
+                signal: AbortSignal.timeout(30000),
+              });
+            } catch { /* ignore, just try to refresh after */ }
+          }
           if (sourceSelectionIdRef.current !== selectionId) return;
-          console.error('Could not refresh registered torrent sources.', error);
-          setPlaybackSourceMessage('Could not refresh registered torrent sources.');
-        });
+          // Re-fetch sources after discovery
+          const discovered = await refreshRegisteredTorrentSources().catch(() => []);
+          if (sourceSelectionIdRef.current !== selectionId) return;
+          if (discovered.length) {
+            setPlaybackSourceMessage('');
+            setActiveQ(discovered[0].id);
+            startP2P(discovered[0]);
+          } else {
+            setPlaybackSourceMessage('No torrent sources found for this title.');
+          }
+        })();
       }
     }
   }, [
@@ -2811,6 +2881,9 @@ export default function App() {
     selectRegisteredSource,
     startP2P,
     switchToProviderEmbed,
+    resolvedMediaId,
+    title,
+    year,
   ]);
 
   if (!hasMedia) return p.get('library') === '1' ? <LibraryHome /> : <DiscoverHome />;
