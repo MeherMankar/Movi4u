@@ -2404,32 +2404,45 @@ export default function App() {
       }
     }
 
-    const iSrc = buildIframeSrc(season, episode);
-
-    if (iSrc) {
-      setIframeSrc(iSrc);
-      setAppMode('playing');
-      resolveVidLink({
-        tmdbId, type,
-        season: isTV ? season : undefined,
-        episode: isTV ? episode : undefined,
-      }).then(url => {
-        if (url && playbackLoadIdRef.current === playbackLoadId) vidlinkUrlRef.current = url;
-      }).catch(() => {});
-    } else {
-      const url = await resolveVidLink({
-        tmdbId, type,
-        season: isTV ? season : undefined,
-        episode: isTV ? episode : undefined,
-      });
-      if (playbackLoadIdRef.current !== playbackLoadId) return;
-      if (url) {
-        setHlsSrc(url);
-        setPlayerMode('movi');
-        setAppMode('playing');
-      } else {
-        setAppMode('error');
+    // No DDL sources — cascade through all embed servers then VidLink
+    const embedServersToTry = ['moviesapi','cinezo','cinesrc','peestream','flaxmovies','videasy','vidsrc','default'] as const;
+    let embedFound = false;
+    if (tmdbId || imdbId) {
+      for (const server of embedServersToTry) {
+        if (playbackLoadIdRef.current !== playbackLoadId) return;
+        const src = buildIframeSrc(season, episode, server);
+        if (!src) continue;
+        try {
+          const probe = await fetch(src, { method: 'HEAD', signal: AbortSignal.timeout(4000) });
+          if (probe.ok || probe.status === 405) {
+            setIframeSrc(src);
+            setIframeServer(server);
+            setPlayerMode('iframe');
+            setAppMode('playing');
+            embedFound = true;
+            resolveVidLink({ tmdbId, type, season: isTV ? season : undefined, episode: isTV ? episode : undefined })
+              .then(url => { if (url && playbackLoadIdRef.current === playbackLoadId) vidlinkUrlRef.current = url; })
+              .catch(() => {});
+            break;
+          }
+        } catch { /* try next */ }
       }
+    }
+    if (embedFound) return;
+
+    if (playbackLoadIdRef.current !== playbackLoadId) return;
+    const url = await resolveVidLink({
+      tmdbId, type,
+      season: isTV ? season : undefined,
+      episode: isTV ? episode : undefined,
+    });
+    if (playbackLoadIdRef.current !== playbackLoadId) return;
+    if (url) {
+      setHlsSrc(url);
+      setPlayerMode('movi');
+      setAppMode('playing');
+    } else {
+      setAppMode('error');
     }
 
     resolveRD({
