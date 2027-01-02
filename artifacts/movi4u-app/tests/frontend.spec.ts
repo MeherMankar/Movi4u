@@ -1359,6 +1359,9 @@ test("playback source picker offers Auto, Torrent, Quality, and Speed", async ({
   await expect(sourcePicker.locator('option[value="torrent"]')).toBeEnabled();
   await expect(sourcePicker.locator('option[value="quality"]')).toBeEnabled();
   await expect(sourcePicker.locator('option[value="speed"]')).toBeEnabled();
+  const torrentPrivacyNote = page.locator(".watch-torrent-privacy-note");
+  await expect(torrentPrivacyNote).toContainText("your IP is visible");
+  await expect(page.locator(".watch-stage .watch-torrent-privacy-note")).toHaveCount(0);
 
   await sourcePicker.selectOption("speed");
   await page.getByRole("button", { name: "Play Test Movie" }).click();

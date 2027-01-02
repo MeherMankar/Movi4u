@@ -1047,24 +1047,13 @@ button {
   font-size: 13px;
 }
 
-.watch-p2p-privacy-note {
-  position: absolute;
-  z-index: 20;
-  bottom: 16px;
-  left: 16px;
-  max-width: min(90%, 520px);
+.watch-torrent-privacy-note {
+  display: block;
+  max-width: 480px;
   margin: 0;
-  padding: 8px 10px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 8px;
-  background: rgba(10, 10, 12, 0.82);
-  color: #d0cfcc;
+  color: var(--catalog-secondary);
   font-size: 11px;
-  pointer-events: none;
-}
-
-.watch-p2p-privacy-note.has-player {
-  bottom: 64px;
+  line-height: 1.5;
 }
 
 @media (max-width: 720px) {

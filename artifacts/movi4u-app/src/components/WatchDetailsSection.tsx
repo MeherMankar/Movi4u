@@ -244,6 +244,7 @@ export default function WatchDetailsSection({
   const catalogSources = availableSources.filter((source) =>
     source.provider !== "torrent" && source.supportsStreaming === true
   );
+  const hasTorrentSources = availableSources.some((source) => source.provider === "torrent");
 
   const audioList = (() => {
     const list: string[] = [];
@@ -454,6 +455,11 @@ export default function WatchDetailsSection({
             </label>
             {playbackSourceMessage ? (
               <span className="watch-source-message" role="status">{playbackSourceMessage}</span>
+            ) : null}
+            {hasTorrentSources ? (
+              <span className="watch-torrent-privacy-note">
+                Torrent playback connects directly to peers; your IP is visible and your browser may upload pieces.
+              </span>
             ) : null}
 
             {downloadSource ? (

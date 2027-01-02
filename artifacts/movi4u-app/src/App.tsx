@@ -1880,12 +1880,6 @@ function CinePlayer(props: PlayerProps) {
           ))}
         </div>
       )}
-      {canP2P && !p2pActive && (!src || (controlsVisible && !controlsLocked)) && (
-        <p className={`watch-p2p-privacy-note${src ? ' has-player' : ''}`}>
-          Browser connects directly to peers; your IP is visible and it may upload pieces.
-        </p>
-      )}
-
       {p2pActive && p2pProgress < 5 && (
         <div style={{
           position: 'absolute', inset: 0, zIndex: 30, pointerEvents: 'none',
