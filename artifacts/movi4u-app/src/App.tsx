@@ -35,23 +35,51 @@ let webTorrentPromise: Promise<any> | null = null;
 function loadWebTorrent(): Promise<any> {
   const existing = (window as any).WebTorrent;
   if (existing) return Promise.resolve(existing);
-  if (!webTorrentPromise) {
-    webTorrentPromise = new Promise((resolve, reject) => {
-      const script = document.createElement('script');
-      script.src = 'https://cdn.jsdelivr.net/npm/webtorrent@2/webtorrent.min.js';
-      script.async = true;
-      script.onload = () => {
-        const constructor = (window as any).WebTorrent;
-        if (constructor) resolve(constructor);
-        else reject(new Error('WebTorrent loaded without exposing its client.'));
-      };
-      script.onerror = () => reject(new Error('Could not load WebTorrent.'));
-      document.head.appendChild(script);
-    }).catch((error) => {
+  if (webTorrentPromise) return webTorrentPromise;
+
+  webTorrentPromise = new Promise<any>((resolve, reject) => {
+    // webtorrent@1 is a browserify UMD bundle.
+    // The UMD wrapper is:
+    //   if (typeof exports === "object" && typeof module !== "undefined")
+    //     module.exports = f()       ← CJS path (Node / bundler context)
+    //   else
+    //     g.WebTorrent = f()         ← browser path
+    //
+    // In a Vite ESM module context, `exports` is NOT defined so the browser
+    // path fires correctly and sets window.WebTorrent. However some bundlers
+    // or browser extensions inject `exports`, triggering the CJS path.
+    //
+    // We force the browser global path by temporarily hiding `exports`:
+    const savedExports = (window as any).exports;
+    const savedModule = (window as any).module;
+    (window as any).exports = undefined;
+    (window as any).module = undefined;
+
+    const script = document.createElement('script');
+    script.src = 'https://cdn.jsdelivr.net/npm/webtorrent@1/webtorrent.min.js';
+    script.async = true;
+    script.onload = () => {
+      // Restore
+      (window as any).exports = savedExports;
+      (window as any).module = savedModule;
+
+      const constructor = (window as any).WebTorrent;
+      if (typeof constructor === 'function') {
+        resolve(constructor);
+      } else {
+        webTorrentPromise = null;
+        reject(new Error('WebTorrent loaded but window.WebTorrent was not set. Please try again.'));
+      }
+    };
+    script.onerror = () => {
+      (window as any).exports = savedExports;
+      (window as any).module = savedModule;
       webTorrentPromise = null;
-      throw error;
-    });
-  }
+      reject(new Error('WebTorrent CDN script failed to load. Check your network connection.'));
+    };
+    document.head.appendChild(script);
+  });
+
   return webTorrentPromise;
 }
 
