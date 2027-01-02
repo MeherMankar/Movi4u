@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { logger } from "../lib/logger";
 import { optionalAuth } from "../lib/auth";
-import { assertPublicDestination } from "../lib/sourceAdapters";
+import { assertPublicDestination, fetchPinnedPublicUrl } from "../lib/sourceAdapters";
 
 const router = Router();
 
@@ -9,6 +9,29 @@ const REFERER = "https://vidlink.pro/";
 const ORIGIN = "https://vidlink.pro";
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124";
+const EMBED_PROVIDER_HOSTS = new Set([
+  "moviesapi.to",
+  "player.cinezo.live",
+  "cinesrc.st",
+  "peestream.in",
+  "flaxmovies.xyz",
+  "player.videasy.net",
+  "vidsrc-embed.ru",
+  "gemma416okl.com",
+]);
+
+export function isAllowedEmbedProbeUrl(rawUrl: string): boolean {
+  try {
+    const url = new URL(rawUrl);
+    return url.protocol === "https:" &&
+      !url.username &&
+      !url.password &&
+      !url.port &&
+      EMBED_PROVIDER_HOSTS.has(url.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
 
 async function fetchWithValidatedRedirect(rawUrl: string, headers: Record<string, string>) {
   let current = await assertPublicDestination(rawUrl);
@@ -137,6 +160,26 @@ async function getSecondaryStream(
   }
   return stream;
 }
+
+router.get("/embed-probe", optionalAuth, async (req, res) => {
+  const rawUrl = req.query.url;
+  if (typeof rawUrl !== "string" || !isAllowedEmbedProbeUrl(rawUrl)) {
+    res.status(400).json({ error: "Unsupported embed provider URL." });
+    return;
+  }
+
+  try {
+    const response = await fetchPinnedPublicUrl(rawUrl, {
+      method: "HEAD",
+      headers: { "User-Agent": UA },
+      signal: AbortSignal.timeout(4500),
+    });
+    res.json({ available: response.ok || response.status === 405 });
+  } catch {
+    logger.warn({ host: new URL(rawUrl).hostname }, "Embed provider HEAD probe failed");
+    res.json({ available: false });
+  }
+});
 
 // ── Route: resolve VidLink stream ──────────────────────────────────────────────
 // GET /api/vidlink-stream?tmdbId=550&type=movie

@@ -1345,6 +1345,10 @@ test("playback source picker offers Auto, Torrent, Quality, and Speed", async ({
       mimeType: "video/mp4",
     }),
   }));
+  await page.route("**/api/embed-probe?*", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ available: true }),
+  }));
 
   await page.goto("/?type=movie&id=550&imdb=tt0133093&title=Test%20Movie");
   const sourcePicker = page.getByRole("combobox", { name: "Playback source" });
@@ -1366,6 +1370,7 @@ test("playback source picker offers Auto, Torrent, Quality, and Speed", async ({
   await sourcePicker.selectOption("speed");
   await page.getByRole("button", { name: "Play Test Movie" }).click();
   await expect(page.locator("iframe.watch-iframe")).toBeAttached();
+  await expect(page.locator("iframe.watch-iframe")).toHaveAttribute("src", "https://moviesapi.to/movie/550");
   await sourcePicker.selectOption("auto");
   await expect(sourcePicker).toHaveValue("auto");
   await expect(page.locator("iframe.watch-iframe")).toHaveCount(0);
@@ -1399,6 +1404,10 @@ test("Torrent refreshes registered sources and Speed resolves a stream when sele
     contentType: "application/json",
     body: JSON.stringify({ sources: [] }),
   }));
+  await page.route("**/api/embed-probe?*", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ available: false }),
+  }));
   await page.route("**/api/vidlink-stream**", (route) => {
     speedLookups += 1;
     return route.fulfill({
@@ -1417,7 +1426,7 @@ test("Torrent refreshes registered sources and Speed resolves a stream when sele
   await expect(speedOption).toBeEnabled();
 
   await sourcePicker.selectOption("torrent");
-  await expect(page.getByRole("status")).toHaveText("No registered torrent source is available for this title.");
+  await expect(page.getByRole("status")).toHaveText("No torrent sources found for this title.");
   const lookupsBeforeSpeed = speedLookups;
   await sourcePicker.selectOption("speed");
   await expect.poll(() => speedLookups).toBeGreaterThan(lookupsBeforeSpeed);

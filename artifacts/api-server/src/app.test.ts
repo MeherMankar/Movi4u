@@ -8,6 +8,7 @@ import {
   reserveStreamSlot,
   releaseStreamSlot,
 } from "./lib/streamLimiter";
+import { isAllowedEmbedProbeUrl } from "./routes/vidlinkStream";
 
 test("API responses include baseline security headers", async () => {
   const server = app.listen(0, "127.0.0.1");
@@ -19,6 +20,27 @@ test("API responses include baseline security headers", async () => {
     assert.equal(response.headers.get("x-frame-options"), "SAMEORIGIN");
     assert.equal(response.headers.get("referrer-policy"), "strict-origin-when-cross-origin");
     assert.ok(response.headers.get("content-security-policy"));
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
+test("embed probes only allow HTTPS URLs on configured provider hosts", () => {
+  assert.equal(isAllowedEmbedProbeUrl("https://moviesapi.to/movie/550"), true);
+  assert.equal(isAllowedEmbedProbeUrl("http://moviesapi.to/movie/550"), false);
+  assert.equal(isAllowedEmbedProbeUrl("https://example.com/movie/550"), false);
+  assert.equal(isAllowedEmbedProbeUrl("https://moviesapi.to.example.com/movie/550"), false);
+});
+
+test("embed probe rejects destinations outside the provider allowlist", async () => {
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  const address = server.address() as AddressInfo;
+  try {
+    const target = new URL(`http://127.0.0.1:${address.port}/api/embed-probe`);
+    target.searchParams.set("url", "https://example.com/");
+    const response = await fetch(target);
+    assert.equal(response.status, 400);
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }

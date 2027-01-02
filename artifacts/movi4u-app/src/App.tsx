@@ -2846,14 +2846,13 @@ export default function App() {
             if (sourceSelectionIdRef.current !== selectionId) return;
             const src = buildIframeSrc(currentSeason, currentEpisode, server);
             if (!src) continue;
-            // Quick HEAD probe to check if the embed endpoint is reachable
+            // Probe through our API because external providers generally block browser CORS.
             try {
-              const probe = await fetch(src, {
-                method: 'HEAD',
-                signal: AbortSignal.timeout(4000),
+              const probe = await fetch(`${API_BASE}/embed-probe?url=${encodeURIComponent(src)}`, {
+                signal: AbortSignal.timeout(6000),
               });
-              if (probe.ok || probe.status === 405) {
-                // 405 = Method Not Allowed (server exists but doesn't allow HEAD) — still usable
+              const result = probe.ok ? await probe.json().catch(() => null) : null;
+              if (result?.available === true) {
                 setPlaybackSourceMessage('');
                 playbackLoadIdRef.current += 1;
                 destroyP2PClient();
@@ -2868,7 +2867,7 @@ export default function App() {
                 return;
               }
             } catch {
-              // Server unreachable or timed out — try next
+              // Provider probe failed — try the next provider.
             }
           }
         }
