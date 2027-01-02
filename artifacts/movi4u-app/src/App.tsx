@@ -2078,6 +2078,7 @@ export default function App() {
   const [autoTorrentPending, setAutoTorrentPending] = useState(false);
   const [theaterMode, setTheaterMode] = useState(false);
   const [iframeSrc, setIframeSrc] = useState('');
+  const [iframeServer, setIframeServer] = useState('default');
   const [hlsSrc, setHlsSrc] = useState('');
   const [directSrc, setDirectSrc] = useState('');
   const [registeredSources, setRegisteredSources] = useState<RegisteredSourceOption[]>([]);
@@ -2783,22 +2784,66 @@ export default function App() {
       setP2pActive(false);
       void selectRegisteredSource(catalogSource);
     } else if (mode === 'speed') {
-      if (buildIframeSrc(currentSeason, currentEpisode)) {
-        switchToProviderEmbed(currentSeason, currentEpisode);
-      } else {
-        setPlaybackSourceMessage('Looking for a Speed stream…');
-        void (async () => {
-          const url = vidlinkUrlRef.current || await resolveVidLink({
-            tmdbId,
-            type,
-            season: isTV ? currentSeason : undefined,
-            episode: isTV ? currentEpisode : undefined,
-          });
-          if (sourceSelectionIdRef.current !== selectionId) return;
-          if (!url) {
-            setPlaybackSourceMessage('No Speed stream is available for this title.');
-            return;
+      // Try streaming providers in order until one works
+      setPlaybackSourceMessage('Finding a stream…');
+      void (async () => {
+        // All embed servers in priority order (TMDB-ID based, no scraping)
+        const embedServers: Array<{ server: string; label: string }> = [
+          { server: 'moviesapi',  label: 'MoviesAPI' },
+          { server: 'cinezo',     label: 'Cinezo' },
+          { server: 'cinesrc',    label: 'CineSrc' },
+          { server: 'peestream',  label: 'PeeStream' },
+          { server: 'flaxmovies', label: 'FlaxMovies' },
+          { server: 'videasy',    label: 'Videasy' },
+          { server: 'vidsrc',     label: 'VidSrc' },
+          { server: 'default',    label: 'Default embed' },
+        ];
+
+        // Try each embed server — they need tmdbId or imdbId to work
+        if (tmdbId || imdbId) {
+          for (const { server, label } of embedServers) {
+            if (sourceSelectionIdRef.current !== selectionId) return;
+            const src = buildIframeSrc(currentSeason, currentEpisode, server);
+            if (!src) continue;
+            // Quick HEAD probe to check if the embed endpoint is reachable
+            try {
+              const probe = await fetch(src, {
+                method: 'HEAD',
+                signal: AbortSignal.timeout(4000),
+              });
+              if (probe.ok || probe.status === 405) {
+                // 405 = Method Not Allowed (server exists but doesn't allow HEAD) — still usable
+                setPlaybackSourceMessage('');
+                playbackLoadIdRef.current += 1;
+                destroyP2PClient();
+                setP2pActive(false);
+                setActiveRegisteredSource(null);
+                setIframeSrc(src);
+                setIframeServer(server);
+                setHlsSrc('');
+                setDirectSrc('');
+                setPlayerMode('iframe');
+                setAppMode('playing');
+                return;
+              }
+            } catch {
+              // Server unreachable or timed out — try next
+            }
           }
+        }
+
+        // Fallback to VidLink HLS (requires API call to resolve)
+        if (sourceSelectionIdRef.current !== selectionId) return;
+        setPlaybackSourceMessage('Trying VidLink stream…');
+        const url = vidlinkUrlRef.current || await resolveVidLink({
+          tmdbId,
+          type,
+          season: isTV ? currentSeason : undefined,
+          episode: isTV ? currentEpisode : undefined,
+        }).catch(() => null);
+
+        if (sourceSelectionIdRef.current !== selectionId) return;
+        if (url) {
           playbackLoadIdRef.current += 1;
           destroyP2PClient();
           setP2pActive(false);
@@ -2809,12 +2854,13 @@ export default function App() {
           setPlayerMode('movi');
           setAppMode('playing');
           setPlaybackSourceMessage('');
-        })().catch((error: unknown) => {
-          if (sourceSelectionIdRef.current !== selectionId) return;
-          console.error('Could not resolve a Speed stream.', error);
-          setPlaybackSourceMessage('Could not resolve a Speed stream.');
-        });
-      }
+          return;
+        }
+
+        if (sourceSelectionIdRef.current === selectionId) {
+          setPlaybackSourceMessage('No streaming source is available for this title. Try Quality or Torrent.');
+        }
+      })();
     } else if (mode === 'torrent') {
       if (torrent) {
         setActiveQ(torrent.id);
@@ -2878,6 +2924,8 @@ export default function App() {
     resolvedMediaId,
     title,
     year,
+    imdbId,
+    resolveVidLink,
   ]);
 
   if (!hasMedia) return p.get('library') === '1' ? <LibraryHome /> : <DiscoverHome />;
