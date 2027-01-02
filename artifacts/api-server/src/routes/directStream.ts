@@ -590,18 +590,10 @@ async function handle(req: AuthenticatedRequest, res: ExpressResponse, headOnly:
       }
     } finally {
       await reader.cancel().catch(() => {});
-      if (streamToken) {
-        releaseStreamSlot(streamToken);
-        streamToken = null;
-      }
       if (!res.writableEnded) res.end();
     }
   } catch (error) {
     clearTimeout(startupTimeout);
-    if (streamToken) {
-      releaseStreamSlot(streamToken);
-      streamToken = null;
-    }
     if (!res.headersSent) {
       res.status(502).json({
         error: startupSignal.aborted
@@ -613,6 +605,7 @@ async function handle(req: AuthenticatedRequest, res: ExpressResponse, headOnly:
     }
   } finally {
     clearTimeout(startupTimeout);
+    if (streamToken) releaseStreamSlot(streamToken);
   }
 }
 
